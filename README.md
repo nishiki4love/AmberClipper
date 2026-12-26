@@ -1,1 +1,1 @@
-# AmberCliper
+# AmberClipper
