@@ -12,3 +12,5 @@
 | 日期 | 主题 | 文件 |
 |---|---|---|
 | 2026-12-31 | v0.1.0 初始化与基准文档落地 | [2026-12-31-v0.1.0-init.md](./2026-12-31-v0.1.0-init.md) |
+| 2026-12-31 | Iteration 1 核心架构与剪切板 MVP 落地 | [2026-12-31-iteration1-architecture-mvp.md](./2026-12-31-iteration1-architecture-mvp.md) |
+| 2027-01-01 | Iteration 2 截图、标注、桌面贴图与离线 OCR 全闭环落地 | [2027-01-01-iteration2-capture-pin-ocr.md](./2027-01-01-iteration2-capture-pin-ocr.md) |
