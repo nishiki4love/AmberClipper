@@ -1078,3 +1078,29 @@ func TestVisualRedesignCapsuleCardsFooterAndThemes(t *testing.T) {
 
 	assertNoReactiveLeaks(t, tt)
 }
+
+/**
+ * TestLinkCardSummaryFallback 验证网页链接卡片摘要优先级：
+ * 优先解析非空可读摘要（支持 HTML 锚文本去标签），缺失或仅含裸链接时回退纯净 URL。
+ */
+func TestLinkCardSummaryFallback(t *testing.T) {
+	itemWithHTML := domain.ClipItem{
+		ContentType: domain.ContentTypeLink,
+		ContentText: "https://developer.apple.com/documentation/vision?utm_source=x&fbclid=1",
+		RichHTML:    `<a href="https://developer.apple.com/documentation/vision">macOS Vision 本地离线文本识别，支持中英文高精度提字。</a>`,
+	}
+	summary, isSummary := linkCardSummary(itemWithHTML)
+	if !isSummary || summary != "macOS Vision 本地离线文本识别，支持中英文高精度提字。" {
+		t.Fatalf("期望提取 HTML 锚文本摘要，实际 summary=%q isSummary=%v", summary, isSummary)
+	}
+
+	itemBareURL := domain.ClipItem{
+		ContentType: domain.ContentTypeLink,
+		ContentText: "https://developer.apple.com/documentation/vision?utm_source=x&fbclid=1",
+		RichHTML:    `<a href="https://developer.apple.com/documentation/vision">https://developer.apple.com/documentation/vision</a>`,
+	}
+	fallback, isSummary := linkCardSummary(itemBareURL)
+	if isSummary || fallback != "https://developer.apple.com/documentation/vision" {
+		t.Fatalf("期望回退至纯净 URL，实际 fallback=%q isSummary=%v", fallback, isSummary)
+	}
+}

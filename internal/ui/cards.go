@@ -8,6 +8,7 @@ package ui
 
 import (
 	"fmt"
+	"html"
 	"path/filepath"
 	"strings"
 
@@ -471,14 +472,15 @@ func imageWireframePlaceholder(state *PanelState, itemMemo *ui.Memo[domain.ClipI
 					)
 				})
 
-			// 微缩内容条（优先展示 OCR 首行摘录，回退柔和骨架条）。
+			// 微缩内容条（优先展示 OCR 首行摘录，左对齐垂直居中贴近真实输入控件）。
 			ui.Box().
 				Style(
 					s.Width(s.Fill),
 					s.Height(18),
 					s.Radius(4),
 					s.Padding(0, 6),
-					s.Align(s.Center),
+					s.Align(s.Start),
+					s.Justify(s.Center),
 					s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 				).
 				Children(func() {
@@ -643,13 +645,86 @@ func colorCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * codeCardBody 渲染代码片段卡片：沉降代码块（InsetBg、圆角 10px、内边距 10px）+ ui.RichText 克制多色等宽语法高亮。
+ * compactCardBodyMaxHeight 返回紧凑沉降内容块在不同停靠模式下的安全高度上限，
+ * 避免多行代码或文本溢出裁切底部标题，同时允许短内容自然包裹并由外层卡体垂直居中。
+ * @param mode 当前主面板卡片排版模式。
+ * @returns 内容块最大高度（逻辑像素）。
+ */
+func compactCardBodyMaxHeight(mode window.PanelLayoutMode) s.Length {
+	switch mode {
+	case window.LayoutGallery5:
+		return 184
+	case window.LayoutDrawerList:
+		return 140
+	default:
+		return 132
+	}
+}
+
+/**
+ * stripHTMLText 去除轻量 HTML 标签并解码字符实体，压缩连续空白为单空格。
+ * @param raw 可能含 HTML 标记的原始字符串。
+ * @returns 适合卡片两行摘要展示的纯文本。
+ */
+func stripHTMLText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	inTag := false
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if ch == '<' {
+			inTag = true
+			continue
+		}
+		if ch == '>' {
+			inTag = false
+			b.WriteByte(' ')
+			continue
+		}
+		if !inTag {
+			b.WriteByte(ch)
+		}
+	}
+	unescaped := html.UnescapeString(b.String())
+	return strings.Join(strings.Fields(unescaped), " ")
+}
+
+/**
+ * linkCardSummary 解析网页链接卡片的中部展示摘要。
+ * 若记录携带可读摘要（如浏览器锚文本 RichHTML 或 OCRText 且非裸 URL/域名），优先展示可读摘要；
+ * 否则回退至去除追踪参数后的纯净 URL。
+ * @param item 剪贴板链接记录。
+ * @returns text 为截断后的展示文案，isSummary 为 true 表示可读摘要（采用自然折行），false 表示 URL 回退（允许断词折行）。
+ */
+func linkCardSummary(item domain.ClipItem) (text string, isSummary bool) {
+	domainName := clip.URLDomain(item.ContentText)
+	if plain := stripHTMLText(item.RichHTML); plain != "" && !clip.IsHTTPURL(plain) && !strings.EqualFold(plain, domainName) {
+		return truncateRunes(plain, 86), true
+	}
+	if note := strings.Join(strings.Fields(strings.TrimSpace(item.OCRText)), " "); note != "" && !clip.IsHTTPURL(note) && !strings.EqualFold(note, domainName) {
+		return truncateRunes(note, 86), true
+	}
+	cleaned, _, err := clip.CleanURL(item.ContentText)
+	if err != nil || strings.TrimSpace(cleaned) == "" {
+		cleaned = item.ContentText
+	}
+	return truncateRunes(cleaned, 86), false
+}
+
+/**
+ * codeCardBody 渲染代码片段卡片：紧凑包裹内容的沉降代码块（InsetBg、圆角 10px、内边距 10px）+ ui.RichText 克制多色等宽语法高亮。
  */
 func codeCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
+			s.MaxHeight(func() s.Length {
+				return compactCardBodyMaxHeight(state.LayoutMode.Get())
+			}),
 			s.Radius(10),
 			s.Padding(10),
 			s.Justify(s.Start),
@@ -677,13 +752,12 @@ func codeCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * linkCardBody 渲染网页链接卡片：沉降块极简两段式（顶部等宽域名 StatusInfo + 下方 2 行标题/纯净摘要 TextSecondary）。
+ * linkCardBody 渲染网页链接卡片：紧凑沉降块极简两段式（顶部等宽域名 StatusInfo + 下方 2 行可读摘要或纯净 URL）。
  */
 func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
 			s.Radius(10),
 			s.Padding(12),
 			s.Justify(s.Center),
@@ -709,18 +783,17 @@ func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			)
 
 			ui.Text(func() string {
-				cur := itemMemo.Get()
-				cleaned, _, err := clip.CleanURL(cur.ContentText)
-				if err != nil || strings.TrimSpace(cleaned) == "" {
-					cleaned = cur.ContentText
-				}
-				return truncateRunes(cleaned, 86)
+				text, _ := linkCardSummary(itemMemo.Get())
+				return text
 			}).Style(
 				s.Width(s.Fill),
 				sansFontAttr(),
 				s.FontSize(11.5),
 				s.LineHeight(1.48),
-				s.BreakAll(true),
+				s.BreakAll(func() bool {
+					_, isSummary := linkCardSummary(itemMemo.Get())
+					return !isSummary
+				}),
 				s.MaxLines(2),
 				s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
@@ -729,7 +802,7 @@ func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * secretCardBody 渲染敏感凭证卡片：沉降块垂直居中三行（次级灰遮挡提示 + 等宽主文本掩码 + 左下角焦点色无框切换按钮）。
+ * secretCardBody 渲染敏感凭证卡片：紧凑沉降块垂直居中三行（次级灰遮挡提示 + 等宽常规字重掩码 + 左下角焦点色无框切换按钮）。
  */
 func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	itemID := itemMemo.Peek().ID
@@ -737,7 +810,6 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
 			s.Radius(10),
 			s.Padding(12),
 			s.Justify(s.Center),
@@ -768,7 +840,7 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			}).Style(
 				monoFontAttr(),
 				s.FontSize(12),
-				s.FontWeight(s.Medium),
+				s.FontWeight(s.Regular),
 				s.LetterSpacing(0.3),
 				s.SingleLine(true),
 				s.Ellipsis("…"),
@@ -807,13 +879,12 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * fileCardBody 渲染文件与文件夹卡片：单色线性文档/目录 SVG 图标 + 等宽文件名 + 等宽缩略路径。
+ * fileCardBody 渲染文件与文件夹卡片：紧凑沉降块内的单色线性文档/目录 SVG 图标 + 等宽文件名 + 等宽缩略路径。
  */
 func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
 			s.Radius(10),
 			s.Padding(12),
 			s.Justify(s.Center),
@@ -882,13 +953,15 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * templateCardBody 渲染动态模板卡片：正文摘要并借助 ui.RichText 将 {{...}} 占位符高亮为 AccentText。
+ * templateCardBody 渲染动态模板卡片：紧凑沉降块正文摘要并借助 ui.RichText 将 {{...}} 占位符高亮为 AccentText。
  */
 func templateCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
+			s.MaxHeight(func() s.Length {
+				return compactCardBodyMaxHeight(state.LayoutMode.Get())
+			}),
 			s.Radius(10),
 			s.Padding(12),
 			s.Justify(s.Center),
@@ -913,13 +986,15 @@ func templateCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * textCardBody 渲染普通纯文本与富文本卡片的正文摘要块。
+ * textCardBody 渲染普通纯文本与富文本卡片的紧凑正文摘要块。
  */
 func textCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Grow(1),
+			s.MaxHeight(func() s.Length {
+				return compactCardBodyMaxHeight(state.LayoutMode.Get())
+			}),
 			s.Radius(10),
 			s.Padding(10),
 			s.Align(s.Stretch),

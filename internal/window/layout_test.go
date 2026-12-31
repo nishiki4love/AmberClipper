@@ -55,7 +55,7 @@ func testExternalLeftScreen() ScreenInfo {
 }
 
 func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
-	t.Run("标准1440屏默认居中比例与布局", func(t *testing.T) {
+	t.Run("标准1440屏默认居中完整承载双件悬浮与3x2网格", func(t *testing.T) {
 		screen := testNotchPrimaryScreen()
 		sm := NewDockStateMachine(DefaultDockConfig(), []ScreenInfo{screen})
 		st := sm.State()
@@ -66,17 +66,36 @@ func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
 		if st.LayoutMode != LayoutGrid3x2 {
 			t.Fatalf("期望居中排版模式为 grid_3x2，实际为 %q", st.LayoutMode)
 		}
-		// 1440 * 0.60 = 864，落在 56%~64%（806~922）之间；810 * 0.62 = 502，落在 58%~66% 之间。
-		if st.Bounds.Width != 864 {
-			t.Fatalf("期望 1440 屏默认宽 864，实际为 %d", st.Bounds.Width)
+		// 1440×810 可见区下按期望尺寸 944×656 保障双件悬浮与 3×2 六卡网格零裁切。
+		if st.Bounds.Width != DefaultCenterPreferredWidth {
+			t.Fatalf("期望 1440 屏默认宽 %d，实际为 %d", DefaultCenterPreferredWidth, st.Bounds.Width)
 		}
-		if st.Bounds.Height != 502 {
-			t.Fatalf("期望可见高 810 屏默认高 502，实际为 %d", st.Bounds.Height)
+		if st.Bounds.Height != DefaultCenterPreferredHeight {
+			t.Fatalf("期望可见高 810 屏默认高 %d，实际为 %d", DefaultCenterPreferredHeight, st.Bounds.Height)
 		}
 		expectedX := screen.VisibleBounds.X + (screen.VisibleBounds.Width-st.Bounds.Width)/2
 		expectedY := screen.VisibleBounds.Y + (screen.VisibleBounds.Height-st.Bounds.Height)/2
 		if st.Bounds.X != expectedX || st.Bounds.Y != expectedY {
 			t.Fatalf("期望居中坐标 (%d,%d)，实际为 (%d,%d)", expectedX, expectedY, st.Bounds.X, st.Bounds.Y)
+		}
+	})
+
+	t.Run("MacBookAir1470屏居中与底坞尺寸零裁切", func(t *testing.T) {
+		air := ScreenInfo{
+			DisplayID:     9,
+			Bounds:        Rect{X: 0, Y: 0, Width: 1470, Height: 956},
+			VisibleBounds: Rect{X: 0, Y: 67, Width: 1470, Height: 856},
+			ScaleFactor:   2.0,
+			IsPrimary:     true,
+		}
+		sm := NewDockStateMachine(DefaultDockConfig(), []ScreenInfo{air})
+		b := sm.Bounds()
+		if b.Width != 944 || b.Height != 656 {
+			t.Fatalf("期望 1470×856 屏默认居中尺寸 944×656，实际为 %dx%d", b.Width, b.Height)
+		}
+		docked := sm.SnapToEdge(DockBottom, air.DisplayID)
+		if docked.Bounds.Height != DefaultHorizontalHeight {
+			t.Fatalf("期望底坞默认高 %d，实际为 %d", DefaultHorizontalHeight, docked.Bounds.Height)
 		}
 	})
 
@@ -98,7 +117,7 @@ func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
 		}
 	})
 
-	t.Run("小屏受MinWidth与MinHeight保护", func(t *testing.T) {
+	t.Run("小屏按可见区钳制且手动缩放受MinWidth与MinHeight保护", func(t *testing.T) {
 		small := ScreenInfo{
 			DisplayID:     11,
 			Bounds:        Rect{X: 0, Y: 0, Width: 1024, Height: 700},
@@ -108,11 +127,15 @@ func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
 		}
 		sm := NewDockStateMachine(DefaultDockConfig(), []ScreenInfo{small})
 		b := sm.Bounds()
-		if b.Width != DefaultCenterMinWidth {
-			t.Fatalf("期望受限于 MinWidth=%d，实际为 %d", DefaultCenterMinWidth, b.Width)
+		if b.Width != DefaultCenterPreferredWidth {
+			t.Fatalf("期望 1024 宽屏居中宽 %d，实际为 %d", DefaultCenterPreferredWidth, b.Width)
 		}
-		if b.Height != DefaultCenterMinHeight {
-			t.Fatalf("期望受限于 MinHeight=%d，实际为 %d", DefaultCenterMinHeight, b.Height)
+		if b.Height != small.VisibleBounds.Height {
+			t.Fatalf("期望 640 可见高屏钳制至工作区高 %d，实际为 %d", small.VisibleBounds.Height, b.Height)
+		}
+		resized := sm.Resize(Rect{X: 100, Y: 40, Width: 500, Height: 300})
+		if resized.Bounds.Width != DefaultCenterMinWidth || resized.Bounds.Height != DefaultCenterMinHeight {
+			t.Fatalf("手动缩小期望受限于 %dx%d，实际为 %dx%d", DefaultCenterMinWidth, DefaultCenterMinHeight, resized.Bounds.Width, resized.Bounds.Height)
 		}
 	})
 

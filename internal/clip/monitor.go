@@ -306,6 +306,10 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 	if cls.ContentType == domain.ContentTypeRichText {
 		item.RichHTML = snap.HTML
 		item.ByteSize = int64(len(contentText) + len(snap.HTML))
+	} else if cls.ContentType == domain.ContentTypeLink && strings.TrimSpace(snap.HTML) != "" {
+		// 保留浏览器复制链接附带的锚文本 HTML，便于链接卡片优先渲染人类可读摘要。
+		item.RichHTML = snap.HTML
+		item.ByteSize = int64(len(contentText))
 	} else if cls.ContentType == domain.ContentTypeImage {
 		item.ByteSize = int64(len(snap.ImagePNG))
 	} else {

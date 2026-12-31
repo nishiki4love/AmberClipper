@@ -279,19 +279,21 @@ const (
 	DefaultSnapThreshold   = 24
 	DefaultDetachThreshold = 32
 
-	DefaultCenterWidthRatio  = 0.60
-	DefaultCenterHeightRatio = 0.62
-	DefaultCenterMinWidth    = 680
-	DefaultCenterMaxWidth    = 1120
-	DefaultCenterMinHeight   = 480
-	DefaultCenterMaxHeight   = 760
+	DefaultCenterWidthRatio      = 0.60
+	DefaultCenterHeightRatio     = 0.62
+	DefaultCenterPreferredWidth  = 944
+	DefaultCenterPreferredHeight = 656
+	DefaultCenterMinWidth        = 680
+	DefaultCenterMaxWidth        = 1120
+	DefaultCenterMinHeight       = 480
+	DefaultCenterMaxHeight       = 760
 
 	DefaultSideWidth          = 380
 	DefaultSideMinWidth       = 320
 	DefaultSideMaxWidth       = 560
 	DefaultSideMargin         = 16
 	DefaultSideEdgeInset      = 16
-	DefaultHorizontalHeight   = 440
+	DefaultHorizontalHeight   = 460
 	DefaultHorizontalMinH     = 320
 	DefaultHorizontalMaxH     = 540
 	DefaultHorizontalMargin   = 16
@@ -312,6 +314,10 @@ type DockConfig struct {
 	CenterWidthRatio float64
 	/** 居中悬浮默认占屏幕可见区高度比例（0.58~0.66），默认 0.62。 */
 	CenterHeightRatio float64
+	/** 居中悬浮默认期望宽度（完整容纳双件悬浮 920px 主面板与 24px 外边距），默认 944。 */
+	PreferredWidth int
+	/** 居中悬浮默认期望高度（完整容纳搜滤胶囊与 3×2 六卡网格及底栏），默认 656。 */
+	PreferredHeight int
 	/** 居中悬浮最小/最大宽度限制。 */
 	MinWidth int
 	MaxWidth int
@@ -346,6 +352,8 @@ func DefaultDockConfig() DockConfig {
 		DetachThreshold:         DefaultDetachThreshold,
 		CenterWidthRatio:        DefaultCenterWidthRatio,
 		CenterHeightRatio:       DefaultCenterHeightRatio,
+		PreferredWidth:          DefaultCenterPreferredWidth,
+		PreferredHeight:         DefaultCenterPreferredHeight,
 		MinWidth:                DefaultCenterMinWidth,
 		MaxWidth:                DefaultCenterMaxWidth,
 		MinHeight:               DefaultCenterMinHeight,
@@ -381,6 +389,12 @@ func normalizeDockConfig(cfg DockConfig) DockConfig {
 	}
 	if cfg.CenterHeightRatio <= 0 || cfg.CenterHeightRatio > 1 {
 		cfg.CenterHeightRatio = def.CenterHeightRatio
+	}
+	if cfg.PreferredWidth <= 0 {
+		cfg.PreferredWidth = def.PreferredWidth
+	}
+	if cfg.PreferredHeight <= 0 {
+		cfg.PreferredHeight = def.PreferredHeight
 	}
 	if cfg.MinWidth <= 0 {
 		cfg.MinWidth = def.MinWidth
@@ -586,18 +600,19 @@ func (m *DockStateMachine) SizeLimits() (minW, minH, maxW, maxH int) {
 
 /**
  * 按当前屏幕可见工作区计算默认居中悬浮矩形（不采纳用户自定义浮动尺寸）。
- * 宽度按可见区比例（默认 60%）并受 MinWidth/MaxWidth 约束，高度按默认 62% 并受 MinHeight/MaxHeight 约束；
- * 若屏幕可见区小于配置下限，则安全收缩至可见区以内。
+ * 宽度取可见区比例与默认期望宽度（944px）之较大值并受 MinWidth/MaxWidth 约束，
+ * 高度取可见区比例与默认期望高度（656px）之较大值并受 MinHeight/MaxHeight 约束；
+ * 若屏幕可见区小于期望尺寸，则安全收缩至可见区以内。
  * @param {ScreenInfo} screen 目标显示器信息。
  * @returns {Rect} 居中悬浮矩形。
  */
 func (m *DockStateMachine) DefaultCenteredBounds(screen ScreenInfo) Rect {
 	wa := screen.WorkArea()
 	if wa.Empty() {
-		return Rect{X: 0, Y: 0, Width: m.cfg.MinWidth, Height: m.cfg.MinHeight}
+		return Rect{X: 0, Y: 0, Width: m.cfg.PreferredWidth, Height: m.cfg.PreferredHeight}
 	}
-	rawW := int(math.Round(float64(wa.Width) * m.cfg.CenterWidthRatio))
-	rawH := int(math.Round(float64(wa.Height) * m.cfg.CenterHeightRatio))
+	rawW := maxInt(int(math.Round(float64(wa.Width)*m.cfg.CenterWidthRatio)), m.cfg.PreferredWidth)
+	rawH := maxInt(int(math.Round(float64(wa.Height)*m.cfg.CenterHeightRatio)), m.cfg.PreferredHeight)
 
 	w := clampToWorkArea(rawW, m.cfg.MinWidth, m.cfg.MaxWidth, wa.Width)
 	h := clampToWorkArea(rawH, m.cfg.MinHeight, m.cfg.MaxHeight, wa.Height)

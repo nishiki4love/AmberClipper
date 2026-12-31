@@ -21,8 +21,8 @@ const (
 	DefaultPanelOpacity = 88
 	/** DefaultDrawerWidth 表示左右边缘吸附抽屉的默认宽度（像素）。 */
 	DefaultDrawerWidth = 380
-	/** DefaultGalleryHeight 表示上下边缘吸附横向画廊的默认高度（像素）。 */
-	DefaultGalleryHeight = 340
+	/** DefaultGalleryHeight 表示上下边缘吸附横向画廊的默认高度（像素，容纳胶囊、单行 286px 五卡与底栏）。 */
+	DefaultGalleryHeight = 460
 	/** DefaultSearchPageSize 表示剪贴板列表分页懒加载的默认单页条数。 */
 	DefaultSearchPageSize = 120
 )
@@ -243,8 +243,8 @@ func DefaultAppSettings() AppSettings {
 		DockEdge:              DockEdgeCenter,
 		WindowGeometry: WindowGeometry{
 			DockEdge:      DockEdgeCenter,
-			Width:         920,
-			Height:        580,
+			Width:         944,
+			Height:        656,
 			DrawerWidth:   DefaultDrawerWidth,
 			GalleryHeight: DefaultGalleryHeight,
 		},
