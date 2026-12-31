@@ -42,6 +42,48 @@ func bindBackdropScrim(state *PanelState) func() s.Color {
 }
 
 /**
+ * sansFontAttr 返回 macOS 原生无衬线中英文排版字体属性（PingFang SC / SF Pro Text）。
+ * @returns 供元素 .Style(...) 使用的字体族属性。
+ */
+func sansFontAttr() s.Attr {
+	return s.Font(theme.NativeSansFontStack)
+}
+
+/**
+ * monoFontAttr 返回 macOS 原生等宽数值与代码字体属性（SF Mono / Menlo）。
+ * 用于卡片序号、快捷键提示、色值 HEX/OKLCH、代码块、域名、密钥掩码与文件路径。
+ * @returns 供元素 .Style(...) 使用的等宽字体族属性。
+ */
+func monoFontAttr() s.Attr {
+	return s.Font(theme.NativeMonoFontStack)
+}
+
+/**
+ * bindCapsuleShadow 生成上方独立搜滤胶囊条的极轻环境漫反射阴影（对齐 DESIGN.md 2.2 节与 Stitch 设计稿）。
+ * @param state 主面板状态模型。
+ * @returns 动态 BoxShadow 属性绑定。
+ */
+func bindCapsuleShadow(state *PanelState) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		t := state.Theme.Get()
+		if t.Dark {
+			return s.Shadow(s.BoxShadow{
+				X:     0,
+				Y:     14,
+				Blur:  38,
+				Color: t.CapsuleShadowColor.ToStyleColor(),
+			})
+		}
+		return s.Shadow(s.BoxShadow{
+			X:     0,
+			Y:     12,
+			Blur:  36,
+			Color: t.CapsuleShadowColor.ToStyleColor(),
+		})
+	})
+}
+
+/**
  * bindPanelShadow 生成符合 DESIGN.md 2.2 节的极轻环境漫反射悬浮阴影，拒绝厚重纯黑轮廓。
  * @param state 主面板状态模型。
  * @returns 动态 BoxShadow 属性绑定。
@@ -52,15 +94,15 @@ func bindPanelShadow(state *PanelState) s.Attr {
 		if t.Dark {
 			return s.Shadow(s.BoxShadow{
 				X:     0,
-				Y:     20,
-				Blur:  48,
+				Y:     24,
+				Blur:  64,
 				Color: t.ShadowColor.ToStyleColor(),
 			})
 		}
 		return s.Shadow(s.BoxShadow{
 			X:     0,
-			Y:     16,
-			Blur:  40,
+			Y:     20,
+			Blur:  56,
 			Color: t.ShadowColor.ToStyleColor(),
 		})
 	})
@@ -146,15 +188,20 @@ func borderlessPillButton(state *PanelState, text string, active func() bool, on
 }
 
 /**
- * borderlessIconButton 创建 28×28 单色线性图标快捷按钮（无边框，悬停轻底色，激活态着微光底）。
+ * borderlessIconButton 创建 28×28 圆形无边框单色线性 SVG 图标按钮。
+ * 悬停仅浮现极低透明度圆底，激活态采用主题微光圆底与 AccentText 着色。
  * @param state 主面板状态模型。
- * @param glyph 单色线性字符符号。
+ * @param icon 预解析单色线性 *ui.SVG 图标。
+ * @param iconSize 图标渲染边长（逻辑像素，常规 16–18）。
  * @param label 无障碍名称与测试定位标识。
  * @param active 动态判断是否激活，可为 nil。
  * @param onClick 点击回调。
  * @returns 构建完成的图标按钮元素。
  */
-func borderlessIconButton(state *PanelState, glyph, label string, active func() bool, onClick func()) ui.Element {
+func borderlessIconButton(state *PanelState, icon *ui.SVG, iconSize float32, label string, active func() bool, onClick func()) ui.Element {
+	if iconSize <= 0 {
+		iconSize = 17
+	}
 	return ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
@@ -162,6 +209,8 @@ func borderlessIconButton(state *PanelState, glyph, label string, active func() 
 			s.Width(28),
 			s.Height(28),
 			s.Radius(14),
+			s.Align(s.Center),
+			s.Justify(s.Center),
 			s.Cursor(s.CursorPointer),
 			s.Background(func() s.Color {
 				t := state.Theme.Get()
@@ -173,17 +222,13 @@ func borderlessIconButton(state *PanelState, glyph, label string, active func() 
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
-			ui.Text(glyph).Style(
-				s.FontSize(14),
-				s.FontWeight(s.Light),
-				s.TextColor(func() s.Color {
-					t := state.Theme.Get()
-					if active != nil && active() {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
-			)
+			renderSVGIcon(icon, iconSize, func() s.Color {
+				t := state.Theme.Get()
+				if active != nil && active() {
+					return t.AccentText.ToStyleColor()
+				}
+				return t.TextSecondary.ToStyleColor()
+			})
 		})
 }
 

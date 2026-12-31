@@ -1,7 +1,12 @@
+/**
+ * @file internal/ui/panel.go
+ * @description 剪切板双件悬浮无边框毛玻璃主面板、隐形顶部悬停拖拽热区、三态卡片布局与全局快捷键绑定。
+ * 顶层根元素保持全透明以透出 macOS 原生 NSVisualEffectView 材质，内部胶囊与主面板各自承载主题玻璃层与轻阴影。
+ */
 package ui
 
 import (
-	"fmt"
+	"math"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -30,6 +35,10 @@ func PanelView(state *PanelState) func() {
  * @param state 主面板响应式状态模型。
  */
 func RenderPanel(state *PanelState) {
+	// 顶层窗口根画布保持透明，确保双件悬浮间隙与外围留白完整透出原生毛玻璃与桌面。
+	c := ui.Current()
+	c.Root().Style(s.Background(s.Transparent))
+
 	ui.Themed(func() *ui.Theme {
 		return state.Theme.Get().ToUITheme()
 	}).
@@ -37,6 +46,7 @@ func RenderPanel(state *PanelState) {
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(s.Transparent),
+			sansFontAttr(),
 			s.Padding(12),
 			s.Align(s.Center),
 			s.Justify(s.Start),
@@ -58,6 +68,7 @@ func RenderPanel(state *PanelState) {
 					).
 					Children(func() {
 						ui.Text(state.SnapPreviewText).Style(
+							sansFontAttr(),
 							s.FontSize(12),
 							s.FontWeight(s.Semibold),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -65,7 +76,7 @@ func RenderPanel(state *PanelState) {
 					})
 			})
 
-			// 上方部件：独立窄搜滤胶囊条。
+			// 上方部件：独立窄搜滤胶囊条（垂直间距 14px）。
 			SearchCapsule(state)
 
 			// 下方部件：大圆角无边框毛玻璃主面板。
@@ -84,7 +95,8 @@ func RenderPanel(state *PanelState) {
 
 /**
  * registerPanelShortcuts 绑定剪切板主面板全部键盘操控快捷键：
- * 方向键切卡、1 至 9 速贴（含 ⇧ 纯文本）、↵ 与 ⇧↵ 粘贴、空格速览、⌘[ / ⌘] 切组、⌘\ 居中、⌘F / 搜索与 Esc 逐层退出。
+ * 方向键切卡、1 至 9 速贴（含 ⇧ 纯文本）、↵ 与 ⇧↵ 粘贴、空格速览、⌘T 文本工坊、
+ * ⌘[ / ⌘] 切组、⌘\ 居中、⌘F / 搜索与 Esc 逐层退出。
  */
 func registerPanelShortcuts(state *PanelState) {
 	// 方向键切卡（仅在无模态浮层打开时生效）。
@@ -179,6 +191,17 @@ func registerPanelShortcuts(state *PanelState) {
 		state.ToggleQuickLook()
 	})
 
+	// ⌘T 文本工坊入口。
+	ui.Shortcut(ui.Cmd, ui.KeyT, func() {
+		if !state.HasOpenOverlay() {
+			if state.Actions.OnOpenTextWorkshop != nil {
+				state.Actions.OnOpenTextWorkshop()
+			} else {
+				state.ShowToast("文本工坊（⌘T）")
+			}
+		}
+	})
+
 	// ⌘[ 与 ⌘] 切换上一个 / 下一个分组。
 	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() {
 		if !state.SettingsOpen.Peek() && state.PermissionGuideKind.Peek() == PermissionGuideNone {
@@ -208,14 +231,16 @@ func registerPanelShortcuts(state *PanelState) {
 		}
 	})
 
-	// Esc 逐层退出（权限引导 -> 偏好设置 -> 速览 -> 清空搜索/筛选 -> 隐藏面板）。
+	// Esc 逐层退出（权限引导 -> 偏好设置 -> 速览 -> 清空搜索/筛选 -> 收起筛选栏 -> 隐藏面板）。
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		state.HandleEscape()
 	})
 }
 
 /**
- * mainGlassPanel 渲染下方大圆角毛玻璃主面板，包含顶部可双击居中拖拽区、轻提示横幅、三态自适应卡片区与底部指令条。
+ * mainGlassPanel 渲染下方大圆角无边框毛玻璃主面板。
+ * 直接以 Padding(20) 起步呈现卡片区域与底栏，去除常驻文字拖拽条，
+ * 并在顶部极窄区域叠加隐形拖拽热区（悬停柔和浮现 36×4 圆角抓手条，支持拖拽与双击居中）。
  */
 func mainGlassPanel(state *PanelState) {
 	ui.Column().
@@ -231,21 +256,22 @@ func mainGlassPanel(state *PanelState) {
 					maxW = s.Length(t.Layout.DrawerWidth)
 				}
 				return s.Of(
+					s.Position(s.Relative),
 					s.Width(s.Fill),
 					s.MaxWidth(maxW),
 					s.Grow(1),
 					s.Background(t.PanelGlass.ToStyleColor()),
 					s.Radius(t.Radius.XL),
-					s.Padding(12, t.Spacing.PanelPad, 16, t.Spacing.PanelPad),
-					s.Gap(12),
+					s.Padding(t.Spacing.PanelPad),
+					s.Gap(16),
 					s.Overflow(s.Clip),
 				)
 			}),
 			bindPanelShadow(state),
 		).
 		Children(func() {
-			// 顶部轻量拖拽复位区（双击空白处复位居中）。
-			panelDragStrip(state)
+			// 顶部隐形拖拽与双击复位热区（不占据文档流空间，悬停柔和浮现 36×4 半透明抓手条）。
+			panelHiddenDragHandle(state)
 
 			// 轻量状态提示横幅（无边框微光底）。
 			ui.Show(func() bool {
@@ -262,6 +288,7 @@ func mainGlassPanel(state *PanelState) {
 					).
 					Children(func() {
 						ui.Text(state.ToastMessage).Style(
+							sansFontAttr(),
 							s.FontSize(12),
 							s.FontWeight(s.Medium),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -272,7 +299,7 @@ func mainGlassPanel(state *PanelState) {
 					})
 			})
 
-			// 主体卡片区：依据当前 LayoutMode 自适应切换 3x2 网格 / 5 卡横向画廊 / 纵向单列抽屉。
+			// 主体卡片区：依据当前 LayoutMode 自适应切换 3×2 网格 / 5 卡横向画廊 / 纵向单列抽屉。
 			ui.Box().
 				Style(
 					s.Width(s.Fill),
@@ -312,67 +339,79 @@ func mainGlassPanel(state *PanelState) {
 }
 
 /**
- * panelDragStrip 渲染面板顶部的极简拖拽把手区，支持拖动窗口与双击复位居中。
+ * panelHiddenDragHandle 渲染主面板顶部 18px 高的隐形窗口拖拽与双击居中热区。
+ * 默认完全透明以还原设计稿顶部干净留白，仅在鼠标悬停顶部极窄区域时柔和浮现 36×4 半透明圆角抓手条。
  */
-func panelDragStrip(state *PanelState) {
+func panelHiddenDragHandle(state *PanelState) {
 	ui.Row().
 		Label("拖拽区").
+		Group().
 		DragWindow().
 		OnWindowDoubleClick(func() {
 			state.ResetCenter()
 		}).
 		Style(
-			s.Width(s.Fill),
+			s.Position(s.Absolute),
+			s.Top(0),
+			s.Left(0),
+			s.Right(0),
+			s.Height(18),
 			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Padding(0, 2, 2, 2),
+			s.Justify(s.Center),
 			s.Cursor(s.CursorGrab),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				return dockEdgeLabel(state.DockEdge.Get())
-			}).Style(
-				s.FontSize(11),
-				s.FontWeight(s.Medium),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-			)
-
-			// 居中极简抓手条（无边框圆角柔条）。
 			ui.Box().Style(
 				s.Width(36),
 				s.Height(4),
 				s.Radius(2),
+				s.Opacity(0),
+				s.GroupHover(s.Opacity(1)),
 				s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
-					return t.TextSubtle.WithAlpha(0.35)
+					return t.TextSecondary.WithAlpha(0.38)
 				})),
-			)
-
-			ui.Text(func() string {
-				if state.DockEdge.Get().IsDocked() {
-					return "双击居中"
-				}
-				return "拖至边缘吸附"
-			}).Style(
-				s.FontSize(11),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 			)
 		})
 }
 
 /**
  * renderCardsForLayout 按当前停靠排版模式构建对应的卡片容器。
+ * - 居中悬浮态：3×2 六卡网格（间距 14px，单卡固定高 232px）。
+ * - 上/下吸附态：5 卡横向并排画廊（间距 14px，单卡高 286px），支持将鼠标垂直滚轮映射为横向翻页。
+ * - 左/右吸附态：380px 单列紧凑卡片流。
  */
 func renderCardsForLayout(state *PanelState, mode window.PanelLayoutMode) {
 	switch mode {
 	case window.LayoutGallery5:
-		// 上/下吸附：横向 5 卡画廊，支持水平滚动。
+		scrollState := ui.NewScrollState()
+		var galleryRow ui.Element
+
 		ui.Row().
+			Ref(&galleryRow).
+			TrackScroll(scrollState).
+			OnScroll(func(ev ui.ScrollEvent) bool {
+				// 当用户使用普通鼠标垂直滚轮时，将 DY 平滑映射为横向翻页偏移。
+				if ev.DY != 0 && math.Abs(float64(ev.DY)) > math.Abs(float64(ev.DX)) && galleryRow.Valid() {
+					curX := ui.Untrack(func() float32 { return scrollState.X() })
+					maxX := ui.Untrack(func() float32 { return scrollState.MaxX() })
+					nextX := curX + ev.DY
+					if nextX < 0 {
+						nextX = 0
+					}
+					if maxX > 0 && nextX > maxX {
+						nextX = maxX
+					}
+					galleryRow.ScrollTo(nextX, 0)
+					return true
+				}
+				return false
+			}).
 			Style(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.Overflow(s.ScrollX),
 				s.Gap(14),
-				s.Align(s.Stretch),
+				s.Align(s.Start),
 			).
 			Children(func() {
 				ui.For(state.Items, func(it domain.ClipItem) int64 { return it.ID }, func(it domain.ClipItem) {
@@ -381,7 +420,6 @@ func renderCardsForLayout(state *PanelState, mode window.PanelLayoutMode) {
 			})
 
 	case window.LayoutDrawerList:
-		// 左/右吸附：纵向单列流式抽屉。
 		ui.ScrollView().
 			Style(s.Width(s.Fill), s.Height(s.Fill)).
 			Children(func() {
@@ -395,7 +433,7 @@ func renderCardsForLayout(state *PanelState, mode window.PanelLayoutMode) {
 			})
 
 	default:
-		// 居中悬浮默认态：3×2 六卡网格，超出 6 条时平滑纵向滚动。
+		// 居中悬浮默认态：3×2 六卡网格，间距 14px，超出 6 条时平滑纵向滚动。
 		ui.ScrollView().
 			Style(s.Width(s.Fill), s.Height(s.Fill)).
 			Children(func() {
@@ -434,6 +472,7 @@ func emptyHistoryState(state *PanelState) {
 				}
 				return "暂无剪贴板历史"
 			}).Style(
+				sansFontAttr(),
 				s.FontSize(14),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -445,6 +484,7 @@ func emptyHistoryState(state *PanelState) {
 				}
 				return "复制任意文本、链接、代码、色值或截图后将自动收录于此"
 			}).Style(
+				sansFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
@@ -457,22 +497,4 @@ func emptyHistoryState(state *PanelState) {
 				})
 			})
 		})
-}
-
-/**
- * dockEdgeLabel 返回停靠位置对应的简体中文说明文本。
- */
-func dockEdgeLabel(edge window.DockEdge) string {
-	switch edge {
-	case window.DockLeft:
-		return "左侧吸附抽屉"
-	case window.DockRight:
-		return "右侧吸附抽屉"
-	case window.DockTop:
-		return "顶部吸附画廊"
-	case window.DockBottom:
-		return "底部吸附画廊"
-	default:
-		return fmt.Sprintf("居中悬浮%s3×2 网格", theme.MetaSeparator)
-	}
 }

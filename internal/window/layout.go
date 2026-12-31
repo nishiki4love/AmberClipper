@@ -291,11 +291,11 @@ const (
 	DefaultSideMaxWidth       = 560
 	DefaultSideMargin         = 16
 	DefaultSideEdgeInset      = 16
-	DefaultHorizontalHeight   = 340
-	DefaultHorizontalMinH     = 260
-	DefaultHorizontalMaxH     = 520
+	DefaultHorizontalHeight   = 440
+	DefaultHorizontalMinH     = 320
+	DefaultHorizontalMaxH     = 540
 	DefaultHorizontalMargin   = 16
-	DefaultHorizontalEdgeGap  = 16
+	DefaultHorizontalEdgeGap  = 24
 	DefaultMinVisibleTitleBar = 48
 )
 

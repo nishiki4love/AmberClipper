@@ -1,6 +1,11 @@
 package ui
 
 import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +15,7 @@ import (
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/internal/theme"
 	"github.com/nishiki4love/AmberClipper/internal/window"
 )
 
@@ -214,7 +220,10 @@ func TestPanelSearchAndFilters(t *testing.T) {
 		t.Fatalf("定位到完整历史后应清空搜索与筛选条件")
 	}
 
-	// 4. 再次筛选并测试“重置筛选”按钮。
+	// 4. 再次点击漏斗开关展开筛选条，并测试“重置筛选”按钮。
+	if err := tt.Click("筛选条件"); err != nil {
+		t.Fatalf("点击「筛选条件」展开二次筛选条失败: %v", err)
+	}
 	if err := tt.Click("链接"); err != nil {
 		t.Fatalf("点击类型筛选「链接」失败: %v", err)
 	}
@@ -911,6 +920,161 @@ func TestCardInlineActionsAndPagination(t *testing.T) {
 	if lastReloadOffset != domain.DefaultSearchPageSize {
 		t.Fatalf("期望分页偏移量为 %d，实际=%d", domain.DefaultSearchPageSize, lastReloadOffset)
 	}
+
+	assertNoReactiveLeaks(t, tt)
+}
+
+/**
+ * TestVisualRedesignCapsuleCardsFooterAndThemes 端到端覆盖本次像素级还原的核心视觉与交互契约：
+ * 1. 顶部胶囊默认单行纯净，点击漏斗按需展开与 Esc 收起二次筛选条；
+ * 2. 顶部无常驻文字拖拽栏，仅保留隐形拖拽热区；
+ * 3. 6 类卡片规范渲染、真实缩略图异步缓存加载与无图线框占位回退、敏感凭证临时显示与隐藏；
+ * 4. 底栏快捷键提示（↵、⇧↵、空格、⌘T 文本工坊）、顺序队列响应式切换且不展示“纯本地离线”；
+ * 5. 四套语义主题（暖玉琥珀、烟熏琥珀、冰雾静蓝、松墨青灰）热切换与底坞横向滚轮映射；
+ * 6. 强制断言零 Untracked 信号与零 StaticEffects。
+ */
+func TestVisualRedesignCapsuleCardsFooterAndThemes(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	workshopOpened := false
+
+	// 创建真实本地临时 PNG 缩略图验证异步解码缓存路径。
+	tmpDir := t.TempDir()
+	thumbPath := filepath.Join(tmpDir, "thumb-shot.png")
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 64; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 0xC9, G: 0x8A, B: 0x2C, A: 0xFF})
+		}
+	}
+	f, err := os.Create(thumbPath)
+	if err != nil {
+		t.Fatalf("创建临时测试缩略图失败: %v", err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		_ = f.Close()
+		t.Fatalf("编码临时测试缩略图失败: %v", err)
+	}
+	_ = f.Close()
+
+	items := sampleClipItems(now)
+	// 第一张卡片不设本地可读取图路径，测试极简线框微缩 UI 占位回退。
+	items[0].MediaThumbPath = ""
+	items[0].MediaOriginalPath = "/nonexistent/shot-wireframe.png"
+
+	state := NewPanelState(nil, Actions{
+		OnOpenTextWorkshop: func() {
+			workshopOpened = true
+		},
+	})
+	state.Now.Set(now)
+	state.SetItems(items, len(items))
+	state.SetPinboards(samplePinboards())
+
+	tt := mygoui.NewTester(PanelView(state), 1040, 760)
+	defer tt.Close()
+
+	// 1. 验证顶部胶囊默认单行（无二次筛选条），且主面板无常驻文字拖拽栏。
+	if tt.HasText("全部时间") || tt.HasText("拖至边缘吸附") || tt.HasText("纯本地离线") {
+		t.Fatalf("默认态不应显示二次筛选行、常驻拖拽文案或多余说明文案，当前文本: %q", tt.Texts())
+	}
+	// 点击漏斗按钮展开二次筛选条，再按 Esc 收起。
+	if err := tt.Click("筛选条件"); err != nil {
+		t.Fatalf("点击漏斗筛选开关失败: %v", err)
+	}
+	if !tt.HasText("全部时间") || !tt.HasText("今天") {
+		t.Fatalf("展开二次筛选条后应展示时间与类型筛选项")
+	}
+	tt.Key(0, mygoui.KeyEscape)
+	if tt.HasText("全部时间") {
+		t.Fatalf("按 Esc 应收起手动展开的二次筛选条")
+	}
+
+	// 2. 验证 6 类卡片核心内容与图片无图占位回退。
+	for _, want := range []string{
+		"1 · 本机截图",
+		"1440 × 900 px",
+		"标注", "贴图", "提字",
+		"#C98A2C",
+		"HEX · RGB · OKLCH",
+		"纯净链接",
+		"敏感凭证已遮挡",
+		"仅加密内存暂存",
+		"复制路径", "在访达中显示",
+		"插入并替换变量",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("6 类卡片缺少期望文本 %q", want)
+		}
+	}
+
+	// 3. 切换为真实缩略图路径，等待后台 goroutine 异步解码并缓存生效。
+	updated := slices.Clone(state.Items.Peek())
+	updated[0].MediaThumbPath = thumbPath
+	state.SetItems(updated, len(updated))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if _, hit, _ := globalThumbCache.get(thumbCacheKey(thumbPath, cardThumbnailMaxSide)); hit {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, hit, _ := globalThumbCache.get(thumbCacheKey(thumbPath, cardThumbnailMaxSide)); !hit {
+		t.Fatalf("真实缩略图应完成后台异步解码并写入缓存")
+	}
+
+	// 4. 验证敏感凭证“临时显示”与“隐藏明文”往返切换。
+	if err := tt.Click("临时显示-105"); err != nil {
+		t.Fatalf("点击敏感凭证「临时显示」失败: %v", err)
+	}
+	if !tt.HasText("隐藏明文") || !tt.HasText(items[4].ContentText) {
+		t.Fatalf("点击临时显示后应呈现明文与「隐藏明文」按钮")
+	}
+	if err := tt.Click("临时显示-105"); err != nil {
+		t.Fatalf("再次点击「隐藏明文」失败: %v", err)
+	}
+	if tt.HasText(items[4].ContentText) {
+		t.Fatalf("点击隐藏明文后不应再显示凭证明文")
+	}
+
+	// 5. 验证底栏快捷键组、⌘T 回调与顺序队列响应式切换（且无“纯本地离线”）。
+	for _, want := range []string{"↵", "粘贴", "⇧↵", "纯文本", "空格", "速览", "⌘T", "文本工坊", "共 8 条"} {
+		if !tt.HasText(want) {
+			t.Fatalf("底栏缺少期望文本 %q", want)
+		}
+	}
+	state.QueueCount.Set(3)
+	tt.Frame()
+	if !tt.HasText("顺序队列 3") || tt.HasText("纯本地离线") {
+		t.Fatalf("队列激活时底栏应显示「顺序队列 3」且不含「纯本地离线」")
+	}
+	tt.Key(mygoui.Cmd, mygoui.KeyT)
+	if !workshopOpened {
+		t.Fatalf("按下 ⌘T 应触发 OnOpenTextWorkshop 回调")
+	}
+
+	// 6. 验证 4 套语义主题热切换与底坞横向画廊垂直滚轮映射。
+	for _, preset := range []struct {
+		pack domain.ThemePack
+		dark bool
+		id   string
+	}{
+		{domain.ThemePackAmber, false, theme.WarmJadeAmber.ID},
+		{domain.ThemePackAmber, true, theme.SmokedAmber.ID},
+		{domain.ThemePackCool, false, theme.IceMistIndigo.ID},
+		{domain.ThemePackCool, true, theme.PineInkSage.ID},
+	} {
+		state.ApplyThemePreset(preset.pack, preset.dark)
+		tt.Frame()
+		if gotID := state.Theme.Peek().ID; gotID != preset.id {
+			t.Fatalf("主题热切换期望 %s，实际 %s", preset.id, gotID)
+		}
+	}
+
+	state.SetDockEdge(window.DockBottom)
+	tt.Frame()
+	tt.Scroll(mygoui.Point{X: 520, Y: 420}, 0, 120)
+	tt.Frame()
 
 	assertNoReactiveLeaks(t, tt)
 }

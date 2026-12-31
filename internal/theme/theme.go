@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -33,8 +34,12 @@ type Theme struct {
 	FocusedCardBg RGBA
 	/** InsetBg 为代码、链接与凭证等内嵌内容的微沉降扁平底色。 */
 	InsetBg RGBA
-	/** ShadowColor 为极轻环境漫反射悬浮阴影色。 */
+	/** IconHoverBg 为胶囊动作图标与轻文字按钮悬停时的极低透明度圆底。 */
+	IconHoverBg RGBA
+	/** ShadowColor 为主悬浮面板的极轻环境漫反射阴影色。 */
 	ShadowColor RGBA
+	/** CapsuleShadowColor 为上方独立搜滤胶囊条的极轻环境漫反射阴影色。 */
+	CapsuleShadowColor RGBA
 
 	/** TextPrimary 为标题与正文主文本色。 */
 	TextPrimary RGBA
@@ -75,26 +80,28 @@ type Theme struct {
  * 弱文本色在 DESIGN.md 基准暖灰 #78716C 上微调至 #756E69，以确保在 1 号聚焦微光卡片上同样满足 >= 4.5:1 对比度。
  */
 var WarmJadeAmber = Theme{
-	ID:                "warm_jade_amber",
-	Name:              "暖玉琥珀",
-	Pack:              domain.ThemePackAmber,
-	Dark:              false,
-	Background:        MustHex("#FAF8F4"),
-	MenuBarGlass:      NewRGBA(255, 255, 255, 0.32),
-	CapsuleGlass:      NewRGBA(255, 255, 255, 0.68),
-	PanelGlass:        NewRGBA(255, 255, 255, 0.64),
-	CardDefault:       NewRGBA(255, 255, 255, 0.65),
-	CardHover:         NewRGBA(255, 255, 255, 0.78),
-	FocusedCardBg:     MustHex("#FBF5EA").WithAlpha(0.85),
-	InsetBg:           MustHex("#FAF8F4").WithAlpha(0.85),
-	ShadowColor:       NewRGBA(31, 29, 26, 0.09),
-	TextPrimary:       MustHex("#1F1D1A"),
-	TextSecondary:     MustHex("#57534E"),
-	TextSubtle:        MustHex("#756E69"),
-	AccentText:        MustHex("#855410"),
-	AccentSwatch:      MustHex("#C98A2C"),
-	AccentSwatchText:  MustHex("#2C1D08"),
-	AccentSwatchOKLCH: "oklch(0.67 0.13 72)",
+	ID:                 "warm_jade_amber",
+	Name:               "暖玉琥珀",
+	Pack:               domain.ThemePackAmber,
+	Dark:               false,
+	Background:         MustHex("#FAF8F4"),
+	MenuBarGlass:       NewRGBA(255, 255, 255, 0.32),
+	CapsuleGlass:       NewRGBA(255, 255, 255, 0.65),
+	PanelGlass:         NewRGBA(255, 255, 255, 0.60),
+	CardDefault:        NewRGBA(255, 255, 255, 0.65),
+	CardHover:          NewRGBA(255, 255, 255, 0.76),
+	FocusedCardBg:      MustHex("#FBF5EA").WithAlpha(0.85),
+	InsetBg:            MustHex("#FAF8F4").WithAlpha(0.85),
+	IconHoverBg:        NewRGBA(255, 255, 255, 0.60),
+	ShadowColor:        NewRGBA(31, 29, 26, 0.09),
+	CapsuleShadowColor: NewRGBA(31, 29, 26, 0.08),
+	TextPrimary:        MustHex("#1F1D1A"),
+	TextSecondary:      MustHex("#57534E"),
+	TextSubtle:         MustHex("#756E69"),
+	AccentText:         MustHex("#855410"),
+	AccentSwatch:       MustHex("#C98A2C"),
+	AccentSwatchText:   MustHex("#2C1D08"),
+	AccentSwatchOKLCH:  "oklch(0.67 0.13 72)",
 	Scale: [5]RGBA{
 		MustHex("#FBF5EA"),
 		MustHex("#E6CB9A"),
@@ -118,26 +125,28 @@ var WarmJadeAmber = Theme{
  * 弱文本色使用经 WCAG 2.1 校准的 #8D96A5，在深岩灰玻璃、悬停卡片与 1 号聚焦卡片上均满足 >= 4.5:1。
  */
 var SmokedAmber = Theme{
-	ID:                "smoked_amber",
-	Name:              "烟熏琥珀",
-	Pack:              domain.ThemePackAmber,
-	Dark:              true,
-	Background:        MustHex("#14171E"),
-	MenuBarGlass:      NewRGBA(0, 0, 0, 0.30),
-	CapsuleGlass:      NewRGBA(20, 23, 30, 0.78),
-	PanelGlass:        NewRGBA(20, 23, 30, 0.76),
-	CardDefault:       NewRGBA(255, 255, 255, 0.06),
-	CardHover:         NewRGBA(255, 255, 255, 0.09),
-	FocusedCardBg:     MustHex("#D6AC63").WithAlpha(0.12),
-	InsetBg:           NewRGBA(0, 0, 0, 0.25),
-	ShadowColor:       NewRGBA(0, 0, 0, 0.48),
-	TextPrimary:       MustHex("#F3F4F6"),
-	TextSecondary:     MustHex("#9CA3AF"),
-	TextSubtle:        MustHex("#8D96A5"),
-	AccentText:        MustHex("#D6AC63"),
-	AccentSwatch:      MustHex("#C98A2C"),
-	AccentSwatchText:  MustHex("#2C1D08"),
-	AccentSwatchOKLCH: "oklch(0.67 0.13 72)",
+	ID:                 "smoked_amber",
+	Name:               "烟熏琥珀",
+	Pack:               domain.ThemePackAmber,
+	Dark:               true,
+	Background:         MustHex("#14171E"),
+	MenuBarGlass:       NewRGBA(0, 0, 0, 0.30),
+	CapsuleGlass:       NewRGBA(20, 23, 30, 0.78),
+	PanelGlass:         NewRGBA(20, 23, 30, 0.76),
+	CardDefault:        NewRGBA(255, 255, 255, 0.06),
+	CardHover:          NewRGBA(255, 255, 255, 0.09),
+	FocusedCardBg:      MustHex("#D6AC63").WithAlpha(0.12),
+	InsetBg:            NewRGBA(0, 0, 0, 0.25),
+	IconHoverBg:        NewRGBA(255, 255, 255, 0.10),
+	ShadowColor:        NewRGBA(0, 0, 0, 0.48),
+	CapsuleShadowColor: NewRGBA(0, 0, 0, 0.42),
+	TextPrimary:        MustHex("#F3F4F6"),
+	TextSecondary:      MustHex("#9CA3AF"),
+	TextSubtle:         MustHex("#8D96A5"),
+	AccentText:         MustHex("#D6AC63"),
+	AccentSwatch:       MustHex("#C98A2C"),
+	AccentSwatchText:   MustHex("#2C1D08"),
+	AccentSwatchOKLCH:  "oklch(0.67 0.13 72)",
 	Scale: [5]RGBA{
 		MustHex("#F3E4C8"),
 		MustHex("#E6CB9A"),
@@ -161,26 +170,28 @@ var SmokedAmber = Theme{
  * 链接与信息色按 DESIGN.md 2.4 节复用冰海靛蓝 #244B70。
  */
 var IceMistIndigo = Theme{
-	ID:                "ice_mist_indigo",
-	Name:              "冰雾静蓝",
-	Pack:              domain.ThemePackCool,
-	Dark:              false,
-	Background:        MustHex("#F7F9FC"),
-	MenuBarGlass:      NewRGBA(255, 255, 255, 0.32),
-	CapsuleGlass:      NewRGBA(255, 255, 255, 0.68),
-	PanelGlass:        NewRGBA(255, 255, 255, 0.64),
-	CardDefault:       NewRGBA(255, 255, 255, 0.65),
-	CardHover:         NewRGBA(255, 255, 255, 0.78),
-	FocusedCardBg:     MustHex("#EDF4FA").WithAlpha(0.85),
-	InsetBg:           MustHex("#F7F9FC").WithAlpha(0.90),
-	ShadowColor:       NewRGBA(31, 29, 26, 0.09),
-	TextPrimary:       MustHex("#111827"),
-	TextSecondary:     MustHex("#4B5563"),
-	TextSubtle:        MustHex("#666D7A"),
-	AccentText:        MustHex("#244B70"),
-	AccentSwatch:      MustHex("#3B6E9C"),
-	AccentSwatchText:  MustHex("#FFFFFF"),
-	AccentSwatchOKLCH: "oklch(0.53 0.09 245)",
+	ID:                 "ice_mist_indigo",
+	Name:               "冰雾静蓝",
+	Pack:               domain.ThemePackCool,
+	Dark:               false,
+	Background:         MustHex("#F7F9FC"),
+	MenuBarGlass:       NewRGBA(255, 255, 255, 0.32),
+	CapsuleGlass:       NewRGBA(255, 255, 255, 0.70),
+	PanelGlass:         NewRGBA(255, 255, 255, 0.68),
+	CardDefault:        NewRGBA(255, 255, 255, 0.65),
+	CardHover:          NewRGBA(255, 255, 255, 0.78),
+	FocusedCardBg:      MustHex("#EDF4FA").WithAlpha(0.85),
+	InsetBg:            MustHex("#F7F9FC").WithAlpha(0.90),
+	IconHoverBg:        NewRGBA(255, 255, 255, 0.60),
+	ShadowColor:        NewRGBA(16, 37, 58, 0.10),
+	CapsuleShadowColor: NewRGBA(16, 37, 58, 0.08),
+	TextPrimary:        MustHex("#111827"),
+	TextSecondary:      MustHex("#4B5563"),
+	TextSubtle:         MustHex("#666D7A"),
+	AccentText:         MustHex("#244B70"),
+	AccentSwatch:       MustHex("#3B6E9C"),
+	AccentSwatchText:   MustHex("#FFFFFF"),
+	AccentSwatchOKLCH:  "oklch(0.53 0.09 245)",
 	Scale: [5]RGBA{
 		MustHex("#EDF4FA"),
 		MustHex("#ACCBE6"),
@@ -204,26 +215,28 @@ var IceMistIndigo = Theme{
  * 链接与信息色按 DESIGN.md 2.4 节复用鼠尾草浅苔玉 #9BB8A8。
  */
 var PineInkSage = Theme{
-	ID:                "pine_ink_sage",
-	Name:              "松墨青灰",
-	Pack:              domain.ThemePackCool,
-	Dark:              true,
-	Background:        MustHex("#131B18"),
-	MenuBarGlass:      NewRGBA(0, 0, 0, 0.30),
-	CapsuleGlass:      NewRGBA(19, 27, 24, 0.78),
-	PanelGlass:        NewRGBA(19, 27, 24, 0.78),
-	CardDefault:       NewRGBA(255, 255, 255, 0.06),
-	CardHover:         NewRGBA(255, 255, 255, 0.09),
-	FocusedCardBg:     MustHex("#7DA38E").WithAlpha(0.12),
-	InsetBg:           NewRGBA(0, 0, 0, 0.25),
-	ShadowColor:       NewRGBA(0, 0, 0, 0.48),
-	TextPrimary:       MustHex("#ECF2EF"),
-	TextSecondary:     MustHex("#A3B3AC"),
-	TextSubtle:        MustHex("#859A90"),
-	AccentText:        MustHex("#9BB8A8"),
-	AccentSwatch:      MustHex("#7DA38E"),
-	AccentSwatchText:  MustHex("#1A2921"),
-	AccentSwatchOKLCH: "oklch(0.68 0.05 158)",
+	ID:                 "pine_ink_sage",
+	Name:               "松墨青灰",
+	Pack:               domain.ThemePackCool,
+	Dark:               true,
+	Background:         MustHex("#131B18"),
+	MenuBarGlass:       NewRGBA(0, 0, 0, 0.30),
+	CapsuleGlass:       NewRGBA(19, 27, 24, 0.78),
+	PanelGlass:         NewRGBA(19, 27, 24, 0.78),
+	CardDefault:        NewRGBA(255, 255, 255, 0.06),
+	CardHover:          NewRGBA(255, 255, 255, 0.09),
+	FocusedCardBg:      MustHex("#7DA38E").WithAlpha(0.12),
+	InsetBg:            NewRGBA(0, 0, 0, 0.25),
+	IconHoverBg:        NewRGBA(255, 255, 255, 0.10),
+	ShadowColor:        NewRGBA(0, 0, 0, 0.48),
+	CapsuleShadowColor: NewRGBA(0, 0, 0, 0.42),
+	TextPrimary:        MustHex("#ECF2EF"),
+	TextSecondary:      MustHex("#A3B3AC"),
+	TextSubtle:         MustHex("#859A90"),
+	AccentText:         MustHex("#9BB8A8"),
+	AccentSwatch:       MustHex("#7DA38E"),
+	AccentSwatchText:   MustHex("#1A2921"),
+	AccentSwatchOKLCH:  "oklch(0.68 0.05 158)",
 	Scale: [5]RGBA{
 		MustHex("#C5D7CD"),
 		MustHex("#9BB8A8"),
@@ -297,6 +310,18 @@ func (t Theme) ApplyPanelOpacity(opacityPercent int) Theme {
 }
 
 /**
+ * VibrancyKind 返回当前主题对应的 macOS 原生 NSVisualEffectView 材质枚举。
+ * 浅色主题采用高通透 Popover 材质，深色主题采用沉静 HUD 材质。
+ * @returns 对应的 mygo.Vibrancy 枚举值。
+ */
+func (t Theme) VibrancyKind() mygo.Vibrancy {
+	if t.Dark {
+		return mygo.VibrancyHUD
+	}
+	return mygo.VibrancyPopover
+}
+
+/**
  * ToUITheme 将当前语义主题映射为 MyGo 原生 UI 引擎使用的 *ui.Theme。
  * 遵循彻底无边框视觉红线，将内建控件边框统一设为透明。
  */
@@ -311,7 +336,7 @@ func (t Theme) ToUITheme() *ui.Theme {
 	copied.Dark = t.Dark
 	copied.Background = t.PanelGlass.ToStyleColor()
 	copied.Surface = t.CardDefault.ToStyleColor()
-	copied.SurfaceHover = t.CardHover.ToStyleColor()
+	copied.SurfaceHover = t.IconHoverBg.ToStyleColor()
 	copied.SurfacePressed = t.FocusedCardBg.ToStyleColor()
 	copied.Border = style.Transparent
 	copied.BorderStrong = style.Transparent

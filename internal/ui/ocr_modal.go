@@ -135,13 +135,18 @@ func (st *OCRWindowState) Close() {
  */
 func OCRWindowView(st *OCRWindowState) func() {
 	return func() {
+		// 独立 OCR 浮窗保持顶层根画布透明，让原生 NSVisualEffectView 毛玻璃穿透。
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+
 		ui.Themed(func() *ui.Theme {
 			return st.Theme.Get().ToUITheme()
 		}).
 			Style(
 				s.Width(s.Fill),
 				s.Height(s.Fill),
-				s.Padding(16),
+				s.Padding(12),
+				sansFontAttr(),
 				s.Background(s.Transparent),
 			).
 			Children(func() {
@@ -223,35 +228,44 @@ func ocrHeaderBar(st *OCRWindowState) {
 			s.Gap(12),
 		).
 		Children(func() {
-			ui.Column().
-				Style(s.Grow(1), s.Gap(2)).
+			ui.Row().
+				Style(s.Grow(1), s.Align(s.Center), s.Gap(10)).
 				Children(func() {
-					ui.Text("离线文字识别").Style(
-						s.FontSize(16),
-						s.FontWeight(s.Semibold),
-						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-					)
-					ui.Text(func() string {
-						if st.Loading.Get() {
-							return "离线文字识别" + theme.MetaSeparator + "正在本地识别…"
-						}
-						if errMsg := strings.TrimSpace(st.ErrorMessage.Get()); errMsg != "" {
-							return "离线文字识别" + theme.MetaSeparator + "识别异常"
-						}
-						res := st.Analysis.Get()
-						engine := formatOCREngineName(res.OCR.Engine)
-						ms := res.OCR.Duration.Milliseconds()
-						if ms < 0 {
-							ms = 0
-						}
-						return fmt.Sprintf("离线文字识别%s%s%s%d ms", theme.MetaSeparator, engine, theme.MetaSeparator, ms)
-					}).Style(
-						s.FontSize(11),
-						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
-					)
+					renderSVGIcon(IconOCR, 18, bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
+						return t.AccentText
+					}))
+					ui.Column().
+						Style(s.Grow(1), s.Gap(2)).
+						Children(func() {
+							ui.Text("离线文字识别").Style(
+								sansFontAttr(),
+								s.FontSize(16),
+								s.FontWeight(s.Semibold),
+								s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+							)
+							ui.Text(func() string {
+								if st.Loading.Get() {
+									return "离线文字识别" + theme.MetaSeparator + "正在本地识别…"
+								}
+								if errMsg := strings.TrimSpace(st.ErrorMessage.Get()); errMsg != "" {
+									return "离线文字识别" + theme.MetaSeparator + "识别异常"
+								}
+								res := st.Analysis.Get()
+								engine := formatOCREngineName(res.OCR.Engine)
+								ms := res.OCR.Duration.Milliseconds()
+								if ms < 0 {
+									ms = 0
+								}
+								return fmt.Sprintf("离线文字识别%s%s%s%d ms", theme.MetaSeparator, engine, theme.MetaSeparator, ms)
+							}).Style(
+								monoFontAttr(),
+								s.FontSize(11),
+								s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+							)
+						})
 				})
 
-			ocrPillButton(st, "关闭", false, func() {
+			ocrPillButtonWithIcon(st, IconClose, "关闭", false, func() {
 				st.Close()
 			})
 		})
@@ -275,13 +289,10 @@ func ocrLoadingBody(st *OCRWindowState) {
 		Children(func() {
 			ui.Spinner()
 			ui.Text("正在使用本地引擎识别文字与二维码…").Style(
+				sansFontAttr(),
 				s.FontSize(13),
 				s.FontWeight(s.Medium),
 				s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-			)
-			ui.Text("纯本地离线运行"+theme.MetaSeparator+"绝不上传任何画面数据").Style(
-				s.FontSize(11),
-				s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 		})
 }
@@ -354,7 +365,7 @@ func ocrResultBody(st *OCRWindowState) {
 							ui.Row().
 								Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 								Children(func() {
-									ocrPillButton(st, "复制全文", true, func() {
+									ocrPillButtonWithIcon(st, IconCopy, "复制全文", true, func() {
 										txt := st.EditableText.Peek()
 										if st.Actions.OnCopyText != nil {
 											st.Actions.OnCopyText(txt)
@@ -538,12 +549,29 @@ func ocrQRCodeSection(st *OCRWindowState) {
  * ocrPillButton 渲染 OCR 浮窗内的无边框轻操作按钮。
  */
 func ocrPillButton(st *OCRWindowState, label string, primary bool, onClick func()) {
+	ocrPillButtonWithIcon(st, nil, label, primary, onClick)
+}
+
+/**
+ * ocrPillButtonWithIcon 渲染可选携带单色线性 SVG 图标的 OCR 浮窗无边框轻操作按钮。
+ */
+func ocrPillButtonWithIcon(st *OCRWindowState, icon *ui.SVG, label string, primary bool, onClick func()) {
+	colorFn := func() s.Color {
+		t := st.Theme.Get()
+		if primary {
+			return t.AccentText.ToStyleColor()
+		}
+		return t.TextPrimary.ToStyleColor()
+	}
+
 	ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
 		Style(
 			s.Padding(6, 12),
 			s.Radius(10),
+			s.Gap(5),
+			s.Align(s.Center),
 			s.Cursor(s.CursorPointer),
 			s.Background(func() s.Color {
 				t := st.Theme.Get()
@@ -555,7 +583,11 @@ func ocrPillButton(st *OCRWindowState, label string, primary bool, onClick func(
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
+			if icon != nil {
+				renderSVGIcon(icon, 14, colorFn)
+			}
 			ui.Text(label).Style(
+				sansFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(func() s.Weight {
 					if primary {
@@ -563,13 +595,7 @@ func ocrPillButton(st *OCRWindowState, label string, primary bool, onClick func(
 					}
 					return s.Medium
 				}),
-				s.TextColor(func() s.Color {
-					t := st.Theme.Get()
-					if primary {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextPrimary.ToStyleColor()
-				}),
+				s.TextColor(colorFn),
 			)
 		})
 }

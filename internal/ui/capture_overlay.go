@@ -1316,25 +1316,25 @@ func captureFloatingToolbar(st *CaptureOverlayState) {
 					bindSignalShadow(st.Theme),
 				).
 				Children(func() {
-					// 9 类标注工具按钮（单色线性图标 + 激活态主题微光圆底，无硬边框）。
+					// 9 类标注工具按钮（单色线性 SVG 图标 + 激活态主题微光圆底，无硬边框）。
 					tools := []struct {
 						tool  capture.ToolType
-						glyph string
+						icon  *ui.SVG
 						label string
 					}{
-						{capture.ToolRect, "▭", "矩形"},
-						{capture.ToolEllipse, "◯", "椭圆"},
-						{capture.ToolArrow, "↗", "箭头"},
-						{capture.ToolBrush, "✎", "画笔"},
-						{capture.ToolMosaic, "▦", "马赛克"},
-						{capture.ToolText, "T", "文字"},
-						{capture.ToolHighlight, "▬", "高亮"},
-						{capture.ToolStep, "①", "序号"},
-						{capture.ToolEyedropper, "◎", "吸管"},
+						{capture.ToolRect, IconToolRect, "矩形"},
+						{capture.ToolEllipse, IconToolEllipse, "椭圆"},
+						{capture.ToolArrow, IconToolArrow, "箭头"},
+						{capture.ToolBrush, IconToolBrush, "画笔"},
+						{capture.ToolMosaic, IconToolMosaic, "马赛克"},
+						{capture.ToolText, IconToolText, "文字"},
+						{capture.ToolHighlight, IconToolHighlight, "高亮"},
+						{capture.ToolStep, IconToolStep, "序号"},
+						{capture.ToolEyedropper, IconToolEyedropper, "吸管"},
 					}
 					for _, item := range tools {
 						entry := item
-						captureToolButton(st, entry.glyph, entry.label, func() bool {
+						captureToolButton(st, entry.icon, entry.label, func() bool {
 							return st.ActiveTool.Get() == entry.tool
 						}, func() {
 							if st.ActiveTool.Peek() == entry.tool {
@@ -1351,11 +1351,11 @@ func captureFloatingToolbar(st *CaptureOverlayState) {
 						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 					)
 
-					// 撤销 / 重做按钮。
-					captureActionPill(st, "撤销", false, func() bool { return !st.CanUndo.Get() }, func() {
+					// 撤销 / 重做按钮（配单色细线 SVG）。
+					captureActionPillWithIcon(st, IconUndo, "撤销", false, func() bool { return !st.CanUndo.Get() }, func() {
 						st.Undo()
 					})
-					captureActionPill(st, "重做", false, func() bool { return !st.CanRedo.Get() }, func() {
+					captureActionPillWithIcon(st, IconRedo, "重做", false, func() bool { return !st.CanRedo.Get() }, func() {
 						st.Redo()
 					})
 
@@ -1366,32 +1366,32 @@ func captureFloatingToolbar(st *CaptureOverlayState) {
 
 					// 右侧输出动作按模式区分。
 					if st.Mode == CaptureModeImageEditor {
-						captureActionPill(st, "覆盖原卡片", true, nil, func() {
+						captureActionPillWithIcon(st, nil, "覆盖原卡片", true, nil, func() {
 							st.TriggerOverwrite()
 						})
-						captureActionPill(st, "另存为新记录", false, nil, func() {
+						captureActionPillWithIcon(st, nil, "另存为新记录", false, nil, func() {
 							st.TriggerSaveAsNew()
 						})
-						captureActionPill(st, "贴图", false, nil, func() {
+						captureActionPillWithIcon(st, IconPin, "贴图", false, nil, func() {
 							st.TriggerPin()
 						})
-						captureActionPill(st, "取消", false, nil, func() {
+						captureActionPillWithIcon(st, IconClose, "取消", false, nil, func() {
 							st.TriggerCancel()
 						})
 					} else {
-						captureActionPill(st, "OCR 提字", false, nil, func() {
+						captureActionPillWithIcon(st, IconOCR, "OCR 提字", false, nil, func() {
 							st.TriggerOCR()
 						})
-						captureActionPill(st, "贴图", false, nil, func() {
+						captureActionPillWithIcon(st, IconPin, "贴图", false, nil, func() {
 							st.TriggerPin()
 						})
-						captureActionPill(st, "保存", false, nil, func() {
+						captureActionPillWithIcon(st, nil, "保存", false, nil, func() {
 							st.TriggerSave()
 						})
-						captureActionPill(st, "复制", true, nil, func() {
+						captureActionPillWithIcon(st, IconCopy, "复制", true, nil, func() {
 							st.TriggerCopy()
 						})
-						captureActionPill(st, "取消", false, nil, func() {
+						captureActionPillWithIcon(st, IconClose, "取消", false, nil, func() {
 							st.TriggerCancel()
 						})
 					}
@@ -1466,6 +1466,7 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 						}
 						return sample.Formatted
 					}).Style(
+						monoFontAttr(),
 						s.FontSize(12),
 						s.FontWeight(s.Semibold),
 						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -1627,9 +1628,14 @@ func captureColorSwatches(st *CaptureOverlayState) {
 }
 
 /**
- * captureToolButton 渲染胶囊工具栏中的单色线性工具图标按钮，激活态仅使用主题微光圆底，不加外描边。
+ * captureToolButton 渲染胶囊工具栏中的单色线性 SVG 工具图标按钮，激活态仅使用主题微光圆底，不加外描边。
+ * @param st 截图遮罩状态模型。
+ * @param icon 预解析的单色线性 *ui.SVG 图标。
+ * @param label 无障碍名称与测试定位标识。
+ * @param active 动态判断工具是否激活的闭包。
+ * @param onClick 点击回调。
  */
-func captureToolButton(st *CaptureOverlayState, glyph, label string, active func() bool, onClick func()) {
+func captureToolButton(st *CaptureOverlayState, icon *ui.SVG, label string, active func() bool, onClick func()) {
 	ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
@@ -1650,30 +1656,39 @@ func captureToolButton(st *CaptureOverlayState, glyph, label string, active func
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
-			ui.Text(glyph).Style(
-				s.FontSize(13),
-				s.FontWeight(s.Light),
-				s.TextColor(func() s.Color {
-					t := st.Theme.Get()
-					if active != nil && active() {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
-			)
+			renderSVGIcon(icon, 16, func() s.Color {
+				t := st.Theme.Get()
+				if active != nil && active() {
+					return t.AccentText.ToStyleColor()
+				}
+				return t.TextSecondary.ToStyleColor()
+			})
 		})
 }
 
 /**
- * captureActionPill 渲染主工具栏右侧的无边框轻动作按钮。
+ * captureActionPillWithIcon 渲染主工具栏右侧的无边框轻动作按钮，可选携带单色细线 SVG 前置图标。
  */
-func captureActionPill(st *CaptureOverlayState, text string, primary bool, disabled func() bool, onClick func()) {
+func captureActionPillWithIcon(st *CaptureOverlayState, icon *ui.SVG, text string, primary bool, disabled func() bool, onClick func()) {
+	colorFn := func() s.Color {
+		t := st.Theme.Get()
+		if disabled != nil && disabled() {
+			return t.TextSubtle.WithAlpha(0.55).ToStyleColor()
+		}
+		if primary {
+			return t.AccentText.ToStyleColor()
+		}
+		return t.TextPrimary.ToStyleColor()
+	}
+
 	btn := ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
 		Style(
 			s.Padding(5, 10),
 			s.Radius(9999),
+			s.Gap(5),
+			s.Align(s.Center),
 			s.Cursor(s.CursorPointer),
 			s.Background(func() s.Color {
 				t := st.Theme.Get()
@@ -1685,7 +1700,11 @@ func captureActionPill(st *CaptureOverlayState, text string, primary bool, disab
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
+			if icon != nil {
+				renderSVGIcon(icon, 14, colorFn)
+			}
 			ui.Text(text).Style(
+				sansFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(func() s.Weight {
 					if primary {
@@ -1693,16 +1712,7 @@ func captureActionPill(st *CaptureOverlayState, text string, primary bool, disab
 					}
 					return s.Medium
 				}),
-				s.TextColor(func() s.Color {
-					t := st.Theme.Get()
-					if disabled != nil && disabled() {
-						return t.TextSubtle.WithAlpha(0.55).ToStyleColor()
-					}
-					if primary {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextPrimary.ToStyleColor()
-				}),
+				s.TextColor(colorFn),
 			)
 		})
 	if disabled != nil {

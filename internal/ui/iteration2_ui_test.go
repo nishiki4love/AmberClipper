@@ -176,7 +176,7 @@ func TestSettingsCaptureTabAndAboutDataDir(t *testing.T) {
 		"马赛克/模糊",
 		"切换 HEX/RGB",
 		"撤销重做",
-		"AmberClipper v0.1.0" + theme.MetaSeparator + "纯本地离线" + theme.MetaSeparator + "零遥测",
+		"AmberClipper v0.1.0",
 	} {
 		if !tt.HasText(expected) {
 			t.Fatalf("快捷键与关于页缺少期望文案 %q", expected)
@@ -255,8 +255,8 @@ func TestOCRWindowModalStatesAndQRCodes(t *testing.T) {
 	// 1. 加载态验证。
 	st.SetLoading(true)
 	tt.Frame()
-	if !tt.HasText("正在本地识别") || !tt.HasText("绝不上传任何画面数据") {
-		t.Fatalf("加载态应展示离线识别进度提示")
+	if !tt.HasText("正在本地识别") || !tt.HasText("正在使用本地引擎识别文字与二维码") {
+		t.Fatalf("加载态应展示本地识别进度提示")
 	}
 
 	// 2. 错误态验证。

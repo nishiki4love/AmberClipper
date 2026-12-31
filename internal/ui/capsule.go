@@ -1,3 +1,9 @@
+/**
+ * @file internal/ui/capsule.go
+ * @description 标志性双件悬浮结构的上方独立窄搜滤胶囊条与按需展开二次筛选行。
+ * 默认保持单行全圆角细胶囊（最大宽 820px、Radius 9999、Padding 10×20），
+ * 仅在点击漏斗筛选开关、输入搜索词或激活任一筛选条件时，在胶囊与主面板之间展开轻量筛选条。
+ */
 package ui
 
 import (
@@ -12,7 +18,7 @@ import (
 )
 
 /**
- * typeFilterOption 定义搜滤胶囊条中的精简内容类型筛选项。
+ * typeFilterOption 定义二次筛选条中的精简内容类型筛选项。
  */
 type typeFilterOption struct {
 	Type  domain.ContentType
@@ -20,7 +26,7 @@ type typeFilterOption struct {
 }
 
 /**
- * timeFilterOption 定义搜滤胶囊条中的时间范围筛选项。
+ * timeFilterOption 定义二次筛选条中的时间范围筛选项。
  */
 type timeFilterOption struct {
 	Range domain.TimeRange
@@ -46,8 +52,9 @@ var (
 )
 
 /**
- * SearchCapsule 渲染标志性双件悬浮结构的上方独立窄搜滤胶囊条。
- * 遵循彻底无边框与去徽章化规范：左区搜索框与 ⌘F 提示，中区纯文字分组切换，右区 3 个单色快捷图标与精简筛选行。
+ * SearchCapsule 渲染上方独立窄搜滤胶囊条及按需展开的轻量二次筛选条。
+ * 居中态与底坞态最大宽 820px、全圆角 9999、内边距 10×20；
+ * 左右抽屉态自动适配 380px 宽度，折叠为紧凑搜索框与分组行。
  * @param state 主面板状态模型。
  */
 func SearchCapsule(state *PanelState) {
@@ -57,53 +64,72 @@ func SearchCapsule(state *PanelState) {
 				t := state.Theme.Get()
 				mode := state.LayoutMode.Get()
 				maxW := s.Length(t.Layout.CapsuleWidth)
-				if mode != window.LayoutGrid3x2 {
-					maxW = s.Fill
+				if mode == window.LayoutDrawerList {
+					maxW = s.Length(t.Layout.DrawerWidth)
 				}
 				return s.Of(
 					s.Width(s.Fill),
 					s.MaxWidth(maxW),
-					s.Background(t.CapsuleGlass.ToStyleColor()),
-					s.Radius(24),
-					s.Padding(10, 18),
+					s.Align(s.Center),
 					s.Gap(8),
 				)
 			}),
-			bindPanelShadow(state),
 		).
 		Children(func() {
-			// 第一行：搜索输入 + 纯文字分组切换 + 右侧单色线性快捷动作。
+			// 主胶囊体：默认单行全圆角细胶囊，彻底无边框。
 			ui.Row().
+				Label("搜滤胶囊条").
 				Style(
-					s.Width(s.Fill),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(12),
 					s.Dynamic(func() s.Attr {
-						if state.LayoutMode.Get() == window.LayoutDrawerList {
-							return s.Wrap(true)
+						t := state.Theme.Get()
+						mode := state.LayoutMode.Get()
+						if mode == window.LayoutDrawerList {
+							return s.Of(
+								s.Width(s.Fill),
+								s.Background(t.CapsuleGlass.ToStyleColor()),
+								s.Radius(20),
+								s.Padding(10, 14),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(8),
+								s.Wrap(true),
+							)
 						}
-						return s.Wrap(false)
+						return s.Of(
+							s.Width(s.Fill),
+							s.Background(t.CapsuleGlass.ToStyleColor()),
+							s.Radius(t.Radius.Full),
+							s.Padding(10, 20),
+							s.Align(s.Center),
+							s.Justify(s.SpaceBetween),
+							s.Gap(16),
+							s.Wrap(false),
+						)
 					}),
+					bindCapsuleShadow(state),
 				).
 				Children(func() {
-					// 左区：无边框搜索输入框与快捷键提示。
+					// 左区：18px 单色线性放大镜 SVG + 透明无框搜索输入框 + 等宽 ⌘F 提示。
 					searchBoxArea(state)
 
-					// 中区：纯文字分组切换（无边框、无背景胶囊）。
+					// 中区：纯文字分组切换（间距 16px，无背景框）。
 					pinboardSwitcher(state)
 
-					// 右区：3 个单色线性快捷动作（区域截图、长截图、安全模糊）与设置入口。
+					// 右区：28×28 圆形无边框单色线性 SVG 动作图标组。
 					capsuleQuickActions(state)
 				})
 
-			// 第二行：精简类型、时间与高频来源筛选行，以及激活筛选时的“定位到完整历史”入口。
-			filterBarRow(state)
+			// 按需展开的二次筛选轻条：仅当点击漏斗开关、输入搜索词或激活筛选时浮现。
+			ui.Show(func() bool {
+				return state.IsFilterBarVisibleReactive()
+			}, func() {
+				filterBarTray(state)
+			})
 		})
 }
 
 /**
- * searchBoxArea 渲染胶囊条左侧的无边框搜索输入框、放大镜标识与 ⌘F 提示。
+ * searchBoxArea 渲染胶囊条左区的 18px 放大镜 SVG、透明无框输入框、清空按钮与等宽 ⌘F 快捷键提示。
  */
 func searchBoxArea(state *PanelState) {
 	ui.Row().
@@ -112,16 +138,14 @@ func searchBoxArea(state *PanelState) {
 		}).
 		Style(
 			s.Grow(1),
-			s.MinWidth(200),
+			s.MinWidth(180),
 			s.Align(s.Center),
-			s.Gap(8),
+			s.Gap(10),
 		).
 		Children(func() {
-			ui.Text("⌕").Style(
-				s.FontSize(16),
-				s.FontWeight(s.Light),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
-			)
+			renderSVGIcon(IconSearch, 18, bindThemeColor(state, func(t theme.Theme) theme.RGBA {
+				return t.TextSecondary
+			}))
 
 			input := ui.TextInputBase(state.Query).
 				Placeholder("搜索剪贴板、OCR 文本或来源…").
@@ -140,12 +164,13 @@ func searchBoxArea(state *PanelState) {
 				Ref(&state.searchInput).
 				Style(
 					s.Grow(1),
-					s.MinWidth(120),
-					s.Padding(4, 2),
+					s.MinWidth(100),
+					s.Padding(2, 0),
 					s.Background(s.Transparent),
+					sansFontAttr(),
 					s.FontSize(13),
 					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-					s.PlaceholderColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
+					s.PlaceholderColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					s.CaretColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 				)
 
@@ -161,9 +186,11 @@ func searchBoxArea(state *PanelState) {
 			})
 
 			ui.Text("⌘F").Style(
+				monoFontAttr(),
 				s.FontSize(11),
 				s.FontWeight(s.Medium),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
+				s.Shrink(0),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 		})
 }
@@ -230,7 +257,7 @@ func handleSearchInputKey(state *PanelState, k ui.TextKey) bool {
 
 	if k.Key >= ui.Key1 && k.Key <= ui.Key9 {
 		idx := int(k.Key - ui.Key1)
-		// 搜索词为空时直接支持 1~9 与 ⇧1~⇧9 速贴；任意时刻均支持 ⌘1~⌘9 与 ⌘⇧1~⌘9。
+		// 搜索词为空时直接支持 1~9 与 ⇧1~⇧9 速贴；任意时刻均支持 ⌘1~⌘9 与 ⌘⇧1~⌘⇧9。
 		if k.Mods&ui.Cmd != 0 || ((k.Mods == 0 || k.Mods == ui.Shift) && state.Query.Peek() == "") {
 			state.PasteAtIndex(idx, k.Mods&ui.Shift != 0)
 			return true
@@ -274,14 +301,19 @@ func handleSearchContainerKey(state *PanelState, k ui.KeyEvent) bool {
 
 /**
  * pinboardSwitcher 渲染胶囊条中区的纯文字分组切换列表（全部历史 + 动态分组）。
- * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底。
+ * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底，项间距 16px。
  */
 func pinboardSwitcher(state *PanelState) {
 	ui.Row().
 		Style(
 			s.Align(s.Center),
-			s.Gap(12),
-			s.Wrap(true),
+			s.Shrink(0),
+			s.Dynamic(func() s.Attr {
+				if state.LayoutMode.Get() == window.LayoutDrawerList {
+					return s.Of(s.Gap(10), s.Wrap(true))
+				}
+				return s.Of(s.Gap(16), s.Wrap(false))
+			}),
 		).
 		Children(func() {
 			pinboardTabButton(state, 0, "全部历史")
@@ -293,7 +325,7 @@ func pinboardSwitcher(state *PanelState) {
 }
 
 /**
- * pinboardTabButton 渲染单个纯文字分组切换项。
+ * pinboardTabButton 渲染单个纯文字无边框分组切换项。
  */
 func pinboardTabButton(state *PanelState, boardID int64, name string) {
 	isActive := ui.NewMemo(func() bool {
@@ -306,20 +338,21 @@ func pinboardTabButton(state *PanelState, boardID int64, name string) {
 			state.SelectPinboard(boardID)
 		}).
 		Style(
-			s.Padding(2, 4),
+			s.Padding(2, 0),
 			s.Radius(6),
 			s.Cursor(s.CursorPointer),
 			s.Background(s.Transparent),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
 			ui.Text(name).Style(
+				sansFontAttr(),
 				s.FontSize(12),
+				s.SingleLine(true),
 				s.FontWeight(func() s.Weight {
 					if isActive.Get() {
-						return s.Bold
+						return s.Semibold
 					}
-					return s.Medium
+					return s.Regular
 				}),
 				s.TextColor(func() s.Color {
 					t := state.Theme.Get()
@@ -328,21 +361,24 @@ func pinboardTabButton(state *PanelState, boardID int64, name string) {
 					}
 					return t.TextSecondary.ToStyleColor()
 				}),
+				s.Hover(s.TextColor(s.Palette.Text)),
 			)
 		})
 }
 
 /**
- * capsuleQuickActions 渲染胶囊条右侧 3 个单色线性快捷动作按钮（区域截图、长截图、安全模糊）及设置按钮。
+ * capsuleQuickActions 渲染胶囊条右区 28×28 圆形无边框单色线性 SVG 动作按钮组。
+ * 包含区域截图、长截图、安全模糊，以及按需展开筛选条的漏斗按钮与偏好设置入口。
  */
 func capsuleQuickActions(state *PanelState) {
 	ui.Row().
 		Style(
 			s.Align(s.Center),
+			s.Shrink(0),
 			s.Gap(4),
 		).
 		Children(func() {
-			borderlessIconButton(state, "⌖", "区域截图", nil, func() {
+			borderlessIconButton(state, IconCropFree, 17, "区域截图", nil, func() {
 				if state.Actions.OnTriggerScreenshot != nil {
 					state.Actions.OnTriggerScreenshot()
 					return
@@ -350,7 +386,7 @@ func capsuleQuickActions(state *PanelState) {
 				state.ShowToast("区域截图（⌘⇧A）")
 			})
 
-			borderlessIconButton(state, "⇕", "长截图", nil, func() {
+			borderlessIconButton(state, IconUnfoldMore, 17, "长截图", nil, func() {
 				if state.Actions.OnTriggerScrollCapture != nil {
 					state.Actions.OnTriggerScrollCapture()
 					return
@@ -358,13 +394,19 @@ func capsuleQuickActions(state *PanelState) {
 				state.ShowToast("滚动长截图（⌥C）")
 			})
 
-			borderlessIconButton(state, "◌", "安全模糊", func() bool {
+			borderlessIconButton(state, IconBlurOn, 17, "安全模糊", func() bool {
 				return state.SafeBlurEnabled.Get()
 			}, func() {
 				state.ToggleSafeBlur()
 			})
 
-			borderlessIconButton(state, "⚙", "偏好设置", func() bool {
+			borderlessIconButton(state, IconFilter, 16, "筛选条件", func() bool {
+				return state.IsFilterBarVisibleReactive()
+			}, func() {
+				state.ToggleFilterBar()
+			})
+
+			borderlessIconButton(state, IconSettings, 16, "偏好设置", func() bool {
 				return state.SettingsOpen.Get()
 			}, func() {
 				if state.SettingsOpen.Peek() {
@@ -377,21 +419,32 @@ func capsuleQuickActions(state *PanelState) {
 }
 
 /**
- * filterBarRow 渲染精简类型、时间与高频来源应用筛选行，并在任一搜索或筛选激活时呈现“定位到完整历史”。
+ * filterBarTray 在胶囊条下方按需展开独立的轻量毛玻璃二次筛选条，
+ * 包含类型、时间与高频来源筛选以及激活筛选时的“定位到完整历史 · 重置筛选”轻文字条。
  */
-func filterBarRow(state *PanelState) {
+func filterBarTray(state *PanelState) {
 	ui.Row().
+		Label("二级筛选条").
 		Style(
-			s.Width(s.Fill),
-			s.Align(s.Center),
-			s.Justify(s.SpaceBetween),
-			s.Gap(10),
-			s.Wrap(true),
+			s.Dynamic(func() s.Attr {
+				t := state.Theme.Get()
+				return s.Of(
+					s.Width(s.Fill),
+					s.Background(t.CapsuleGlass.ToStyleColor()),
+					s.Radius(14),
+					s.Padding(7, 16),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(8),
+					s.Wrap(true),
+				)
+			}),
+			bindCapsuleShadow(state),
 		).
 		Children(func() {
-			// 类型与时间筛选纯文字组。
+			// 类型、时间与动态高频来源筛选纯文字组（扁平流式排布避免嵌套子行意外折行）。
 			ui.Row().
-				Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
+				Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).
 				Children(func() {
 					for _, opt := range capsuleTypeFilters {
 						filterOpt := opt
@@ -423,26 +476,22 @@ func filterBarRow(state *PanelState) {
 					ui.Show(func() bool {
 						return len(state.TopSourceApps.Get()) > 0
 					}, func() {
-						ui.Row().
-							Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).
-							Children(func() {
-								metaDot(state)
-								ui.For(state.TopSourceApps, func(st domain.SourceAppStat) string {
-									return st.SourceApp
-								}, func(appStat domain.SourceAppStat) {
-									appName := appStat.SourceApp
-									active := ui.NewMemo(func() bool {
-										return state.SourceAppFilter.Get() == appName
-									})
-									filterTextButton(state, appName, active, func() {
-										state.SetSourceAppFilter(appName)
-									})
-								})
+						metaDot(state)
+						ui.For(state.TopSourceApps, func(st domain.SourceAppStat) string {
+							return st.SourceApp
+						}, func(appStat domain.SourceAppStat) {
+							appName := appStat.SourceApp
+							active := ui.NewMemo(func() bool {
+								return state.SourceAppFilter.Get() == appName
 							})
+							filterTextButton(state, appName, active, func() {
+								state.SetSourceAppFilter(appName)
+							})
+						})
 					})
 				})
 
-			// 筛选或搜索激活时提供“定位到完整历史”与“重置筛选”。
+			// 筛选或搜索激活时提供“定位到完整历史 · 重置筛选”轻文字操作。
 			ui.Show(func() bool {
 				return state.HasActiveFilterReactive()
 			}, func() {
@@ -477,6 +526,7 @@ func filterTextButton(state *PanelState, label string, active *ui.Memo[bool], on
 		).
 		Children(func() {
 			ui.Text(label).Style(
+				sansFontAttr(),
 				s.FontSize(11),
 				s.FontWeight(func() s.Weight {
 					if active.Get() {

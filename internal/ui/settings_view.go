@@ -19,6 +19,9 @@ import (
  */
 func PreferencesView(state *PanelState) func() {
 	return func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+
 		ui.Themed(func() *ui.Theme {
 			return state.Theme.Get().ToUITheme()
 		}).
@@ -26,6 +29,7 @@ func PreferencesView(state *PanelState) func() {
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.Padding(16),
+				sansFontAttr(),
 				s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.PanelGlass })),
 			).
 			Children(func() {
@@ -94,32 +98,46 @@ func SettingsContent(state *PanelState, showClose bool) {
 			s.Justify(s.SpaceBetween),
 		).
 		Children(func() {
-			ui.Column().
-				Style(s.Gap(2)).
-				Children(func() {
-					ui.Text("偏好设置").Style(
-						s.FontSize(16),
-						s.FontWeight(s.Semibold),
-						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-					)
-					ui.Text("AmberClipper"+theme.MetaSeparator+"纯本地离线配置").Style(
-						s.FontSize(11),
-						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
-					)
-				})
+			ui.Text("偏好设置").Style(
+				sansFontAttr(),
+				s.FontSize(16),
+				s.FontWeight(s.Semibold),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+			)
 
 			if showClose {
-				borderlessActionButton(state, "关闭设置", true, func() {
-					state.CloseSettings()
-				})
+				ui.ButtonBase().
+					Label("关闭设置").
+					OnClick(func() {
+						state.CloseSettings()
+					}).
+					Style(
+						s.Padding(4, 8),
+						s.Radius(8),
+						s.Gap(4),
+						s.Align(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Background(s.Transparent),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
+					).
+					Children(func() {
+						renderSVGIcon(IconClose, 13, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText }))
+						ui.Text("关闭设置").Style(
+							sansFontAttr(),
+							s.FontSize(12),
+							s.FontWeight(s.Medium),
+							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+						)
+					})
 			}
 		})
 
-	// 双栏无边框主体。
+	// 双栏无边框主体（顶对齐，左侧导航撑满高度）。
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
+			s.Align(s.Start),
 			s.Gap(16),
 			s.Overflow(s.Clip),
 		).
@@ -173,6 +191,7 @@ func settingsSidebar(state *PanelState) {
 	ui.Column().
 		Style(
 			s.Width(156),
+			s.Height(s.Fill),
 			s.Padding(8),
 			s.Radius(14),
 			s.Gap(4),
@@ -880,6 +899,7 @@ func settingsShortcutsTab(state *PanelState) {
 										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 									)
 									ui.Text(entry.key).Style(
+										monoFontAttr(),
 										s.FontSize(12),
 										s.FontWeight(s.Semibold),
 										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -889,7 +909,7 @@ func settingsShortcutsTab(state *PanelState) {
 					})
 			})
 
-			settingsSectionBlock(state, "系统权限与关于", "AmberClipper v0.1.0"+theme.MetaSeparator+"纯本地离线"+theme.MetaSeparator+"零遥测", func() {
+			settingsSectionBlock(state, "系统权限与关于", "AmberClipper v0.1.0", func() {
 				ui.Row().
 					Style(s.Gap(8), s.Wrap(true)).
 					Children(func() {

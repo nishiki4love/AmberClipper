@@ -140,7 +140,8 @@ func screenRecordingGuideBody(state *PanelState) {
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
 
-			ui.Text("区域截图、窗口吸附、实时取色与离线 OCR 需要读取本机屏幕画面。全部捕获与识别均在本地离线完成，绝不上传任何画面数据。").Style(
+			ui.Text("区域截图、窗口吸附、实时取色与文字识别需要读取本机屏幕画面。").Style(
+				sansFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)

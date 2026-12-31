@@ -104,6 +104,7 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 		).
 		Children(func() {
 			ui.Text(fmt.Sprintf("%s%s%s", displaySourceName(initial), theme.MetaSeparator, initial.ContentType.Label())).Style(
+				monoFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(s.Medium),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
@@ -135,9 +136,29 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 						state.CloseQuickLook()
 					})
 					metaDot(state)
-					borderlessActionButton(state, "关闭速览", true, func() {
-						state.CloseQuickLook()
-					})
+					ui.ButtonBase().
+						Label("关闭速览").
+						OnClick(func() {
+							state.CloseQuickLook()
+						}).
+						Style(
+							s.Padding(4, 8),
+							s.Radius(8),
+							s.Gap(4),
+							s.Align(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.Background(s.Transparent),
+							s.Hover(s.Background(s.Palette.SurfaceHover)),
+						).
+						Children(func() {
+							renderSVGIcon(IconClose, 13, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText }))
+							ui.Text("关闭速览").Style(
+								sansFontAttr(),
+								s.FontSize(12),
+								s.FontWeight(s.Medium),
+								s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+							)
+						})
 				})
 		})
 
@@ -312,15 +333,50 @@ func quickLookEditableTextView(state *PanelState, initial domain.ClipItem) {
 						s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 					).
 					Children(func() {
-						ui.Text(func() string {
-							if cur := state.QuickLookItem.Get(); cur != nil {
-								return cur.ContentText
-							}
-							return initial.ContentText
-						}).Style(
-							s.FontSize(12),
-							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-						)
+						if initial.ContentType == domain.ContentTypeCode {
+							ui.RichText(func() {
+								ui.Spans(func() []ui.Span {
+									txt := initial.ContentText
+									if cur := state.QuickLookItem.Get(); cur != nil {
+										txt = cur.ContentText
+									}
+									return highlightCodeSpans(txt, state.Theme.Get(), 0, 0)
+								})
+							}).Style(
+								s.Width(s.Fill),
+								monoFontAttr(),
+								s.FontSize(12),
+								s.LineHeight(1.5),
+							)
+						} else if initial.ContentType == domain.ContentTypeTemplate {
+							ui.RichText(func() {
+								ui.Spans(func() []ui.Span {
+									txt := initial.ContentText
+									if cur := state.QuickLookItem.Get(); cur != nil {
+										txt = cur.ContentText
+									}
+									return highlightTemplateSpans(txt, state.Theme.Get(), 0, 0)
+								})
+							}).Style(
+								s.Width(s.Fill),
+								sansFontAttr(),
+								s.FontSize(12.5),
+								s.LineHeight(1.55),
+							)
+						} else {
+							ui.Text(func() string {
+								if cur := state.QuickLookItem.Get(); cur != nil {
+									return cur.ContentText
+								}
+								return initial.ContentText
+							}).Style(
+								s.Width(s.Fill),
+								sansFontAttr(),
+								s.FontSize(12.5),
+								s.LineHeight(1.55),
+								s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+							)
+						}
 					})
 			})
 	})
@@ -362,29 +418,65 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 				})
 		})
 
-	// 按当前缩放倍率动态调整预览区域尺寸。
+	// 按当前缩放倍率动态调整预览区域尺寸，并优先异步加载真实高分辨率原图/缩略图。
+	imgBmp := useAsyncThumbnail(func() string {
+		cur := item
+		if live := state.QuickLookItem.Get(); live != nil {
+			cur = *live
+		}
+		if p := strings.TrimSpace(cur.MediaOriginalPath); p != "" {
+			return p
+		}
+		return strings.TrimSpace(cur.MediaThumbPath)
+	}, quickLookImageMaxSide)
+
 	ui.Column().
 		Style(
 			s.Dynamic(func() s.Attr {
 				t := state.Theme.Get()
 				zoom := state.QuickLookZoom.Get()
-				previewH := float32(140 * zoom)
-				if previewH > 280 {
-					previewH = 280
+				previewH := float32(130 * zoom)
+				if previewH > 236 {
+					previewH = 236
 				}
 				return s.Of(
 					s.Width(s.Fill),
 					s.MinHeight(previewH),
 					s.Radius(14),
-					s.Padding(16),
+					s.Padding(12),
 					s.Align(s.Center),
 					s.Justify(s.Center),
 					s.Gap(6),
+					s.Overflow(s.Clip),
 					s.Background(t.InsetBg.ToStyleColor()),
 				)
 			}),
 		).
 		Children(func() {
+			ui.Show(func() bool {
+				return imgBmp.Get() != nil
+			}, func() {
+				ui.Image(func() ui.ImageSource {
+					return imgBmp.Get()
+				}).
+					Fit(ui.Contain).
+					Style(
+						s.Dynamic(func() s.Attr {
+							zoom := state.QuickLookZoom.Get()
+							h := float32(110 * zoom)
+							if h > 200 {
+								h = 200
+							}
+							return s.Of(
+								s.Width(s.Fill),
+								s.Height(h),
+								s.Radius(10),
+								s.Overflow(s.Clip),
+							)
+						}),
+					)
+			})
+
 			dimText := "本机图像"
 			if item.ImageWidth > 0 && item.ImageHeight > 0 {
 				dimText = fmt.Sprintf("%d × %d px", item.ImageWidth, item.ImageHeight)
@@ -392,13 +484,15 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 			ui.Text(func() string {
 				return fmt.Sprintf("%s%s缩放 %.1fx", dimText, theme.MetaSeparator, state.QuickLookZoom.Get())
 			}).Style(
-				s.FontSize(13),
+				monoFontAttr(),
+				s.FontSize(12),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 			)
 
 			if item.MediaOriginalPath != "" {
 				ui.Text(shortenDisplayPath(item.MediaOriginalPath)).Style(
+					monoFontAttr(),
 					s.FontSize(11),
 					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 				)
@@ -497,6 +591,7 @@ func quickLookLinkView(state *PanelState, item domain.ClipItem) {
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 			ui.Text(item.ContentText).Style(
+				monoFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
@@ -555,7 +650,7 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 	}
 
 	swatchRGBA := theme.NewRGBA(analysis.Value.R, analysis.Value.G, analysis.Value.B, analysis.Value.A)
-	fgRGBA := theme.MustHex(analysis.Contrast.RecommendedTextHex)
+	fgRGBA := swatchContrastForeground(swatchRGBA, analysis.Contrast.RecommendedTextHex)
 
 	// 大尺寸主色块预览。
 	ui.Column().
@@ -569,8 +664,9 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 		).
 		Children(func() {
 			ui.Text(fmt.Sprintf("推荐文字 %s%s最高对比度 %s (%s)",
-				analysis.Contrast.RecommendedTextHex, theme.MetaSeparator, analysis.Contrast.FormattedBestRatio, analysis.Contrast.BestLevel)).
+				fgRGBA.Hex(), theme.MetaSeparator, analysis.Contrast.FormattedBestRatio, analysis.Contrast.BestLevel)).
 				Style(
+					monoFontAttr(),
 					s.FontSize(11),
 					s.FontWeight(s.Medium),
 					s.TextColor(fgRGBA.WithAlpha(0.88).ToStyleColor()),
@@ -579,11 +675,13 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 				Style(s.Gap(2)).
 				Children(func() {
 					ui.Text(analysis.HEX).Style(
+						monoFontAttr(),
 						s.FontSize(20),
 						s.FontWeight(s.Bold),
 						s.TextColor(fgRGBA.ToStyleColor()),
 					)
 					ui.Text(analysis.OKLCH).Style(
+						monoFontAttr(),
 						s.FontSize(12),
 						s.FontWeight(s.Medium),
 						s.TextColor(fgRGBA.WithAlpha(0.90).ToStyleColor()),
@@ -683,12 +781,14 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 							Style(s.Align(s.Center), s.Gap(8)).
 							Children(func() {
 								ui.Text(fmtItem.name).Style(
+									monoFontAttr(),
 									s.FontSize(11),
 									s.FontWeight(s.Semibold),
 									s.Width(48),
 									s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 								)
 								ui.Text(fmtItem.val).Style(
+									monoFontAttr(),
 									s.FontSize(12),
 									s.FontWeight(s.Medium),
 									s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -727,11 +827,21 @@ func quickLookFileView(state *PanelState, item domain.ClipItem) {
 			if firstPath != "" {
 				title = filepath.Base(strings.TrimRight(firstPath, "/"))
 			}
-			ui.Text(title).Style(
-				s.FontSize(16),
-				s.FontWeight(s.Semibold),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-			)
+			ui.Row().
+				Style(s.Align(s.Center), s.Gap(8)).
+				Children(func() {
+					icon := IconDocument
+					if item.ContentType == domain.ContentTypeFolder {
+						icon = IconFolder
+					}
+					renderSVGIcon(icon, 18, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText }))
+					ui.Text(title).Style(
+						monoFontAttr(),
+						s.FontSize(15),
+						s.FontWeight(s.Semibold),
+						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+					)
+				})
 			if item.ByteSize > 0 {
 				ui.Text(formatByteSize(item.ByteSize)).Style(
 					s.FontSize(12),
@@ -754,6 +864,7 @@ func quickLookFileView(state *PanelState, item domain.ClipItem) {
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 			ui.Text(item.ContentText).Style(
+				monoFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
@@ -833,6 +944,7 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 				}
 				return masked
 			}).Style(
+				monoFontAttr(),
 				s.FontSize(13),
 				s.FontWeight(s.Medium),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),

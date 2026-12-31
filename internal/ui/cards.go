@@ -1,3 +1,9 @@
+/**
+ * @file internal/ui/cards.go
+ * @description AmberClipper 六类无边框毛玻璃卡片（三段式统一语法：顶部等宽元信息行 + 中部无边框内容块 + 底部标题与轻文字动作）。
+ * 严格对齐 DESIGN.md 第 5 节与 Stitch 四套主题定稿：零 1px 硬边框、聚焦微光底色、异步缩略图缓存、
+ * 多色代码语法高亮、WCAG 高对比度主色块、极简链接摘要、三行敏感凭证遮罩与线性矢量文件图标。
+ */
 package ui
 
 import (
@@ -17,7 +23,7 @@ import (
 
 /**
  * clipItemSame 比较两份 ClipItem 展示相关字段是否完全一致，
- * 用于驱动单卡 ui.NewMemoFunc 在原地编辑、置顶切换或后台 OCR 回写时精准触发重绘。
+ * 用于驱动单卡 ui.NewMemoFunc 在原地编辑、置顶切换、缩略图生成或后台 OCR 回写时精准触发重绘。
  */
 func clipItemSame(a, b domain.ClipItem) bool {
 	if a.ID != b.ID ||
@@ -28,6 +34,7 @@ func clipItemSame(a, b domain.ClipItem) bool {
 		a.SourceApp != b.SourceApp ||
 		a.SourceType != b.SourceType ||
 		a.MediaOriginalPath != b.MediaOriginalPath ||
+		a.MediaThumbPath != b.MediaThumbPath ||
 		a.ImageWidth != b.ImageWidth ||
 		a.ImageHeight != b.ImageHeight ||
 		a.ByteSize != b.ByteSize ||
@@ -48,8 +55,7 @@ func clipItemSame(a, b domain.ClipItem) bool {
 
 /**
  * ClipCard 渲染遵循 DESIGN.md 5.2 与 5.3 节规范的统一三段式无边框毛玻璃卡片。
- * 内部通过按 item.ID 派生的 itemMemo 响应式读取最新记录字段，确保 ui.For 复用同键卡片子树时，
- * 标题重命名、正文编辑、置顶切换与后台 OCR 文本回写均可即时刷新而无需重建整张卡片。
+ * 居中态固定高 232px，底坞画廊态固定高 286px，抽屉态自适应单列高度；统一圆角 12px、内边距 14px。
  * @param state 主面板状态模型。
  * @param item 初始传入的剪贴板条目快照。
  */
@@ -106,14 +112,16 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 				selected := isSelected.Get()
 
 				bg := t.CardDefault.ToStyleColor()
+				hoverBg := t.CardHover.ToStyleColor()
 				if selected {
 					bg = t.FocusedCardBg.ToStyleColor()
+					hoverBg = t.FocusedCardBg.ToStyleColor()
 				}
 
 				attrs := []s.Attr{
 					s.Background(bg),
-					s.Hover(s.Background(t.CardHover.ToStyleColor())),
-					s.Radius(t.Radius.LG),
+					s.Hover(s.Background(hoverBg)),
+					s.Radius(t.Radius.MD),
 					s.Padding(t.Spacing.CardPad),
 					s.Gap(10),
 					s.Justify(s.SpaceBetween),
@@ -126,7 +134,8 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 					attrs = append(attrs,
 						s.Width(220),
 						s.MinWidth(220),
-						s.Height(264),
+						s.Shrink(0),
+						s.Height(t.Layout.DockGalleryCardHigh),
 					)
 				case window.LayoutDrawerList:
 					attrs = append(attrs,
@@ -144,8 +153,8 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 			}),
 		).
 		Children(func() {
-			// 第一段：顶部元信息行（序号 · 来源应用 + 右侧轻量单状态词）。
-			cardMetaHeader(state, itemMemo, idxMemo)
+			// 第一段：顶部元信息行（等宽“序号 · 来源应用” + 右侧语义单状态词）。
+			cardMetaHeader(state, itemMemo, idxMemo, isSelected)
 
 			// 第二段：中部无边框内容呈现块（开启安全模糊时统一遮挡）。
 			ui.Show(state.SafeBlurEnabled, func() {
@@ -154,15 +163,17 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 				cardContentBody(state, itemMemo)
 			})
 
-			// 第三段：底部主标题与中点分隔轻文字动作。
+			// 第三段：底部主标题（13px Semibold）与次级说明/轻文字动作（11px）。
 			cardFooterSection(state, itemMemo)
 		})
 }
 
 /**
- * cardMetaHeader 渲染卡片顶部元信息行：左侧“序号 · 来源应用”，右侧单状态词。
+ * cardMetaHeader 渲染卡片顶部 11px 元信息行。
+ * 左侧采用等宽字体展示“序号 · 来源应用”，聚焦卡片着 AccentText 加粗，非聚焦卡片着 TextSecondary；
+ * 右侧按语义单状态词着色（6.8:1 绿色、82s 销毁 红色、纯净链接 主题焦点色、其余次级灰）。
  */
-func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMemo *ui.Memo[int]) {
+func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMemo *ui.Memo[int], isSelected *ui.Memo[bool]) {
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
@@ -183,28 +194,48 @@ func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMe
 				}
 				return base
 			}).Style(
+				monoFontAttr(),
 				s.FontSize(11),
-				s.FontWeight(s.Medium),
+				s.FontWeight(func() s.Weight {
+					if isSelected.Get() {
+						return s.Semibold
+					}
+					return s.Regular
+				}),
 				s.SingleLine(true),
 				s.Ellipsis("…"),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+				s.TextColor(func() s.Color {
+					t := state.Theme.Get()
+					if isSelected.Get() {
+						return t.AccentText.ToStyleColor()
+					}
+					return t.TextSecondary.ToStyleColor()
+				}),
 			)
 
 			ui.Text(func() string {
 				text, _ := computeCardStatus(state, itemMemo.Get())
 				return text
 			}).Style(
+				sansFontAttr(),
 				s.FontSize(11),
-				s.FontWeight(s.Medium),
+				s.FontWeight(func() s.Weight {
+					_, kind := computeCardStatus(state, itemMemo.Get())
+					if kind == "success" || kind == "danger" || kind == "accent" {
+						return s.Medium
+					}
+					return s.Regular
+				}),
 				s.SingleLine(true),
+				s.Shrink(0),
 				s.TextColor(func() s.Color {
 					t := state.Theme.Get()
 					_, statusKind := computeCardStatus(state, itemMemo.Get())
 					switch statusKind {
 					case "success":
 						return t.StatusSuccess.ToStyleColor()
-					case "info":
-						return t.StatusInfo.ToStyleColor()
+					case "accent":
+						return t.AccentText.ToStyleColor()
 					case "danger":
 						return t.StatusDanger.ToStyleColor()
 					default:
@@ -216,13 +247,13 @@ func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMe
 }
 
 /**
- * computeCardStatus 动态计算卡片右上角单状态词与语义颜色类型。
+ * computeCardStatus 动态计算卡片右上角单状态词与语义着色种类。
  */
 func computeCardStatus(state *PanelState, item domain.ClipItem) (string, string) {
 	switch item.ContentType {
 	case domain.ContentTypeImage:
 		if strings.TrimSpace(item.OCRText) != "" {
-			return "已 OCR", "info"
+			return "已 OCR", "muted"
 		}
 		if item.ImageWidth > 0 && item.ImageHeight > 0 {
 			return fmt.Sprintf("%d×%d", item.ImageWidth, item.ImageHeight), "muted"
@@ -239,7 +270,7 @@ func computeCardStatus(state *PanelState, item domain.ClipItem) (string, string)
 		return fmt.Sprintf("%d 行", countTextLines(item.ContentText)), "muted"
 
 	case domain.ContentTypeLink:
-		return "纯净链接", "info"
+		return "纯净链接", "accent"
 
 	case domain.ContentTypeSecret:
 		now := state.Now.Get()
@@ -255,7 +286,7 @@ func computeCardStatus(state *PanelState, item domain.ClipItem) (string, string)
 		return item.ContentType.Label(), "muted"
 
 	case domain.ContentTypeTemplate:
-		return "动态模板", "info"
+		return "动态模板", "muted"
 
 	default:
 		return fmt.Sprintf("%d 字符", effectiveCharCount(item)), "muted"
@@ -279,6 +310,7 @@ func cardSafeBlurBlock(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 		).
 		Children(func() {
 			ui.Text("安全模糊保护中").Style(
+				sansFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -286,6 +318,7 @@ func cardSafeBlurBlock(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Text(func() string {
 				return fmt.Sprintf("%s%s内容细节已遮挡", itemMemo.Get().ContentType.Label(), theme.MetaSeparator)
 			}).Style(
+				sansFontAttr(),
 				s.FontSize(11),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
@@ -321,72 +354,207 @@ func cardContentBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * imageCardBody 渲染本机截图/图片卡片中部缩略信息预览与动态尺寸/OCR 摘要。
+ * imageCardBody 渲染本机截图/图片卡片中部柔和微缩容器。
+ * 优先通过异步缩略图缓存加载 MediaThumbPath（回退原图）展示真实圆角缩略图；
+ * 无图路径或磁盘文件不可用时呈现精致极简线框微缩 UI 预览与主题色标尺线。
  */
 func imageCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
-	ui.Column().
+	thumbBmp := useAsyncThumbnail(func() string {
+		cur := itemMemo.Get()
+		return resolvePreferredThumbPath(cur.MediaThumbPath, cur.MediaOriginalPath)
+	}, cardThumbnailMaxSide)
+
+	ui.Box().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
+			s.MinHeight(92),
 			s.Radius(12),
 			s.Padding(10),
-			s.Justify(s.SpaceBetween),
-			s.Gap(6),
-			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Overflow(s.Clip),
+			s.Background(func() s.Color {
+				t := state.Theme.Get()
+				if t.Dark {
+					return t.InsetBg.ToStyleColor()
+				}
+				return t.Background.WithAlpha(0.75).ToStyleColor()
+			}),
 		).
 		Children(func() {
+			ui.Show(func() bool {
+				return thumbBmp.Get() != nil
+			}, func() {
+				// 真实磁盘缩略图居中圆角铺展。
+				ui.Image(func() ui.ImageSource {
+					return thumbBmp.Get()
+				}).
+					Fit(ui.Cover).
+					Style(
+						s.Width(s.Fill),
+						s.Height(s.Fill),
+						s.Radius(8),
+						s.Overflow(s.Clip),
+					)
+			}, func() {
+				// 无本地缩略图时的极简线框微缩 UI 预览（还原 Stitch 截图卡片构图气质）。
+				imageWireframePlaceholder(state, itemMemo)
+			})
+		})
+}
+
+/**
+ * imageWireframePlaceholder 渲染无图路径回退态的极简微缩界面预览与主题色尺寸标尺线。
+ */
+func imageWireframePlaceholder(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
+	ui.Column().
+		Style(
+			s.Width(s.Fill),
+			s.Radius(8),
+			s.Padding(10),
+			s.Gap(6),
+			s.Background(func() s.Color {
+				t := state.Theme.Get()
+				if t.Dark {
+					return t.CardHover.ToStyleColor()
+				}
+				return theme.NewRGBA(255, 255, 255, 0.96).ToStyleColor()
+			}),
+			s.Dynamic(func() s.Attr {
+				t := state.Theme.Get()
+				if t.Dark {
+					return s.Shadow(s.BoxShadow{
+						X:     0,
+						Y:     6,
+						Blur:  16,
+						Color: theme.NewRGBA(0, 0, 0, 0.36).ToStyleColor(),
+					})
+				}
+				return s.Shadow(s.BoxShadow{
+					X:     0,
+					Y:     6,
+					Blur:  16,
+					Color: theme.NewRGBA(15, 23, 42, 0.08).ToStyleColor(),
+				})
+			}),
+		).
+		Children(func() {
+			// 微缩窗口顶行：色块徽标与轻量标题/文件名。
 			ui.Row().
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).
+				Children(func() {
+					ui.Box().Style(
+						s.Width(12),
+						s.Height(12),
+						s.Radius(3),
+						s.Background(func() s.Color {
+							t := state.Theme.Get()
+							if t.Dark {
+								return t.AccentText.ToStyleColor()
+							}
+							return t.TextPrimary.ToStyleColor()
+						}),
+					)
+					ui.Text(func() string {
+						cur := itemMemo.Get()
+						if cur.MediaOriginalPath != "" {
+							return filepath.Base(cur.MediaOriginalPath)
+						}
+						return "界面预览"
+					}).Style(
+						sansFontAttr(),
+						s.FontSize(9.5),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+					)
+				})
+
+			// 微缩内容条（优先展示 OCR 首行摘录，回退柔和骨架条）。
+			ui.Box().
+				Style(
+					s.Width(s.Fill),
+					s.Height(18),
+					s.Radius(4),
+					s.Padding(0, 6),
+					s.Align(s.Center),
+					s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
+				).
+				Children(func() {
+					ui.Text(func() string {
+						if ocr := firstNonEmptyLine(itemMemo.Get().OCRText); ocr != "" {
+							return truncateRunes(ocr, 28)
+						}
+						return "屏幕截图"
+					}).Style(
+						sansFontAttr(),
+						s.FontSize(9),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+					)
+				})
+
+			// 底部等宽像素尺寸标尺与主题色微细测距线。
+			ui.Row().
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).
 				Children(func() {
 					ui.Text(func() string {
 						cur := itemMemo.Get()
 						if cur.ImageWidth > 0 && cur.ImageHeight > 0 {
 							return fmt.Sprintf("%d × %d px", cur.ImageWidth, cur.ImageHeight)
 						}
-						return "图像预览"
+						return "间距 24px"
 					}).Style(
-						s.FontSize(11),
-						s.FontWeight(s.Semibold),
+						monoFontAttr(),
+						s.FontSize(9.5),
+						s.FontWeight(s.Medium),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 					)
-
-					ui.Text(func() string {
-						cur := itemMemo.Get()
-						if cur.ByteSize > 0 {
-							return formatByteSize(cur.ByteSize)
-						}
-						return ""
-					}).Style(
-						s.FontSize(11),
-						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
+					ui.Box().Style(
+						s.Width(40),
+						s.Height(1.5),
+						s.Radius(1),
+						s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
+							return t.AccentSwatch.WithAlpha(0.65)
+						})),
 					)
 				})
-
-			ui.Text(func() string {
-				cur := itemMemo.Get()
-				if ocrSnippet := strings.TrimSpace(cur.OCRText); ocrSnippet != "" {
-					return previewLines(ocrSnippet, 3, 40)
-				}
-				if cur.MediaOriginalPath != "" {
-					return filepath.Base(cur.MediaOriginalPath)
-				}
-				return "按空格放大查看 · 1x / 1.5x / 2x"
-			}).Style(
-				s.FontSize(11),
-				s.MaxLines(3),
-				s.TextColor(func() s.Color {
-					t := state.Theme.Get()
-					if strings.TrimSpace(itemMemo.Get().OCRText) != "" {
-						return t.TextPrimary.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
-			)
 		})
 }
 
 /**
- * colorCardBody 渲染色值卡片：主色块（含 HEX 与 OKLCH）+ 5 级等宽明暗色阶条。
+ * swatchContrastForeground 为任意色值主色块自动计算高对比度前景色。
+ * 当色块为暖玉/烟熏品牌香槟色系且深琥珀 #2C1D08 满足高对比度时优先采用 #2C1D08，
+ * 其余色块在纯白与深岩灰间按 WCAG 2.1 最高对比度择优，确保文字清晰易读。
+ */
+func swatchContrastForeground(swatch theme.RGBA, fallbackHex string) theme.RGBA {
+	deepAmber := theme.MustHex("#2C1D08")
+	if strings.EqualFold(swatch.Hex(), "#C98A2C") && theme.ContrastRatio(deepAmber, swatch) >= theme.MinContrastAA {
+		return deepAmber
+	}
+	white := theme.MustHex("#FFFFFF")
+	darkInk := theme.MustHex("#111827")
+	cWhite := theme.ContrastRatio(white, swatch)
+	cDark := theme.ContrastRatio(darkInk, swatch)
+	if cDark >= cWhite {
+		// 偏暖色调且深琥珀与深岩灰同样高对比时优先柔和深琥珀。
+		if swatch.R > swatch.B+24 && theme.ContrastRatio(deepAmber, swatch) >= theme.MinContrastAA {
+			return deepAmber
+		}
+		return darkInk
+	}
+	if parsed, err := theme.ParseHex(fallbackHex); err == nil && theme.ContrastRatio(parsed, swatch) >= cWhite {
+		return parsed
+	}
+	return white
+}
+
+/**
+ * colorCardBody 渲染色值卡片：
+ * 居中态 80px / 底坞态 96px 固定高度主色块（圆角 10px，左下角两行等宽 HEX 与 oklch），
+ * 下方紧贴 10–12px 高的 5 等分圆角小色阶条（gap: 4px）。
  */
 func colorCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.DynamicOn(func() string {
@@ -399,51 +567,72 @@ func colorCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 		}
 
 		swatchRGBA := theme.NewRGBA(analysis.Value.R, analysis.Value.G, analysis.Value.B, analysis.Value.A)
-		fgRGBA := theme.MustHex(analysis.Contrast.RecommendedTextHex)
+		fgRGBA := swatchContrastForeground(swatchRGBA, analysis.Contrast.RecommendedTextHex)
 
 		ui.Column().
 			Style(
 				s.Width(s.Fill),
 				s.Grow(1),
+				s.Justify(s.Center),
 				s.Gap(6),
 			).
 			Children(func() {
-				// 主色块（展示 HEX 与 OKLCH，文字自动采用 WCAG 推荐高对比度黑白字）。
+				// 固定高度主色块（居中态 80px / 底坞态 96px，圆角 10px）。
 				ui.Column().
 					Style(
-						s.Width(s.Fill),
-						s.Grow(1),
-						s.MinHeight(72),
-						s.Radius(12),
-						s.Padding(10, 12),
-						s.Justify(s.End),
-						s.Gap(2),
-						s.Background(swatchRGBA.ToStyleColor()),
+						s.Dynamic(func() s.Attr {
+							h := float32(80)
+							if state.LayoutMode.Get() == window.LayoutGallery5 {
+								h = 96
+							} else if state.LayoutMode.Get() == window.LayoutDrawerList {
+								h = 74
+							}
+							return s.Of(
+								s.Width(s.Fill),
+								s.Height(h),
+								s.Radius(10),
+								s.Padding(10, 12),
+								s.Justify(s.End),
+								s.Gap(2),
+								s.Background(swatchRGBA.ToStyleColor()),
+							)
+						}),
 					).
 					Children(func() {
 						ui.Text(analysis.HEX).Style(
+							monoFontAttr(),
 							s.FontSize(13),
-							s.FontWeight(s.Bold),
+							s.FontWeight(s.Semibold),
+							s.SingleLine(true),
 							s.TextColor(fgRGBA.ToStyleColor()),
 						)
 						ui.Text(analysis.OKLCH).Style(
-							s.FontSize(11),
+							monoFontAttr(),
+							s.FontSize(10),
 							s.FontWeight(s.Medium),
 							s.SingleLine(true),
 							s.Ellipsis("…"),
-							s.TextColor(fgRGBA.WithAlpha(0.86).ToStyleColor()),
+							s.TextColor(fgRGBA.WithAlpha(0.88).ToStyleColor()),
 						)
 					})
 
-				// 5 级明暗色阶条（无边框纯平块）。
+				// 紧凑 5 等分圆角小色阶条（居中态 10px / 底坞态 12px，gap 4px）。
 				ui.Row().
-					Style(s.Width(s.Fill), s.Height(16), s.Gap(4)).
+					Style(
+						s.Dynamic(func() s.Attr {
+							sh := float32(10)
+							if state.LayoutMode.Get() == window.LayoutGallery5 {
+								sh = 12
+							}
+							return s.Of(s.Width(s.Fill), s.Height(sh), s.Gap(4))
+						}),
+					).
 					Children(func() {
 						for _, stop := range analysis.Scale {
 							stopColor := theme.RGB(stop.Color.R, stop.Color.G, stop.Color.B)
 							ui.Box().Style(
 								s.Grow(1),
-								s.Height(16),
+								s.Height(s.Fill),
 								s.Radius(4),
 								s.Background(stopColor.ToStyleColor()),
 							)
@@ -454,41 +643,51 @@ func colorCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * codeCardBody 渲染代码片段卡片：内嵌沉降等宽代码块。
+ * codeCardBody 渲染代码片段卡片：沉降代码块（InsetBg、圆角 10px、内边距 10px）+ ui.RichText 克制多色等宽语法高亮。
  */
 func codeCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
+			s.Radius(10),
 			s.Padding(10),
+			s.Justify(s.Start),
+			s.Align(s.Stretch),
 			s.Overflow(s.Clip),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				return previewLines(itemMemo.Get().ContentText, 5, 48)
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span {
+					t := state.Theme.Get()
+					maxLines := 6
+					if state.LayoutMode.Get() == window.LayoutGallery5 {
+						maxLines = 8
+					}
+					return highlightCodeSpans(itemMemo.Get().ContentText, t, maxLines, 42)
+				})
 			}).Style(
-				s.FontSize(11),
-				s.FontWeight(s.Medium),
-				s.MaxLines(5),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+				s.Width(s.Fill),
+				monoFontAttr(),
+				s.FontSize(10.5),
+				s.LineHeight(1.48),
 			)
 		})
 }
 
 /**
- * linkCardBody 渲染网页链接卡片：等宽域名、路径摘要与追踪参数过滤提示。
+ * linkCardBody 渲染网页链接卡片：沉降块极简两段式（顶部等宽域名 StatusInfo + 下方 2 行标题/纯净摘要 TextSecondary）。
  */
 func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
-			s.Padding(10),
-			s.Justify(s.SpaceBetween),
+			s.Radius(10),
+			s.Padding(12),
+			s.Justify(s.Center),
+			s.Align(s.Stretch),
 			s.Gap(6),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
@@ -500,41 +699,37 @@ func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				}
 				return domainName
 			}).Style(
-				s.FontSize(12),
-				s.FontWeight(s.Semibold),
+				s.Width(s.Fill),
+				monoFontAttr(),
+				s.FontSize(10.5),
+				s.FontWeight(s.Medium),
 				s.SingleLine(true),
 				s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.StatusInfo })),
 			)
 
 			ui.Text(func() string {
-				raw := itemMemo.Get().ContentText
-				cleaned, _, err := clip.CleanURL(raw)
-				if err != nil {
-					cleaned = raw
+				cur := itemMemo.Get()
+				cleaned, _, err := clip.CleanURL(cur.ContentText)
+				if err != nil || strings.TrimSpace(cleaned) == "" {
+					cleaned = cur.ContentText
 				}
-				return truncateRunes(cleaned, 72)
+				return truncateRunes(cleaned, 86)
 			}).Style(
-				s.FontSize(11),
+				s.Width(s.Fill),
+				sansFontAttr(),
+				s.FontSize(11.5),
+				s.LineHeight(1.48),
+				s.BreakAll(true),
 				s.MaxLines(2),
+				s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
-			)
-
-			ui.Text(func() string {
-				_, removed, err := clip.CleanURL(itemMemo.Get().ContentText)
-				if err == nil && removed > 0 {
-					return fmt.Sprintf("已过滤 %d 个追踪参数", removed)
-				}
-				return "已验证安全链接"
-			}).Style(
-				s.FontSize(11),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 			)
 		})
 }
 
 /**
- * secretCardBody 渲染敏感凭证卡片：默认 MaskSecret 星号遮挡，支持内存态“临时显示”与“隐藏明文”切换。
+ * secretCardBody 渲染敏感凭证卡片：沉降块垂直居中三行（次级灰遮挡提示 + 等宽主文本掩码 + 左下角焦点色无框切换按钮）。
  */
 func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	itemID := itemMemo.Peek().ID
@@ -543,48 +738,56 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
-			s.Padding(10),
-			s.Justify(s.SpaceBetween),
+			s.Radius(10),
+			s.Padding(12),
+			s.Justify(s.Center),
 			s.Gap(6),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
 			ui.Text(func() string {
+				if state.IsSecretRevealedReactive(itemID) {
+					return "敏感凭证临时明文"
+				}
+				return "敏感凭证已遮挡"
+			}).Style(
+				sansFontAttr(),
+				s.FontSize(11),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+			)
+
+			ui.Text(func() string {
 				cur := itemMemo.Get()
 				if state.IsSecretRevealedReactive(cur.ID) {
-					return truncateRunes(cur.ContentText, 64)
+					return truncateRunes(cur.ContentText, 48)
 				}
 				if masked := privacy.MaskSecret(cur.ContentText); masked != "" {
 					return masked
 				}
 				return "••••••"
 			}).Style(
+				monoFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(s.Medium),
-				s.MaxLines(2),
+				s.LetterSpacing(0.3),
+				s.SingleLine(true),
+				s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
 
 			ui.Row().
-				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Start)).
 				Children(func() {
-					ui.Text("仅加密内存暂存").Style(
-						s.FontSize(11),
-						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-					)
-
 					ui.ButtonBase().
 						Label(fmt.Sprintf("临时显示-%d", itemID)).
 						OnClick(func() {
 							state.ToggleSecretReveal(itemID)
 						}).
 						Style(
-							s.Padding(2, 6),
-							s.Radius(6),
+							s.Padding(1, 0),
+							s.Radius(4),
 							s.Cursor(s.CursorPointer),
 							s.Background(s.Transparent),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
 						).
 						Children(func() {
 							ui.Text(func() string {
@@ -593,8 +796,9 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 								}
 								return "临时显示"
 							}).Style(
+								sansFontAttr(),
 								s.FontSize(11),
-								s.FontWeight(s.Semibold),
+								s.FontWeight(s.Medium),
 								s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 							)
 						})
@@ -603,32 +807,35 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * fileCardBody 渲染文件与文件夹卡片：文档/目录符号、主文件名与缩短本地路径。
+ * fileCardBody 渲染文件与文件夹卡片：单色线性文档/目录 SVG 图标 + 等宽文件名 + 等宽缩略路径。
  */
 func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
-			s.Padding(10),
-			s.Justify(s.SpaceBetween),
+			s.Radius(10),
+			s.Padding(12),
+			s.Justify(s.Center),
 			s.Gap(6),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
 			ui.Row().
-				Style(s.Align(s.Center), s.Gap(8)).
+				Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).
 				Children(func() {
-					ui.Text(func() string {
+					ui.Icon(func() *ui.SVG {
 						if itemMemo.Get().ContentType == domain.ContentTypeFolder {
-							return "▥"
+							return IconFolder
 						}
-						return "▤"
+						return IconDocument
 					}).Style(
-						s.FontSize(16),
+						s.Width(18),
+						s.Height(18),
+						s.Shrink(0),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 					)
+
 					ui.Text(func() string {
 						cur := itemMemo.Get()
 						paths := splitItemPaths(cur.ContentText)
@@ -637,8 +844,9 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 						}
 						return displayItemTitle(cur)
 					}).Style(
-						s.FontSize(12),
-						s.FontWeight(s.Semibold),
+						monoFontAttr(),
+						s.FontSize(11.5),
+						s.FontWeight(s.Medium),
 						s.SingleLine(true),
 						s.Ellipsis("…"),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -652,7 +860,8 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				}
 				return shortenDisplayPath(filepath.Dir(paths[0]))
 			}).Style(
-				s.FontSize(11),
+				monoFontAttr(),
+				s.FontSize(10),
 				s.SingleLine(true),
 				s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
@@ -664,47 +873,41 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				ui.Text(func() string {
 					return fmt.Sprintf("共 %d 个项目", len(splitItemPaths(itemMemo.Get().ContentText)))
 				}).Style(
-					s.FontSize(11),
-					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
+					sansFontAttr(),
+					s.FontSize(10.5),
+					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 				)
 			})
 		})
 }
 
 /**
- * templateCardBody 渲染动态模板卡片：正文摘要与提取出的占位符变量列表。
+ * templateCardBody 渲染动态模板卡片：正文摘要并借助 ui.RichText 将 {{...}} 占位符高亮为 AccentText。
  */
 func templateCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
-			s.Padding(10),
-			s.Justify(s.SpaceBetween),
+			s.Radius(10),
+			s.Padding(12),
+			s.Justify(s.Center),
+			s.Align(s.Stretch),
 			s.Gap(6),
+			s.Overflow(s.Clip),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				return previewLines(itemMemo.Get().ContentText, 3, 44)
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span {
+					t := state.Theme.Get()
+					return highlightTemplateSpans(itemMemo.Get().ContentText, t, 4, 42)
+				})
 			}).Style(
-				s.FontSize(11),
-				s.MaxLines(3),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-			)
-			ui.Text(func() string {
-				vars := clip.ExtractTemplateVars(itemMemo.Get().ContentText)
-				if len(vars) > 0 {
-					return strings.Join(vars, theme.MetaSeparator)
-				}
-				return "包含动态占位符变量"
-			}).Style(
-				s.FontSize(11),
-				s.FontWeight(s.Medium),
-				s.SingleLine(true),
-				s.Ellipsis("…"),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+				s.Width(s.Fill),
+				sansFontAttr(),
+				s.FontSize(11.5),
+				s.LineHeight(1.5),
 			)
 		})
 }
@@ -717,8 +920,9 @@ func textCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 		Style(
 			s.Width(s.Fill),
 			s.Grow(1),
-			s.Radius(12),
+			s.Radius(10),
 			s.Padding(10),
+			s.Align(s.Stretch),
 			s.Overflow(s.Clip),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
@@ -726,7 +930,10 @@ func textCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Text(func() string {
 				return previewLines(itemMemo.Get().ContentText, 4, 48)
 			}).Style(
+				s.Width(s.Fill),
+				sansFontAttr(),
 				s.FontSize(12),
+				s.LineHeight(1.45),
 				s.MaxLines(4),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
@@ -734,11 +941,11 @@ func textCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * cardFooterSection 渲染卡片底部主标题与中点分隔的次级说明或无框轻文字动作。
+ * cardFooterSection 渲染卡片底部主标题（13px Semibold）与次级说明/轻文字动作行（11px）。
  */
 func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(3)).
+		Style(s.Width(s.Fill), s.Gap(2)).
 		Children(func() {
 			ui.Text(func() string {
 				cur := itemMemo.Get()
@@ -747,6 +954,7 @@ func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				}
 				return displayItemTitle(cur)
 			}).Style(
+				sansFontAttr(),
 				s.FontSize(13),
 				s.FontWeight(s.Semibold),
 				s.SingleLine(true),
@@ -759,7 +967,9 @@ func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * cardFooterActions 按卡片内容类型渲染底部轻文字动作行（全中点 · 分隔，无边框胶囊）。
+ * cardFooterActions 按卡片内容类型渲染底部 11px 轻文字动作或次级说明行（全中点 · 分隔，无边框胶囊）。
+ * 动作型次级行（截图：标注 · 贴图 · 提字；文件：复制路径 · 在访达中显示；模板：插入并替换变量）统一着主题焦点色 AccentText；
+ * 说明型次级行（色值、代码、链接过滤数、凭证暂存说明）着次级灰 TextSecondary。
  */
 func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Row().
@@ -770,7 +980,7 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			}, func(ct domain.ContentType) {
 				switch ct {
 				case domain.ContentTypeImage:
-					cardInlineLink(state, "标注", func() {
+					cardInlineLink(state, "标注", true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnTriggerAnnotate != nil {
 							state.Actions.OnTriggerAnnotate(cur)
@@ -778,8 +988,8 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 							state.ShowToast("标注功能将于截图画布阶段启用")
 						}
 					})
-					metaDot(state)
-					cardInlineLink(state, "贴图", func() {
+					accentMetaDot(state)
+					cardInlineLink(state, "贴图", true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnTriggerPinToScreen != nil {
 							state.Actions.OnTriggerPinToScreen(cur)
@@ -787,8 +997,8 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 							state.ShowToast("贴图功能将于贴图引擎阶段启用")
 						}
 					})
-					metaDot(state)
-					cardInlineLink(state, "提字", func() {
+					accentMetaDot(state)
+					cardInlineLink(state, "提字", true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnTriggerOCR != nil {
 							state.Actions.OnTriggerOCR(cur)
@@ -799,6 +1009,7 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 
 				case domain.ContentTypeColor:
 					ui.Text("HEX"+theme.MetaSeparator+"RGB"+theme.MetaSeparator+"OKLCH").Style(
+						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
@@ -812,37 +1023,33 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 						}
 						return fmt.Sprintf("%s%s%d 字符", lang, theme.MetaSeparator, effectiveCharCount(cur))
 					}).Style(
+						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
 
 				case domain.ContentTypeLink:
-					cardInlineLink(state, "纯净链接", func() {
-						cur := itemMemo.Peek()
-						if state.Actions.OnCopyCleanURL != nil {
-							state.Actions.OnCopyCleanURL(cur)
-						} else {
-							state.ShowToast("已复制纯净链接")
+					ui.Text(func() string {
+						_, removed, err := clip.CleanURL(itemMemo.Get().ContentText)
+						if err == nil && removed > 0 {
+							return fmt.Sprintf("已过滤 %d 个追踪参数", removed)
 						}
-					})
-					metaDot(state)
-					cardInlineLink(state, "打开链接", func() {
-						cur := itemMemo.Peek()
-						if state.Actions.OnOpenURL != nil {
-							state.Actions.OnOpenURL(cur)
-						} else {
-							state.ShowToast("已在浏览器打开链接")
-						}
-					})
+						return "已验证纯净链接"
+					}).Style(
+						sansFontAttr(),
+						s.FontSize(11),
+						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+					)
 
 				case domain.ContentTypeSecret:
-					ui.Text("仅加密内存暂存"+theme.MetaSeparator+"空格查看详情").Style(
+					ui.Text("仅加密内存暂存").Style(
+						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
 
 				case domain.ContentTypeFile, domain.ContentTypeFolder:
-					cardInlineLink(state, "复制路径", func() {
+					cardInlineLink(state, "复制路径", true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnCopyPath != nil {
 							state.Actions.OnCopyPath(cur)
@@ -850,8 +1057,8 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 							state.ShowToast("已复制绝对路径")
 						}
 					})
-					metaDot(state)
-					cardInlineLink(state, "在访达中显示", func() {
+					accentMetaDot(state)
+					cardInlineLink(state, "在访达中显示", true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnRevealInFinder != nil {
 							state.Actions.OnRevealInFinder(cur)
@@ -867,8 +1074,8 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 						ui.Row().
 							Style(s.Align(s.Center)).
 							Children(func() {
-								metaDot(state)
-								cardInlineLink(state, "转为图片本体粘贴", func() {
+								accentMetaDot(state)
+								cardInlineLink(state, "转为图片本体粘贴", true, func() {
 									cur := itemMemo.Peek()
 									if state.Actions.OnPasteImageFile != nil {
 										state.Actions.OnPasteImageFile(cur)
@@ -880,15 +1087,16 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 					})
 
 				case domain.ContentTypeTemplate:
-					ui.Text("动态模板"+theme.MetaSeparator+"插入并替换变量").Style(
-						s.FontSize(11),
-						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
-					)
+					cardInlineLink(state, "插入并替换变量", true, func() {
+						cur := itemMemo.Peek()
+						state.pasteItem(cur, false)
+					})
 
 				default:
 					ui.Text(func() string {
 						return fmt.Sprintf("%d 字符%s空格速览", effectiveCharCount(itemMemo.Get()), theme.MetaSeparator)
 					}).Style(
+						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
@@ -898,14 +1106,29 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
- * cardInlineLink 渲染卡片底部的无边框单行轻文字动作按钮。
+ * accentMetaDot 渲染跟随主题焦点色系的轻量中点分隔符（用于截图/文件卡片底部的焦点动作组）。
  */
-func cardInlineLink(state *PanelState, text string, onClick func()) {
+func accentMetaDot(state *PanelState) {
+	ui.Text(theme.MetaSeparator).Style(
+		sansFontAttr(),
+		s.FontSize(11),
+		s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText.WithAlpha(0.75) })),
+	)
+}
+
+/**
+ * cardInlineLink 渲染卡片底部的无边框单行轻文字动作按钮。
+ * @param state 主面板状态模型。
+ * @param text 按钮文案。
+ * @param accent 为 true 时着色为 AccentText，否则着 TextSecondary。
+ * @param onClick 点击回调。
+ */
+func cardInlineLink(state *PanelState, text string, accent bool, onClick func()) {
 	ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
 		Style(
-			s.Padding(1, 2),
+			s.Padding(0, 1),
 			s.Radius(4),
 			s.Cursor(s.CursorPointer),
 			s.Background(s.Transparent),
@@ -913,9 +1136,15 @@ func cardInlineLink(state *PanelState, text string, onClick func()) {
 		).
 		Children(func() {
 			ui.Text(text).Style(
+				sansFontAttr(),
 				s.FontSize(11),
 				s.FontWeight(s.Medium),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
+					if accent {
+						return t.AccentText
+					}
+					return t.TextSecondary
+				})),
 			)
 		})
 }

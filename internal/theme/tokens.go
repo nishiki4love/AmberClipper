@@ -13,19 +13,23 @@ type TextStyle struct {
 
 /**
  * TypographyTokens 聚合全部排版字阶与字体栈定义。
+ * SansStack / MonoStack 保留 DESIGN.md 规范字符串，
+ * NativeSansStack / NativeMonoStack 为 macOS CoreText 原生零依赖字体回退栈。
  */
 type TypographyTokens struct {
-	SansStack string
-	MonoStack string
-	DisplayMD TextStyle
-	TitleLG   TextStyle
-	TitleMD   TextStyle
-	BodyMD    TextStyle
-	BodySM    TextStyle
-	LabelMD   TextStyle
-	LabelSM   TextStyle
-	MonoSM    TextStyle
-	MonoXS    TextStyle
+	SansStack       string
+	MonoStack       string
+	NativeSansStack string
+	NativeMonoStack string
+	DisplayMD       TextStyle
+	TitleLG         TextStyle
+	TitleMD         TextStyle
+	BodyMD          TextStyle
+	BodySM          TextStyle
+	LabelMD         TextStyle
+	LabelSM         TextStyle
+	MonoSM          TextStyle
+	MonoXS          TextStyle
 }
 
 /**
@@ -86,22 +90,28 @@ const (
 	MetaSeparator = " · "
 	/** MinContrastAA 为 DESIGN.md 2.4 节规定的文字最低 WCAG AA 对比度阈值。 */
 	MinContrastAA = 4.5
+	/** NativeSansFontStack 为 macOS 原生中英文无衬线系统字体回退栈（无需引入外部字体文件）。 */
+	NativeSansFontStack = "SF Pro Text, PingFang SC, Hiragino Sans GB, system-ui"
+	/** NativeMonoFontStack 为 macOS 原生等宽数值与代码字体回退栈（无需引入外部字体文件）。 */
+	NativeMonoFontStack = "SF Mono, Menlo, monospace"
 )
 
 var (
-	/** DefaultTypography 完整映射 DESIGN.md 第 3 节排版字阶。 */
+	/** DefaultTypography 完整映射 DESIGN.md 第 3 节排版字阶与 macOS 原生字体栈。 */
 	DefaultTypography = TypographyTokens{
-		SansStack: "'Instrument Sans', -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
-		MonoStack: "'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-		DisplayMD: TextStyle{FontFamily: "Wix Madefor Display", FontSize: 22, FontWeight: 700, LineHeight: 28, LetterSpacing: -0.3},
-		TitleLG:   TextStyle{FontFamily: "Wix Madefor Display", FontSize: 16, FontWeight: 600, LineHeight: 22, LetterSpacing: -0.1},
-		TitleMD:   TextStyle{FontFamily: "Instrument Sans", FontSize: 14, FontWeight: 600, LineHeight: 20, LetterSpacing: 0},
-		BodyMD:    TextStyle{FontFamily: "Instrument Sans", FontSize: 13, FontWeight: 400, LineHeight: 19, LetterSpacing: 0},
-		BodySM:    TextStyle{FontFamily: "Instrument Sans", FontSize: 12, FontWeight: 400, LineHeight: 17, LetterSpacing: 0},
-		LabelMD:   TextStyle{FontFamily: "Instrument Sans", FontSize: 12, FontWeight: 500, LineHeight: 16, LetterSpacing: 0},
-		LabelSM:   TextStyle{FontFamily: "Instrument Sans", FontSize: 12, FontWeight: 500, LineHeight: 14, LetterSpacing: 0},
-		MonoSM:    TextStyle{FontFamily: "Spline Sans Mono", FontSize: 12, FontWeight: 500, LineHeight: 15, LetterSpacing: 0},
-		MonoXS:    TextStyle{FontFamily: "Spline Sans Mono", FontSize: 12, FontWeight: 500, LineHeight: 14, LetterSpacing: 0},
+		SansStack:       "'Instrument Sans', -apple-system, BlinkMacSystemFont, \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
+		MonoStack:       "'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+		NativeSansStack: NativeSansFontStack,
+		NativeMonoStack: NativeMonoFontStack,
+		DisplayMD:       TextStyle{FontFamily: NativeSansFontStack, FontSize: 22, FontWeight: 700, LineHeight: 28, LetterSpacing: -0.3},
+		TitleLG:         TextStyle{FontFamily: NativeSansFontStack, FontSize: 16, FontWeight: 600, LineHeight: 22, LetterSpacing: -0.1},
+		TitleMD:         TextStyle{FontFamily: NativeSansFontStack, FontSize: 14, FontWeight: 600, LineHeight: 20, LetterSpacing: 0},
+		BodyMD:          TextStyle{FontFamily: NativeSansFontStack, FontSize: 13, FontWeight: 400, LineHeight: 19, LetterSpacing: 0},
+		BodySM:          TextStyle{FontFamily: NativeSansFontStack, FontSize: 12, FontWeight: 400, LineHeight: 17, LetterSpacing: 0},
+		LabelMD:         TextStyle{FontFamily: NativeSansFontStack, FontSize: 12, FontWeight: 500, LineHeight: 16, LetterSpacing: 0},
+		LabelSM:         TextStyle{FontFamily: NativeSansFontStack, FontSize: 11, FontWeight: 500, LineHeight: 14, LetterSpacing: 0},
+		MonoSM:          TextStyle{FontFamily: NativeMonoFontStack, FontSize: 11, FontWeight: 500, LineHeight: 15, LetterSpacing: 0},
+		MonoXS:          TextStyle{FontFamily: NativeMonoFontStack, FontSize: 10, FontWeight: 500, LineHeight: 14, LetterSpacing: 0},
 	}
 
 	/** DefaultSpacing 完整映射 DESIGN.md 第 4.1 与 4.3 节间距体系。 */

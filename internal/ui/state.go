@@ -94,6 +94,8 @@ type Actions struct {
 	OnTriggerPinToScreen func(item domain.ClipItem)
 	/** OnTriggerOCR 触发离线 OCR 提字入口。 */
 	OnTriggerOCR func(item domain.ClipItem)
+	/** OnOpenTextWorkshop 触发文本工坊（⌘T）入口。 */
+	OnOpenTextWorkshop func()
 	/** OnOpenAccessibilitySettings 跳转系统设置“隐私与安全性 > 辅助功能”。 */
 	OnOpenAccessibilitySettings func()
 	/** OnOpenScreenRecordingSettings 跳转系统设置“隐私与安全性 > 屏幕录制”。 */
@@ -148,6 +150,8 @@ type PanelState struct {
 	SourceAppFilter *ui.Signal[string]
 	/** TopSourceApps 保存动态高频来源应用统计（最多前 6 个）。 */
 	TopSourceApps *ui.Signal[[]domain.SourceAppStat]
+	/** FilterBarExpanded 控制胶囊条下方二次筛选行是否处于手动展开态。 */
+	FilterBarExpanded *ui.Signal[bool]
 
 	/** Pinboards 保存分组列表，用于在胶囊条中区纯文字切换。 */
 	Pinboards *ui.Signal[[]domain.Pinboard]
@@ -162,6 +166,8 @@ type PanelState struct {
 	Total *ui.Signal[int]
 	/** PageOffset 表示分页偏移量（120 条每页）。 */
 	PageOffset *ui.Signal[int]
+	/** QueueCount 表示当前顺序粘贴队列中的待粘贴条目数量。 */
+	QueueCount *ui.Signal[int]
 
 	/** QuickLookOpen 控制空格速览浮窗的显示状态。 */
 	QuickLookOpen *ui.Signal[bool]
@@ -242,12 +248,14 @@ func NewPanelState(svc *settings.Service, actions Actions) *PanelState {
 		TimeFilter:               ui.NewSignal(domain.TimeRangeAll),
 		SourceAppFilter:          ui.NewSignal(""),
 		TopSourceApps:            ui.NewSignalFunc([]domain.SourceAppStat{}, nil),
+		FilterBarExpanded:        ui.NewSignal(false),
 		Pinboards:                ui.NewSignalFunc([]domain.Pinboard{}, nil),
 		ActivePinboardID:         ui.NewSignal[int64](0),
 		Items:                    ui.NewSignalFunc([]domain.ClipItem{}, nil),
 		SelectedIndex:            ui.NewSignal(0),
 		Total:                    ui.NewSignal(0),
 		PageOffset:               ui.NewSignal(0),
+		QueueCount:               ui.NewSignal(0),
 		QuickLookOpen:            ui.NewSignal(false),
 		QuickLookItem:            ui.NewSignalFunc[*domain.ClipItem](nil, nil),
 		QuickLookEditMode:        ui.NewSignal(false),
@@ -445,13 +453,33 @@ func (st *PanelState) HasActiveFilterReactive() bool {
 }
 
 /**
- * ClearSearchAndFilters 清空搜索关键词及全部类型、时间、来源筛选条件并触发列表刷新。
+ * IsFilterBarVisibleReactive 响应式判断二次筛选条是否需要展开。
+ * 仅当用户手动打开漏斗筛选开关、输入搜索词或任一筛选条件激活时展开，默认保持胶囊单行纯净。
+ * @returns 需要展示二次筛选条时返回 true。
+ */
+func (st *PanelState) IsFilterBarVisibleReactive() bool {
+	if st.FilterBarExpanded.Get() {
+		return true
+	}
+	return st.HasActiveFilterReactive()
+}
+
+/**
+ * ToggleFilterBar 切换胶囊条下方二次筛选条的展开与收起状态。
+ */
+func (st *PanelState) ToggleFilterBar() {
+	st.FilterBarExpanded.Set(!st.FilterBarExpanded.Peek())
+}
+
+/**
+ * ClearSearchAndFilters 清空搜索关键词及全部类型、时间、来源筛选条件并收起筛选条，随后触发列表刷新。
  */
 func (st *PanelState) ClearSearchAndFilters() {
 	st.Query.Set("")
 	st.TypeFilter.Set("")
 	st.TimeFilter.Set(domain.TimeRangeAll)
 	st.SourceAppFilter.Set("")
+	st.FilterBarExpanded.Set(false)
 	st.PageOffset.Set(0)
 	st.SelectedIndex.Set(0)
 	st.TriggerReload()
@@ -943,6 +971,10 @@ func (st *PanelState) HandleEscape() bool {
 	}
 	if st.HasActiveFilter() {
 		st.ClearSearchAndFilters()
+		return true
+	}
+	if st.FilterBarExpanded.Peek() {
+		st.FilterBarExpanded.Set(false)
 		return true
 	}
 	st.HidePanel()

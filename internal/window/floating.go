@@ -9,11 +9,11 @@ package window
 import "github.com/egoist/mygo"
 
 /**
- * 二级毛玻璃浮窗默认视觉与尺寸常量（对齐 DESIGN.md 第 4.3 节 rounded-lg: 16px）。
+ * 二级毛玻璃浮窗默认视觉与尺寸常量（对齐 DESIGN.md 第 4.3 与 6.1 节 rounded-xl: 20px）。
  */
 const (
 	/** 默认二级浮窗圆角半径（DIP）。 */
-	DefaultFloatingSheetCornerRadius = 16
+	DefaultFloatingSheetCornerRadius = 20
 	/** 默认二级浮窗宽度（对齐 DESIGN.md 第 6.1 节 w-[640px]）。 */
 	DefaultFloatingSheetWidth = 640
 	/** 默认二级浮窗高度。 */

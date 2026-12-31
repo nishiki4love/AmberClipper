@@ -52,10 +52,12 @@ func TestAllThemesContrastCompliance(t *testing.T) {
 			bg   RGBA
 		}{
 			{name: "Background", bg: th.Background},
-			{name: "CardDefault", bg: th.CardDefault.Over(th.Background)},
-			{name: "CardHover", bg: th.CardHover.Over(th.Background)},
-			{name: "FocusedCardBg", bg: th.FocusedCardBg.Over(th.Background)},
-			{name: "InsetBg", bg: th.InsetBg.Over(th.Background)},
+			{name: "CapsuleGlass", bg: th.CapsuleGlass.Over(th.Background)},
+			{name: "PanelGlass", bg: th.PanelGlass.Over(th.Background)},
+			{name: "CardDefault", bg: th.CardDefault.Over(th.PanelGlass.Over(th.Background))},
+			{name: "CardHover", bg: th.CardHover.Over(th.PanelGlass.Over(th.Background))},
+			{name: "FocusedCardBg", bg: th.FocusedCardBg.Over(th.PanelGlass.Over(th.Background))},
+			{name: "InsetBg", bg: th.InsetBg.Over(th.CardDefault.Over(th.PanelGlass.Over(th.Background)))},
 		}
 
 		foregrounds := []struct {
@@ -144,5 +146,11 @@ func TestThemeOpacityAndUIThemeConversion(t *testing.T) {
 	}
 	if uiTh.Border != style.Transparent || uiTh.BorderStrong != style.Transparent {
 		t.Error("映射后的 ui.Theme 必须遵守彻底无边框红线，将 Border 设为透明")
+	}
+	if WarmJadeAmber.VibrancyKind() == SmokedAmber.VibrancyKind() {
+		t.Error("浅色与深色主题应映射不同的原生毛玻璃材质枚举")
+	}
+	if WarmJadeAmber.Typography.NativeSansStack == "" || WarmJadeAmber.Typography.NativeMonoStack == "" {
+		t.Error("原生无衬线与等宽字体栈常量不能为空")
 	}
 }
