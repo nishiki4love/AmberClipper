@@ -1,0 +1,271 @@
+# 合并后发版：只有本仓库的 release/v* 分支合并到 main 才会执行，其他 PR 一律跳过。
+#
+# 已配置签名：测试、打包、签名、公证，然后创建草稿 Release。验收后由你手动公开，
+#             公开的就是验收过的同一份安装包，此时 GitHub 才会创建 v* 标签。
+# 签名所需仓库 Secrets：Base64 编码的 .p12（MACOS_CERTIFICATE）、证书密码
+#             （MACOS_CERTIFICATE_PASSWORD）、APPLE_ID、APPLE_TEAM_ID 和 APPLE_APP_PASSWORD。
+# 未配置签名：只在本次运行中保留测试包，不创建 Release。
+#
+# 重跑原合并事件的任务会继续使用同一个提交。
+name: 合并后发版
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read # 核对发版 PR 的变更范围
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: 检查发版条件
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+      sha: ${{ steps.verify.outputs.sha }}
+      signed: ${{ steps.verify.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: 核对发版 PR 的变更范围
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # 用 PR 的文件差异检查范围，兼容 merge、squash 和 rebase。
+          if ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" | jq -e '
+            add | any(.[]; .filename == "CHANGELOG.md") and all(.[];
+              (.filename == "CHANGELOG.md" and (.status == "added" or .status == "modified")) or
+              (.filename == "mygo.json" and .status == "modified" and .additions == 1 and .deletions == 1 and
+                (.patch | split("\n") | map(select(test("^[+-]"))) |
+                  length == 2 and all(.[]; test("^[+-]\\s*\"version\"\\s*:\\s*\"[0-9]+\\.[0-9]+\\.[0-9]+\",?\\s*$"))))
+            )' > /dev/null; then
+            echo "::error::发版 PR 必须更新 CHANGELOG.md，mygo.json 只允许变更 version"
+            exit 1
+          fi
+
+      - name: 核对版本号、更新日志与签名配置
+        id: verify
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # 这里只传递“是否已配置”，不接触密钥内容。
+          HAS_MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE != '' }}
+          HAS_MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version="$(jq -er .version mygo.json)"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "版本号 $version 不符合 X.Y.Z 格式"
+          if [ "$HEAD_REF" != "release/v$version" ]; then
+            fail "分支 $HEAD_REF 与 mygo.json 的版本 $version 不一致"
+          fi
+          [ -z "$(git tag --list "v$version")" ] || fail "v$version 已经发布过"
+          notes="$(awk -v title="## [$version]" '/^## /{on=(index($0, title)==1); next} on' CHANGELOG.md)"
+          [[ "$notes" =~ [^[:space:]] ]] || fail "CHANGELOG.md 缺少 $version 的更新日志"
+
+          # 打包的是合并后的 main。等待合并期间若有其他改动进入，提醒补充更新日志。
+          git cat-file -e "$HEAD_SHA^{commit}" 2> /dev/null || git fetch --quiet origin "$HEAD_SHA"
+          git diff --quiet "$HEAD_SHA" HEAD ||
+            echo "::warning::发版 PR 创建后 main 又有新改动，它们也会打进 v${version}，请在草稿中核对更新日志"
+
+          missing=()
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            has="HAS_$name"
+            [ "${!has}" = true ] || missing+=("$name")
+          done
+          case "${#missing[@]}" in
+            0) signed=true ;;
+            5) signed=false ;;
+            *) fail "签名配置不完整，还缺少：${missing[*]}" ;;
+          esac
+          # 应用标识发布后再改会中断更新，并让用户已授予的系统权限失效。
+          identifier="$(jq -r '.identifier // ""' mygo.json)"
+          if [[ -z "$identifier" || "$identifier" == com.example.* ]]; then
+            [ "$signed" = false ] || fail "mygo.json 的 identifier 仍是占位值，请先改为正式标识"
+            echo "::warning::mygo.json 的 identifier 仍是占位值，正式发版前必须修改"
+          fi
+          {
+            echo "version=$version"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "signed=$signed"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 测试并打包
+    needs: check
+    runs-on: macos-26
+    timeout-minutes: 90 # 含等待 Apple 公证的时间
+    env:
+      # MyGo 会比较 dylib 和 Swift 源码的时间戳，干净构建可避开旧缓存。
+      MYGO_NATIVE_CACHE: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: 编译 Swift 原生模块
+        # 原生模块测试直接加载编译产物，干净环境中缺少这一步会失败。
+        run: |
+          for module in modules/*/; do
+            go tool mygo native build -target host "./$module"
+          done
+      - name: 静态检查
+        run: go tool mygo vet
+      - name: 单元测试
+        run: go test ./...
+
+      - name: 导入签名证书与公证凭据
+        if: needs.check.outputs.signed == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          # 临时钥匙串只存在于本次任务的虚拟机中。
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -base64 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain
+          xcrun notarytool store-credentials notary --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | awk 'NR == 1')"
+          if [ -z "$identity" ]; then
+            echo "::error::证书中没有可用的 Developer ID Application 身份"
+            exit 1
+          fi
+          echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: 打包
+        env:
+          SIGNED: ${{ needs.check.outputs.signed }}
+        run: |
+          args=(-platform darwin/arm64)
+          if [ "$SIGNED" = true ]; then
+            # 公证配置只在 CI 中临时写入，本地打包不受影响。
+            jq --arg keychain "$NOTARY_KEYCHAIN" \
+              '.macos.notarize = {keychainProfile: "notary", keychain: $keychain}' \
+              mygo.json > "$RUNNER_TEMP/mygo.json"
+            cp "$RUNNER_TEMP/mygo.json" mygo.json
+            args+=(-sign "$SIGNING_IDENTITY")
+          else
+            args+=(-sign - -skip-notarize)
+          fi
+          go tool mygo build "${args[@]}"
+
+      - name: 校验安装包
+        env:
+          SIGNED: ${{ needs.check.outputs.signed }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          app=build/darwin-arm64/AmberClipper.app
+          dmg="build/darwin-arm64/amberclipper-$VERSION-arm64.dmg"
+          test -f "$dmg"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          codesign --verify --deep --strict "$app"
+          if [ "$SIGNED" = true ]; then
+            xcrun stapler validate "$app"
+            xcrun stapler validate "$dmg"
+            spctl -a -vv "$app"
+            spctl -a -vv -t open --context context:primary-signature "$dmg"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ needs.check.outputs.signed == 'true' && 'amberclipper-signed' || 'amberclipper-unsigned-test' }}
+          path: build/darwin-arm64/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 说明未签名的测试包
+        if: needs.check.outputs.signed != 'true'
+        run: |
+          echo "::warning::未配置签名，本次只生成测试包，没有创建 Release"
+          {
+            echo "### 仅供测试，未发布"
+            echo
+            echo "尚未配置 Apple 签名与公证，其他 Mac 会拦截这个安装包，所以没有创建 Release。"
+            echo "配置好签名后，请在本次运行页面选择 Re-run all jobs，为同一个提交重新打包。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    name: 创建草稿 Release
+    needs: [check, build]
+    if: needs.check.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # 创建草稿并上传安装包
+    concurrency:
+      group: release-draft-${{ needs.check.outputs.version }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.check.outputs.version }}
+      SHA: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: amberclipper-signed
+          path: dist
+      - name: 创建或更新草稿
+        run: |
+          tag="v$VERSION"
+          file="amberclipper-$VERSION-arm64.dmg"
+          awk -v title="## [$VERSION]" '/^## /{on=(index($0, title)==1); next} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          release="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
+            jq -c --arg tag "$tag" 'first(.[][] | select(.tag_name == $tag)) // empty')"
+          if [ -n "$release" ]; then
+            # 重跑只补传缺失的安装包，保留已上传并可能已验收的文件。
+            if ! jq -e --arg sha "$SHA" '.draft and .target_commitish == $sha' <<<"$release" > /dev/null; then
+              echo "::error::$tag 已经公开，或已有草稿指向其他提交"
+              exit 1
+            fi
+            if ! jq -e --arg name "$file" 'any(.assets[]; .name == $name and .state == "uploaded")' <<<"$release" > /dev/null; then
+              gh release upload "$tag" "dist/$file"
+            fi
+          else
+            gh release create "$tag" "dist/$file" --draft --target "$SHA" \
+              --title "AmberClipper $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          {
+            echo "### 草稿 v$VERSION 已就绪"
+            echo
+            echo "请下载安装包验收，确认无误后在 [Releases 页面]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases) 点击 Publish release。"
+          } >> "$GITHUB_STEP_SUMMARY"
