@@ -114,6 +114,39 @@ type Actions struct {
 	OnCheckScreenRecording func() bool
 	/** OnRequestScreenRecording 主动请求系统屏幕录制权限，返回是否已获授权。 */
 	OnRequestScreenRecording func() bool
+	/** OnPasteMerged 按给定顺序合并粘贴多条文本记录。 */
+	OnPasteMerged func(items []domain.ClipItem)
+	/** OnDeleteMany 批量删除记录。 */
+	OnDeleteMany func(items []domain.ClipItem)
+	/** OnRename 持久化卡片标题。 */
+	OnRename func(item domain.ClipItem, title string) error
+	/** OnAssignPinboard 将记录归入分组，boardID 为 0 表示移出分组。 */
+	OnAssignPinboard func(ids []int64, boardID int64) error
+	/** OnCreatePinboard 新建分组并刷新分组列表。 */
+	OnCreatePinboard func(name, colorToken string) (domain.Pinboard, error)
+	/** OnUpdatePinboard 更新分组名称或标识色并刷新分组列表。 */
+	OnUpdatePinboard func(board domain.Pinboard) error
+	/** OnReorderPinboards 按给定 ID 顺序重写分组排序。 */
+	OnReorderPinboards func(ids []int64) error
+	/** OnDeletePinboard 删除分组，deleteItems 为 true 时连同组内记录删除。 */
+	OnDeletePinboard func(board domain.Pinboard, deleteItems bool) error
+	/** OnCountPinboardItems 返回分组内未删除记录数。 */
+	OnCountPinboardItems func(id int64) int
+	/** OnClearUnpinned 清空未置顶且未分组的历史。 */
+	OnClearUnpinned func()
+	/** OnShortcutRecording 在快捷键录制开始与结束时通知宿主暂停或恢复全局热键。 */
+	OnShortcutRecording func(recording bool)
+	/** OnCheckUpdates 由用户主动触发检查更新。 */
+	OnCheckUpdates func()
+}
+
+/**
+ * BoundItem 为设置页展示的单条专属快捷键绑定。
+ */
+type BoundItem struct {
+	ClipID   int64
+	Title    string
+	Shortcut string
 }
 
 /**
@@ -204,6 +237,36 @@ type PanelState struct {
 	/** Now 用于计算敏感凭证销毁倒计时的基准时间，支持测试注入确定性时钟。 */
 	Now *ui.Signal[time.Time]
 
+	/** ConfirmOpen 控制二次确认弹窗显隐，Confirm 保存其内容。 */
+	ConfirmOpen *ui.Signal[bool]
+	Confirm     *ui.Signal[*ConfirmRequest]
+	/** MultiSelected 按选择顺序保存多选记录 ID。 */
+	MultiSelected *ui.Signal[[]int64]
+	/** RenamingID 为正在内联重命名的记录 ID，0 表示未编辑。 */
+	RenamingID *ui.Signal[int64]
+	/** RenameDraft 保存卡片标题草稿。 */
+	RenameDraft *ui.Signal[string]
+
+	/** PinboardManagerOpen 控制分组管理浮层显隐。 */
+	PinboardManagerOpen *ui.Signal[bool]
+	/** PinboardDraft 与 PinboardDraftColor 保存新建分组草稿。 */
+	PinboardDraft      *ui.Signal[string]
+	PinboardDraftColor *ui.Signal[string]
+	/** EditingPinboardID 与 PinboardEditDraft 保存正在重命名的分组及草稿。 */
+	EditingPinboardID *ui.Signal[int64]
+	PinboardEditDraft *ui.Signal[string]
+	/** PinboardError 保存分组表单的内联错误说明。 */
+	PinboardError *ui.Signal[string]
+	/** pendingAssign 保存“新建分组并归入”流程等待归类的记录 ID。 */
+	pendingAssign []int64
+
+	/** BoundItems 保存设置页展示的单条专属快捷键列表。 */
+	BoundItems *ui.Signal[[]BoundItem]
+	/** ShortcutIssues 保存系统注册失败的热键说明，键为 action:<动作> 或 item:<记录 ID>。 */
+	ShortcutIssues *ui.Signal[map[string]string]
+	/** UpdateStatus 保存检查更新的最近状态说明。 */
+	UpdateStatus *ui.Signal[string]
+
 	/** searchInput 保存顶部搜索框元素句柄，供 ⌘F / 呼出聚焦调用。 */
 	searchInput ui.Element
 }
@@ -271,6 +334,20 @@ func NewPanelState(svc *settings.Service, actions Actions) *PanelState {
 		NewIgnoredBundleDraft:    ui.NewSignal(""),
 		NewForcePlainBundleDraft: ui.NewSignal(""),
 		Now:                      ui.NewSignal(time.Now()),
+		ConfirmOpen:              ui.NewSignal(false),
+		Confirm:                  ui.NewSignalFunc[*ConfirmRequest](nil, nil),
+		MultiSelected:            ui.NewSignalFunc([]int64{}, nil),
+		RenamingID:               ui.NewSignal[int64](0),
+		RenameDraft:              ui.NewSignal(""),
+		PinboardManagerOpen:      ui.NewSignal(false),
+		PinboardDraft:            ui.NewSignal(""),
+		PinboardDraftColor:       ui.NewSignal(theme.PinboardSwatches()[0].Token),
+		EditingPinboardID:        ui.NewSignal[int64](0),
+		PinboardEditDraft:        ui.NewSignal(""),
+		PinboardError:            ui.NewSignal(""),
+		BoundItems:               ui.NewSignalFunc([]BoundItem{}, nil),
+		ShortcutIssues:           ui.NewSignalFunc(map[string]string{}, nil),
+		UpdateStatus:             ui.NewSignal(""),
 	}
 }
 
@@ -349,6 +426,13 @@ func (st *PanelState) SetItems(items []domain.ClipItem, total int) {
 	} else if idx >= len(copied) {
 		st.SelectedIndex.Set(len(copied) - 1)
 	}
+
+	// 多选集合仅保留仍在当前列表中的记录，防止批量操作作用于不可见条目。
+	if ids := st.MultiSelected.Peek(); len(ids) > 0 {
+		if kept := itemIDs(pickItems(copied, ids)); len(kept) != len(ids) {
+			st.MultiSelected.Set(kept)
+		}
+	}
 }
 
 /**
@@ -404,6 +488,7 @@ func (st *PanelState) CurrentSearchQuery() domain.SearchQuery {
  * TriggerReload 通知外部业务层按最新检索与筛选条件重新加载列表，同时重置临时明文凭证集合。
  */
 func (st *PanelState) TriggerReload() {
+	st.CancelRename()
 	st.ClearRevealedSecrets()
 	if st.Actions.OnReload != nil {
 		st.Actions.OnReload(st.CurrentSearchQuery())
@@ -534,6 +619,7 @@ func (st *PanelState) SetSourceAppFilter(appName string) {
  * @param id 分组主键 ID。
  */
 func (st *PanelState) SelectPinboard(id int64) {
+	st.ClearMultiSelection()
 	st.ActivePinboardID.Set(id)
 	st.PageOffset.Set(0)
 	st.SelectedIndex.Set(0)
@@ -605,6 +691,7 @@ func (st *PanelState) SelectedItem() (domain.ClipItem, bool) {
  * @param delta 移动步长。
  */
 func (st *PanelState) MoveSelection(delta int) {
+	st.ClearMultiSelection()
 	items := st.Items.Peek()
 	if len(items) == 0 {
 		st.SelectedIndex.Set(0)
@@ -657,6 +744,10 @@ func (st *PanelState) MoveSelectionByDirection(dx, dy int) {
  * @param plainText 为 true 时执行纯文本粘贴（对应 ⇧↵）。
  */
 func (st *PanelState) PasteSelected(plainText bool) {
+	if len(st.MultiSelected.Peek()) > 1 {
+		st.PasteMerged()
+		return
+	}
 	item, ok := st.SelectedItem()
 	if !ok {
 		return
@@ -915,12 +1006,22 @@ func (st *PanelState) ClosePermissionGuide() {
 }
 
 /**
- * HasOpenOverlay 判断当前是否打开任意上层浮窗（权限引导、偏好设置或空格速览）。
+ * hasBlockingOverlay 判断是否存在会屏蔽卡片键盘流的浮层或编辑态（不含空格速览）。
+ */
+func (st *PanelState) hasBlockingOverlay() bool {
+	return st.ConfirmOpen.Peek() ||
+		st.PermissionGuideKind.Peek() != PermissionGuideNone ||
+		st.SettingsOpen.Peek() ||
+		st.PinboardManagerOpen.Peek() ||
+		st.RenamingID.Peek() != 0
+}
+
+/**
+ * HasOpenOverlay 判断当前是否打开任意上层浮窗或内联编辑。
  * @returns 存在已打开浮窗返回 true。
  */
 func (st *PanelState) HasOpenOverlay() bool {
-	return st.PermissionGuideKind.Peek() != PermissionGuideNone ||
-		st.SettingsOpen.Peek() ||
+	return st.hasBlockingOverlay() ||
 		st.QuickLookOpen.Peek()
 }
 
@@ -937,11 +1038,21 @@ func (st *PanelState) ResetCenter() {
 }
 
 /**
+ * ResetTransient 在面板隐藏时清空临时明文、编辑草稿、多选与未决确认，避免下次呼出时误触旧操作。
+ */
+func (st *PanelState) ResetTransient() {
+	st.ClearRevealedSecrets()
+	st.QuickLookEditMode.Set(false)
+	st.CloseConfirm()
+	st.CancelRename()
+	st.ClearMultiSelection()
+}
+
+/**
  * HidePanel 清空敏感凭证临时明文态并通知宿主隐藏主面板。
  */
 func (st *PanelState) HidePanel() {
-	st.ClearRevealedSecrets()
-	st.QuickLookEditMode.Set(false)
+	st.ResetTransient()
 	if st.Actions.OnHidePanel != nil {
 		st.Actions.OnHidePanel()
 	}
@@ -949,10 +1060,14 @@ func (st *PanelState) HidePanel() {
 
 /**
  * HandleEscape 执行严格的 Esc 逐层退出逻辑：
- * 权限引导 -> 偏好设置 -> 空格速览 -> 清空搜索与筛选 -> 隐藏面板。
+ * 确认弹窗 -> 权限引导 -> 偏好设置 -> 分组管理 -> 空格速览 -> 重命名 -> 多选 -> 清空搜索与筛选 -> 隐藏面板。
  * @returns 总是返回 true 表示已消费 Esc 按键。
  */
 func (st *PanelState) HandleEscape() bool {
+	if st.ConfirmOpen.Peek() {
+		st.CloseConfirm()
+		return true
+	}
 	if st.PermissionGuideKind.Peek() != PermissionGuideNone {
 		st.ClosePermissionGuide()
 		return true
@@ -961,12 +1076,29 @@ func (st *PanelState) HandleEscape() bool {
 		st.CloseSettings()
 		return true
 	}
+	if st.PinboardManagerOpen.Peek() {
+		if st.EditingPinboardID.Peek() != 0 {
+			st.EditingPinboardID.Set(0)
+			st.PinboardError.Set("")
+		} else {
+			st.ClosePinboardManager()
+		}
+		return true
+	}
 	if st.QuickLookOpen.Peek() {
 		if st.QuickLookEditMode.Peek() {
 			st.QuickLookEditMode.Set(false)
 			return true
 		}
 		st.CloseQuickLook()
+		return true
+	}
+	if st.RenamingID.Peek() != 0 {
+		st.CancelRename()
+		return true
+	}
+	if len(st.MultiSelected.Peek()) > 0 {
+		st.ClearMultiSelection()
 		return true
 	}
 	if st.HasActiveFilter() {
@@ -991,21 +1123,34 @@ func (st *PanelState) FocusSearch() {
 }
 
 /**
- * UpdateSettings 以不可变副本方式更新偏好设置信号，同步相关派生状态并通知 SettingsService 与外部钩子。
+ * UpdateSettings 更新偏好设置；保存失败时保留原值并以轻提示说明原因。
  * @param mutate 对设置草稿执行修改的闭包。
  */
 func (st *PanelState) UpdateSettings(mutate func(*domain.AppSettings)) {
+	if err := st.TryUpdateSettings(mutate); err != nil {
+		st.ShowToast("设置未保存：" + err.Error())
+	}
+}
+
+/**
+ * TryUpdateSettings 更新偏好设置并把失败原因交给调用方展示；失败时界面信号与已保存配置均不改变。
+ * @param mutate 对设置草稿执行修改的闭包。
+ * @returns 校验或持久化失败时的错误。
+ */
+func (st *PanelState) TryUpdateSettings(mutate func(*domain.AppSettings)) error {
 	if mutate == nil {
-		return
+		return nil
 	}
 	draft := st.Settings.Peek().Clone()
 	mutate(&draft)
 	norm := draft.Normalize()
 
 	if st.SettingsService != nil {
-		if saved, err := st.SettingsService.Update(context.Background(), mutate); err == nil {
-			norm = saved.Normalize()
+		saved, err := st.SettingsService.Update(context.Background(), mutate)
+		if err != nil {
+			return err
 		}
+		norm = saved.Normalize()
 	}
 
 	st.Settings.Set(norm)
@@ -1013,6 +1158,7 @@ func (st *PanelState) UpdateSettings(mutate func(*domain.AppSettings)) {
 	if st.Actions.OnUpdateSettings != nil {
 		st.Actions.OnUpdateSettings(mutate)
 	}
+	return nil
 }
 
 /**

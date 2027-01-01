@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/native"
 )
 
 /**
@@ -267,6 +268,30 @@ func (f *FakeCapturer) CheckScreenRecordingPermission() bool {
 	f.recordLocked(CallRecord{Method: "CheckScreenRecordingPermission"})
 	return f.screenRecordingGranted
 }
+
+/**
+ * WarmUp 模拟截图预热：仅校验权限状态，不产生任何画面。
+ * @returns 未授权时返回 ErrPermissionDenied。
+ */
+func (f *FakeCapturer) WarmUp(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked(CallRecord{Method: "WarmUp"})
+	if !f.screenRecordingGranted {
+		return ErrPermissionDenied
+	}
+	return ctx.Err()
+}
+
+/**
+ * CopyFrameRows 在模拟捕获器中不可用：模拟帧的像素随 CaptureDisplayFrame 直接返回。
+ */
+func (f *FakeCapturer) CopyFrameRows(int64, int, *native.Buffer) (int, error) {
+	return 0, ErrInvalidArgument
+}
+
+/** ReleaseFrame 无需释放任何资源。 */
+func (f *FakeCapturer) ReleaseFrame(int64) {}
 
 /**
  * RequestScreenRecordingPermission 模拟触发一次显式屏幕录制权限请求。

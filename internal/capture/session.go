@@ -108,14 +108,8 @@ func DecodeCapturedFrame(captured maccapture.CapturedDisplay) (*image.NRGBA, err
 		if stride < pw*4 || len(captured.ImageRGBA) < stride*ph {
 			return nil, fmt.Errorf("%w: captured RGBA buffer too small", domain.ErrInvalidArgument)
 		}
-		dst := image.NewNRGBA(image.Rect(0, 0, pw, ph))
-		rowBytes := pw * 4
-		for y := 0; y < ph; y++ {
-			srcOff := y * stride
-			dstOff := y * dst.Stride
-			copy(dst.Pix[dstOff:dstOff+rowBytes], captured.ImageRGBA[srcOff:srcOff+rowBytes])
-		}
-		return dst, nil
+		// 像素缓冲由原生桥接层为本次调用独立分配，直接接管即可，省去一次约 30 MB 的全屏拷贝。
+		return &image.NRGBA{Pix: captured.ImageRGBA[:stride*ph], Stride: stride, Rect: image.Rect(0, 0, pw, ph)}, nil
 	}
 
 	if len(captured.ImagePNG) > 0 {
@@ -150,6 +144,8 @@ type Session struct {
 	canvas        *AnnotationCanvas
 	committer     ColorCommitter
 	capturedAt    time.Time
+	/** awaitingFrame 表示遮罩已先行弹出，冻结帧仍在抓取途中。 */
+	awaitingFrame bool
 }
 
 /**
@@ -171,6 +167,43 @@ func NewSession(display maccapture.DisplayInfo, frame *image.NRGBA, windows []ma
 		committer:   committer,
 		capturedAt:  time.Now(),
 	}
+}
+
+/**
+ * newPendingSession 创建尚未拿到冻结帧的会话，供遮罩先行弹出。
+ * @param display 目标显示器元数据。
+ * @param committer 取色提交器。
+ * @returns 等待 attachFrame 补齐画面的会话。
+ */
+func newPendingSession(display maccapture.DisplayInfo, committer ColorCommitter) *Session {
+	s := NewSession(display, nil, nil, committer)
+	s.awaitingFrame = true
+	return s
+}
+
+/**
+ * attachFrame 在抓帧完成后补齐冻结帧与窗口列表；会话已关闭时丢弃，避免占用大块像素内存。
+ */
+func (s *Session) attachFrame(display maccapture.DisplayInfo, frame *image.NRGBA, windows []maccapture.WindowInfo) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase == PhaseClosed {
+		return ErrSessionClosed
+	}
+	s.display, s.frame, s.windows = display, frame, windows
+	s.awaitingFrame = false
+	s.capturedAt = time.Now()
+	return nil
+}
+
+/**
+ * AwaitingFrame 返回冻结帧是否仍在抓取途中；此时可以框选，但不能取色与合成输出。
+ * @returns 等待冻结帧时返回 true。
+ */
+func (s *Session) AwaitingFrame() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.awaitingFrame
 }
 
 /**

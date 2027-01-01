@@ -413,6 +413,36 @@ func (a ShortcutAction) Valid() bool {
 }
 
 /**
+ * Label 返回全局快捷键动作的简体中文名称，供设置页与冲突提示统一使用。
+ */
+func (a ShortcutAction) Label() string {
+	switch a {
+	case ShortcutCaptureRegion:
+		return "区域截图"
+	case ShortcutCaptureRepeat:
+		return "重复上次区域截图"
+	case ShortcutCaptureScroll:
+		return "滚动长截图"
+	case ShortcutCaptureOCR:
+		return "截图并离线 OCR"
+	case ShortcutTogglePanel:
+		return "呼出 / 隐藏主面板"
+	case ShortcutDirectPlainPaste:
+		return "无面板纯文本直贴"
+	case ShortcutQuickList:
+		return "光标极速列表"
+	case ShortcutResetPanel:
+		return "复位面板居中"
+	case ShortcutPrevPinboard:
+		return "上一个分组"
+	case ShortcutNextPinboard:
+		return "下一个分组"
+	default:
+		return string(a)
+	}
+}
+
+/**
  * ImageFormat 表示截图自动保存与手动导出支持的图像文件格式。
  */
 type ImageFormat string

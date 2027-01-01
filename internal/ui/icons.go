@@ -55,6 +55,13 @@ var (
 	/** IconClose 关闭浮窗交叉线性图标（16px）。 */
 	IconClose = parseLineIcon(`<path d="M6 6l12 12"/><path d="M18 6L6 18"/>`)
 
+	/** IconPlus 新建线性图标（14px）。 */
+	IconPlus = parseLineIcon(`<path d="M12 5v14"/><path d="M5 12h14"/>`)
+
+	/** IconChevronUp 与 IconChevronDown 为排序上移与下移图标（14px）。 */
+	IconChevronUp   = parseLineIcon(`<path d="M6 15l6-6 6 6"/>`)
+	IconChevronDown = parseLineIcon(`<path d="M6 9l6 6 6-6"/>`)
+
 	/** IconCopy 复制文本/内容线性图标（15px）。 */
 	IconCopy = parseLineIcon(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`)
 

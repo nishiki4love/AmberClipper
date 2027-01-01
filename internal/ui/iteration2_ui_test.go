@@ -167,15 +167,15 @@ func TestSettingsCaptureTabAndAboutDataDir(t *testing.T) {
 		t.Fatalf("点击后期望 QRCodeAutoOpenURL=true")
 	}
 
-	// 2. 切换至「快捷键与关于」分页，验证截图画布单键速查、离线标识与打开数据目录按钮。
+	// 2. 切换至「快捷键与关于」分页，验证截图画布单键、离线标识与打开数据目录按钮。
 	if err := tt.Click("快捷键与关于"); err != nil {
 		t.Fatalf("切换到「快捷键与关于」分页失败: %v", err)
 	}
 	for _, expected := range []string{
-		"截图画布单键速查",
+		"截图画布单键",
 		"马赛克/模糊",
-		"切换 HEX/RGB",
-		"撤销重做",
+		"切换色值格式",
+		"⌘⇧Z 重做",
 		"AmberClipper v0.1.0",
 	} {
 		if !tt.HasText(expected) {
@@ -183,7 +183,7 @@ func TestSettingsCaptureTabAndAboutDataDir(t *testing.T) {
 		}
 	}
 	// 滚动右侧偏好设置视图至底部「系统权限与关于」区域后再点击「打开本地数据目录」。
-	tt.Scroll(mygoui.Point{X: 500, Y: 400}, 0, 400)
+	tt.Scroll(mygoui.Point{X: 500, Y: 400}, 0, 4000)
 	if err := tt.Click("打开本地数据目录"); err != nil {
 		t.Fatalf("点击「打开本地数据目录」失败: %v", err)
 	}

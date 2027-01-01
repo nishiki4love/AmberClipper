@@ -1,6 +1,7 @@
 import Foundation
 
 #if os(macOS)
+import Accelerate
 import AppKit
 import CoreGraphics
 import CoreMedia
@@ -36,6 +37,60 @@ private enum MacCaptureConstants {
     static let textCanvasPadding: Int = 2
     /** macOS 13 SCStream 单帧回退捕获的保护性超时时间（纳秒）。 */
     static let legacyStreamTimeoutNanoseconds: UInt64 = 5_000_000_000
+}
+
+/**
+ * ContentFilterCache 线程安全地保存各显示器的截图过滤器。
+ */
+private final class ContentFilterCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var filters: [String: SCContentFilter] = [:]
+
+    func filter(for key: String) -> SCContentFilter? {
+        lock.withLock { filters[key] }
+    }
+
+    func store(_ filter: SCContentFilter, for key: String) {
+        lock.withLock { filters[key] = filter }
+    }
+
+    func clear() {
+        lock.withLock { filters.removeAll() }
+    }
+}
+
+/**
+ * PixelFrame 持有一帧 32BGRA 屏幕画面；抓取后只读，可安全跨线程传递。
+ */
+private struct PixelFrame: @unchecked Sendable {
+    let buffer: CVPixelBuffer
+    var width: Int { CVPixelBufferGetWidth(buffer) }
+    var height: Int { CVPixelBufferGetHeight(buffer) }
+}
+
+/**
+ * PixelFrameStore 以递增句柄保存等待读取的画面。
+ */
+private final class PixelFrameStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames: [Int64: PixelFrame] = [:]
+    private var lastToken: Int64 = 0
+
+    func put(_ frame: PixelFrame) -> Int64 {
+        lock.withLock {
+            lastToken += 1
+            frames[lastToken] = frame
+            return lastToken
+        }
+    }
+
+    func get(_ token: Int64) -> PixelFrame? {
+        lock.withLock { frames[token] }
+    }
+
+    func remove(_ token: Int64) {
+        _ = lock.withLock { frames.removeValue(forKey: token) }
+    }
 }
 
 /**
@@ -197,38 +252,17 @@ final class NativeCapturer: Capturer {
 
         try Task.checkCancellation()
 
-        let shareableContent: SCShareableContent
-        do {
-            shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            if !CGPreflightScreenCaptureAccess() {
-                throw MaccaptureError.permissionDenied
-            }
-            throw MaccaptureError.captureFailed
+        // 枚举可共享内容约占抓帧耗时的一半，显示器布局不变时复用上次的过滤器。
+        let cacheKey = Self.filterCacheKey(for: targetDisplay)
+        let cachedFilter = filterCache.filter(for: cacheKey)
+        let contentFilter: SCContentFilter
+        if let cachedFilter {
+            contentFilter = cachedFilter
+        } else {
+            contentFilter = try await makeContentFilter(displayID: numericID, cacheKey: cacheKey)
         }
 
         try Task.checkCancellation()
-
-        guard let scDisplay = shareableContent.displays.first(where: { $0.displayID == numericID }) else {
-            throw MaccaptureError.displayNotFound
-        }
-
-        // 排除当前进程自身全部窗口（叠加层、主面板、贴图窗等），避免截图自拍。
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let ownApps = shareableContent.applications.filter { $0.processID == ownPID }
-        let contentFilter: SCContentFilter
-        if !ownApps.isEmpty {
-            contentFilter = SCContentFilter(
-                display: scDisplay,
-                excludingApplications: ownApps,
-                exceptingWindows: []
-            )
-        } else {
-            let ownWindows = shareableContent.windows.filter { $0.owningApplication?.processID == ownPID }
-            contentFilter = SCContentFilter(display: scDisplay, excludingWindows: ownWindows)
-        }
 
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, targetDisplay.pixelWidth)
@@ -239,14 +273,25 @@ final class NativeCapturer: Capturer {
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
 
-        let frame: (data: Data, stride: Int, width: Int, height: Int)
+        let frame: PixelFrame
         if #available(macOS 14.0, *) {
-            let cgImage: CGImage
+            // 直接取像素缓冲：若改用 captureImage 再绘制，CoreGraphics 会为每张截图
+            // 缓存一份全屏解码副本并随未回收的 CGImage 驻留，连续截图后内存持续上涨。
+            let sampleBuffer: CMSampleBuffer
             do {
-                cgImage = try await SCScreenshotManager.captureImage(
-                    contentFilter: contentFilter,
-                    configuration: configuration
-                )
+                do {
+                    sampleBuffer = try await SCScreenshotManager.captureSampleBuffer(
+                        contentFilter: contentFilter,
+                        configuration: configuration
+                    )
+                } catch where cachedFilter != nil && !(error is CancellationError) {
+                    // 缓存的过滤器可能因显示器重连而失效，重新枚举后再试一次。
+                    filterCache.clear()
+                    sampleBuffer = try await SCScreenshotManager.captureSampleBuffer(
+                        contentFilter: try await makeContentFilter(displayID: numericID, cacheKey: cacheKey),
+                        configuration: configuration
+                    )
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -255,8 +300,11 @@ final class NativeCapturer: Capturer {
                 }
                 throw MaccaptureError.captureFailed
             }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+                throw MaccaptureError.captureFailed
+            }
+            frame = PixelFrame(buffer: pixelBuffer)
             try Task.checkCancellation()
-            frame = try Self.extractNRGBA(from: cgImage)
         } else {
             frame = try await Self.captureSingleFrameWithSCStream(
                 filter: contentFilter,
@@ -271,11 +319,118 @@ final class NativeCapturer: Capturer {
 
         return CapturedDisplay(
             display: resolvedDisplay,
-            imageRGBA: frame.data,
-            stride: frame.stride,
+            imageRGBA: Data(),
+            stride: frame.width * 4,
             imagePNG: Data(),
-            capturedAt: Date()
+            capturedAt: Date(),
+            frameToken: frameStore.put(frame)
         )
+    }
+
+    /**
+     * 预先枚举可共享内容并缓存各显示器的过滤器，不截取画面，未授权时不触发弹窗。
+     */
+    func warmUp() async throws {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MaccaptureError.permissionDenied
+        }
+        for display in try listDisplays() {
+            guard let id = UInt32(display.displayID) else { continue }
+            _ = try await makeContentFilter(displayID: id, cacheKey: Self.filterCacheKey(for: display))
+        }
+    }
+
+    /** 已抓取、等待 Go 侧分条读取的画面。 */
+    private let frameStore = PixelFrameStore()
+
+    /**
+     * 将暂存画面的若干整行从 BGRA 换位并反预乘为 RGBA，写入 Go 提供的缓冲。
+     * 使用 vImage 向量化，整屏转换只需数毫秒。
+     */
+    func copyFrameRows(token: Int64, firstRow: Int, into: NativeBuffer) throws -> Int {
+        guard let frame = frameStore.get(token), firstRow >= 0, firstRow < frame.height else {
+            throw MaccaptureError.invalidArgument
+        }
+        let stride = frame.width * 4
+        let rows = min(into.count / stride, frame.height - firstRow)
+        guard rows > 0 else {
+            throw MaccaptureError.invalidArgument
+        }
+
+        CVPixelBufferLockBaseAddress(frame.buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(frame.buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(frame.buffer) else {
+            throw MaccaptureError.captureFailed
+        }
+        let srcStride = CVPixelBufferGetBytesPerRow(frame.buffer)
+        var src = vImage_Buffer(
+            data: base + firstRow * srcStride,
+            height: vImagePixelCount(rows),
+            width: vImagePixelCount(frame.width),
+            rowBytes: srcStride
+        )
+        var dst = vImage_Buffer(
+            data: into.bytes.baseAddress,
+            height: vImagePixelCount(rows),
+            width: vImagePixelCount(frame.width),
+            rowBytes: stride
+        )
+        let flags = vImage_Flags(kvImageNoFlags)
+        guard vImagePermuteChannels_ARGB8888(&src, &dst, [2, 1, 0, 3], flags) == kvImageNoError,
+              vImageUnpremultiplyData_RGBA8888(&dst, &dst, flags) == kvImageNoError
+        else {
+            throw MaccaptureError.captureFailed
+        }
+        return rows
+    }
+
+    /**
+     * 释放暂存画面；句柄不存在时忽略。
+     */
+    func releaseFrame(token: Int64) {
+        frameStore.remove(token)
+    }
+
+    /** 缓存键包含分辨率，外接屏重连或缩放变化后自动失效。 */
+    private static func filterCacheKey(for display: DisplayInfo) -> String {
+        "\(display.displayID)@\(display.pixelWidth)x\(display.pixelHeight)"
+    }
+
+    /** 按显示器与分辨率缓存的截图过滤器。 */
+    private let filterCache = ContentFilterCache()
+
+    /**
+     * 枚举可共享内容并构造排除本进程全部窗口（叠加层、主面板、贴图窗等）的过滤器，避免截图自拍。
+     * 仅缓存按应用排除的过滤器：它对之后新建的窗口同样生效；按窗口排除的结果会过期，不缓存。
+     * @param displayID 目标显示器 ID。
+     * @param cacheKey 缓存键，包含分辨率以便布局变化后自动失效。
+     * @returns 可直接用于抓帧的过滤器。
+     */
+    private func makeContentFilter(displayID: UInt32, cacheKey: String) async throws -> SCContentFilter {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if !CGPreflightScreenCaptureAccess() {
+                throw MaccaptureError.permissionDenied
+            }
+            throw MaccaptureError.captureFailed
+        }
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            throw MaccaptureError.displayNotFound
+        }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownApps = content.applications.filter { $0.processID == ownPID }
+        if ownApps.isEmpty {
+            let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
+            return SCContentFilter(display: display, excludingWindows: ownWindows)
+        }
+        let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        filterCache.store(filter, for: cacheKey)
+        return filter
     }
 
     /**
@@ -728,62 +883,15 @@ final class NativeCapturer: Capturer {
     }
 
     /**
-     * 将 CGImage 绘制到标准 sRGB 位图上下文并导出为非预乘 RGBA（NRGBA）像素缓冲。
-     * @param cgImage 源 CGImage。
-     * @returns (RGBA 数据, 行步长, 宽度, 高度) 四元组。
-     */
-    private static func extractNRGBA(from cgImage: CGImage) throws -> (Data, Int, Int, Int) {
-        let width = cgImage.width
-        let height = cgImage.height
-        guard width > 0, height > 0 else {
-            throw MaccaptureError.captureFailed
-        }
-
-        let stride = width * 4
-        var buffer = Data(count: stride * height)
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(
-            rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        )
-
-        let rendered: Bool = buffer.withUnsafeMutableBytes { rawBytes in
-            guard let baseAddress = rawBytes.baseAddress else {
-                return false
-            }
-            guard let ctx = CGContext(
-                data: baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: stride,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo.rawValue
-            ) else {
-                return false
-            }
-            ctx.interpolationQuality = .none
-            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-
-        guard rendered else {
-            throw MaccaptureError.captureFailed
-        }
-
-        unpremultiplyRGBAInPlace(&buffer)
-        return (buffer, stride, width, height)
-    }
-
-    /**
      * macOS 13 兼容回退分支：使用 SCStream 捕获单帧完整屏幕缓冲后立即停止流并释放资源。
      * @param filter 已排除本进程窗口的 SCContentFilter。
      * @param configuration 流输出尺寸与 sRGB 色彩配置。
-     * @returns (RGBA 数据, 行步长, 宽度, 高度) 四元组。
+     * @returns 单帧屏幕画面。
      */
     private static func captureSingleFrameWithSCStream(
         filter: SCContentFilter,
         configuration: SCStreamConfiguration
-    ) async throws -> (Data, Int, Int, Int) {
+    ) async throws -> PixelFrame {
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         configuration.queueDepth = 1
 
@@ -821,65 +929,6 @@ final class NativeCapturer: Capturer {
             try? await stream.stopCapture()
             throw error
         }
-    }
-
-    /**
-     * 将 32BGRA 格式的 CVPixelBuffer 转换为自顶向下的标准非预乘 RGBA（NRGBA）字节流。
-     * @param pixelBuffer ScreenCaptureKit 输出的 32BGRA 像素缓冲。
-     * @returns (RGBA 数据, 行步长, 宽度, 高度) 四元组。
-     */
-    fileprivate static func extractNRGBA(from pixelBuffer: CVPixelBuffer) throws -> (Data, Int, Int, Int) {
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        let srcBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-        guard width > 0, height > 0, let srcBase = CVPixelBufferGetBaseAddress(pixelBuffer) else {
-            throw MaccaptureError.captureFailed
-        }
-
-        let dstStride = width * 4
-        var output = Data(count: dstStride * height)
-        let srcPtr = srcBase.assumingMemoryBound(to: UInt8.self)
-
-        output.withUnsafeMutableBytes { dstRaw in
-            guard let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                return
-            }
-            for y in 0..<height {
-                let srcRow = srcPtr.advanced(by: y * srcBytesPerRow)
-                let dstRow = dstPtr.advanced(by: y * dstStride)
-                var xOffset = 0
-                while xOffset < dstStride {
-                    let b = srcRow[xOffset]
-                    let g = srcRow[xOffset + 1]
-                    let r = srcRow[xOffset + 2]
-                    let a = srcRow[xOffset + 3]
-                    if a == 255 {
-                        dstRow[xOffset] = r
-                        dstRow[xOffset + 1] = g
-                        dstRow[xOffset + 2] = b
-                        dstRow[xOffset + 3] = 255
-                    } else if a == 0 {
-                        dstRow[xOffset] = 0
-                        dstRow[xOffset + 1] = 0
-                        dstRow[xOffset + 2] = 0
-                        dstRow[xOffset + 3] = 0
-                    } else {
-                        let alpha = Int(a)
-                        let half = alpha / 2
-                        dstRow[xOffset] = UInt8(min(255, (Int(r) * 255 + half) / alpha))
-                        dstRow[xOffset + 1] = UInt8(min(255, (Int(g) * 255 + half) / alpha))
-                        dstRow[xOffset + 2] = UInt8(min(255, (Int(b) * 255 + half) / alpha))
-                        dstRow[xOffset + 3] = a
-                    }
-                    xOffset += 4
-                }
-            }
-        }
-
-        return (output, dstStride, width, height)
     }
 
     /**
@@ -992,7 +1041,7 @@ final class NativeCapturer: Capturer {
  * 通过内部互斥锁确保 CheckedContinuation 在任意回调、错误或取消竞态下严格只恢复一次。
  */
 private final class SingleFrameStreamReceiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    typealias FramePayload = (Data, Int, Int, Int)
+    typealias FramePayload = PixelFrame
 
     private let lock = NSLock()
     private var continuation: CheckedContinuation<FramePayload, Error>?
@@ -1056,12 +1105,7 @@ private final class SingleFrameStreamReceiver: NSObject, SCStreamOutput, SCStrea
             return
         }
 
-        do {
-            let payload = try NativeCapturer.extractNRGBA(from: pixelBuffer)
-            finish(with: .success(payload))
-        } catch {
-            finish(with: .failure(error))
-        }
+        finish(with: .success(PixelFrame(buffer: pixelBuffer)))
     }
 
     /**

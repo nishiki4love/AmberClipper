@@ -300,6 +300,34 @@ func (sm *ShortcutManager) Register(spec ShortcutSpec, handler func()) ShortcutR
 }
 
 /**
+ * ShortcutBinding 为一次批量注册中的单条热键。
+ */
+type ShortcutBinding struct {
+	Spec    ShortcutSpec
+	Handler func()
+}
+
+/**
+ * ReplaceAll 先注销全部热键再按顺序注册新集合。
+ * 逐条改绑会在两个动作互换键位时误报冲突，也会残留已解绑的单条内容热键，因此统一整体替换。
+ * @param {[]ShortcutBinding} bindings 完整的新热键集合。
+ * @returns {[]ShortcutRegistrationStatus} 每条热键的注册结果。
+ */
+func (sm *ShortcutManager) ReplaceAll(bindings []ShortcutBinding) []ShortcutRegistrationStatus {
+	sm.UnregisterAll()
+	sm.mu.Lock()
+	sm.entries = make(map[ShortcutAction]*shortcutEntry, len(bindings))
+	sm.order = nil
+	sm.mu.Unlock()
+
+	results := make([]ShortcutRegistrationStatus, 0, len(bindings))
+	for _, b := range bindings {
+		results = append(results, sm.Register(b.Spec, b.Handler))
+	}
+	return results
+}
+
+/**
  * 在保留原有触发回调的前提下，将指定动作改绑为新的快捷键。
  * @param {ShortcutAction} action 待改绑的动作标识。
  * @param {string} newAccelerator 新的 MyGo 加速器表达式。

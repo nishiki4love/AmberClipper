@@ -88,9 +88,44 @@ func RenderPanel(state *PanelState) {
 			// 浮层 2：偏好设置内置覆盖层。
 			SettingsOverlay(state)
 
-			// 浮层 3：按需权限引导浮层（最高层级，Esc 优先关闭）。
+			// 浮层 3：分组管理。
+			PinboardManagerOverlay(state)
+
+			// 浮层 4：按需权限引导浮层。
 			PermissionGuideOverlay(state)
+
+			// 浮层 5：不可撤销操作二次确认（最高层级，Esc 优先关闭）。
+			ConfirmOverlay(state)
 		})
+}
+
+/**
+ * quickPasteMods 将速贴修饰键设置映射为 MyGo 修饰键。
+ */
+func quickPasteMods(m domain.QuickPasteModifier) ui.Modifiers {
+	switch m {
+	case domain.QuickPasteModifierControl:
+		return ui.Ctrl
+	case domain.QuickPasteModifierOption:
+		return ui.Alt
+	default:
+		return ui.Cmd
+	}
+}
+
+/**
+ * quickPasteDigit 判断按键是否为数字速贴，返回下标与是否纯文本。
+ * 搜索词为空时裸数字直接速贴；任意时刻都支持“速贴修饰键 + 数字”。
+ */
+func quickPasteDigit(state *PanelState, mods ui.Modifiers, key ui.Key) (index int, plain, ok bool) {
+	if key < ui.Key1 || key > ui.Key9 {
+		return 0, false, false
+	}
+	base := mods &^ ui.Shift
+	if base != quickPasteMods(state.Settings.Peek().QuickPasteModifier) && (base != 0 || state.Query.Peek() != "") {
+		return 0, false, false
+	}
+	return int(key - ui.Key1), mods&ui.Shift != 0, true
 }
 
 /**
@@ -123,8 +158,7 @@ func registerPanelShortcuts(state *PanelState) {
 
 	// 回车直接粘贴与 ⇧↵ 纯文本粘贴（速览浏览态下同样支持直接回车粘贴）。
 	ui.Shortcut(0, ui.KeyEnter, func() {
-		if state.PermissionGuideKind.Peek() != PermissionGuideNone ||
-			state.SettingsOpen.Peek() ||
+		if state.hasBlockingOverlay() ||
 			state.QuickLookEditMode.Peek() {
 			return
 		}
@@ -137,8 +171,7 @@ func registerPanelShortcuts(state *PanelState) {
 		state.PasteSelected(false)
 	})
 	ui.Shortcut(ui.Shift, ui.KeyEnter, func() {
-		if state.PermissionGuideKind.Peek() != PermissionGuideNone ||
-			state.SettingsOpen.Peek() ||
+		if state.hasBlockingOverlay() ||
 			state.QuickLookEditMode.Peek() {
 			return
 		}
@@ -151,7 +184,7 @@ func registerPanelShortcuts(state *PanelState) {
 		state.PasteSelected(true)
 	})
 
-	// 数字键 1 至 9 速贴（含 ⇧1~⇧9 纯文本，以及 ⌘1~⌘9 / ⌘⇧1~⌘⇧9 组合）。
+	// 数字键 1 至 9 速贴（含 ⇧1~⇧9 纯文本，修饰键组合见下方动态注册）。
 	digitKeys := []ui.Key{
 		ui.Key1, ui.Key2, ui.Key3,
 		ui.Key4, ui.Key5, ui.Key6,
@@ -169,22 +202,37 @@ func registerPanelShortcuts(state *PanelState) {
 				state.PasteAtIndex(idx, true)
 			}
 		})
-		ui.Shortcut(ui.Cmd, key, func() {
-			if !state.HasOpenOverlay() {
-				state.PasteAtIndex(idx, false)
-			}
-		})
-		ui.Shortcut(ui.Cmd|ui.Shift, key, func() {
-			if !state.HasOpenOverlay() {
-				state.PasteAtIndex(idx, true)
-			}
-		})
 	}
+
+	// 修饰键速贴随偏好设置重新注册：切换后旧组合立即失效，不会残留两套键位。
+	ui.DynamicOn(func() domain.QuickPasteModifier {
+		return state.Settings.Get().QuickPasteModifier
+	}, func(m domain.QuickPasteModifier) {
+		mod := quickPasteMods(m)
+		for i, key := range digitKeys {
+			ui.Shortcut(mod, key, func() {
+				if !state.HasOpenOverlay() {
+					state.PasteAtIndex(i, false)
+				}
+			})
+			ui.Shortcut(mod|ui.Shift, key, func() {
+				if !state.HasOpenOverlay() {
+					state.PasteAtIndex(i, true)
+				}
+			})
+		}
+	})
+
+	// ⌘⌫ 删除选中记录（多选时先确认）。
+	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() {
+		if !state.HasOpenOverlay() {
+			state.RequestDelete(state.SelectedItems())
+		}
+	})
 
 	// Space 打开或关闭空格速览（在权限引导、偏好设置与速览编辑态不拦截）。
 	ui.Shortcut(0, ui.KeySpace, func() {
-		if state.PermissionGuideKind.Peek() != PermissionGuideNone ||
-			state.SettingsOpen.Peek() ||
+		if state.hasBlockingOverlay() ||
 			state.QuickLookEditMode.Peek() {
 			return
 		}
@@ -334,7 +382,11 @@ func mainGlassPanel(state *PanelState) {
 			})
 
 			// 底部键盘流指令条。
-			FooterBar(state)
+			ui.Show(func() bool { return len(state.MultiSelected.Get()) > 1 }, func() {
+				bulkActionBar(state)
+			}, func() {
+				FooterBar(state)
+			})
 		})
 }
 

@@ -123,6 +123,9 @@ func (s *Service) saveWriteLocked(ctx context.Context, next domain.AppSettings) 
 		return domain.AppSettings{}, nil, fmt.Errorf("%w: %s conflicts with %s on %s",
 			domain.ErrDuplicateShortcut, first.Action, first.ConflictWith, first.NormalizedKey)
 	}
+	if err := validateItemAndCanvasShortcuts(normalized); err != nil {
+		return domain.AppSettings{}, nil, err
+	}
 
 	if s.repo != nil {
 		if err := s.repo.SaveSettings(ctx, normalized); err != nil {
@@ -298,10 +301,9 @@ func (s *Service) SetShortcut(ctx context.Context, action domain.ShortcutAction,
 
 	s.writeMu.Lock()
 	draft := s.Current()
-	if conflict, found := DetectShortcutConflict(draft.GlobalShortcuts, action, normalized); found {
+	if err := ValidateShortcutCandidate(draft, ShortcutOwner{Action: action}, normalized); err != nil {
 		s.writeMu.Unlock()
-		return fmt.Errorf("%w: %s conflicts with %s on %s",
-			domain.ErrDuplicateShortcut, conflict.Action, conflict.ConflictWith, conflict.NormalizedKey)
+		return err
 	}
 	if draft.GlobalShortcuts == nil {
 		draft.GlobalShortcuts = domain.DefaultGlobalShortcuts()
@@ -321,7 +323,7 @@ func (s *Service) SetShortcut(ctx context.Context, action domain.ShortcutAction,
  */
 func (s *Service) ResetShortcuts(ctx context.Context) error {
 	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
-		cfg.GlobalShortcuts = domain.DefaultGlobalShortcuts()
+		RestoreDefaultShortcuts(cfg)
 	})
 	return err
 }

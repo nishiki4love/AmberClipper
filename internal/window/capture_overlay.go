@@ -132,6 +132,29 @@ func (c *CaptureOverlayController) WindowOptionsForDisplay(display maccapture.Di
  * @returns {error} 显示器边界非法、窗口创建失败或提级失败时返回错误。
  */
 func (c *CaptureOverlayController) OpenForDisplay(display maccapture.DisplayInfo, content mygo.Content) error {
+	return c.openWindow(display, content, true)
+}
+
+/**
+ * OpenInactiveForDisplay 与 OpenForDisplay 相同，但展示时不抢占键盘焦点。
+ * 画面冻结前若夺走焦点，其他应用正展开的菜单与悬浮提示会消失，用户就截不到它们；
+ * 冻结完成后由调用方执行 Focus。
+ */
+func (c *CaptureOverlayController) OpenInactiveForDisplay(display maccapture.DisplayInfo, content mygo.Content) error {
+	return c.openWindow(display, content, false)
+}
+
+/** Focus 将键盘焦点交给当前叠加窗；窗口已关闭时忽略。 */
+func (c *CaptureOverlayController) Focus() {
+	c.mu.Lock()
+	win := c.win
+	c.mu.Unlock()
+	if win != nil {
+		win.Focus()
+	}
+}
+
+func (c *CaptureOverlayController) openWindow(display maccapture.DisplayInfo, content mygo.Content, activate bool) error {
 	if err := validateScreenRect(display.LogicalBounds); err != nil {
 		return err
 	}
@@ -233,8 +256,12 @@ func (c *CaptureOverlayController) OpenForDisplay(display maccapture.DisplayInfo
 	c.cleanups = cleanups
 	c.mu.Unlock()
 
-	win.Show()
-	win.Focus()
+	if activate {
+		win.Show()
+		win.Focus()
+	} else {
+		win.ShowInactive()
+	}
 	return nil
 }
 

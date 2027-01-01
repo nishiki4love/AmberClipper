@@ -33,9 +33,36 @@ func PreferencesView(state *PanelState) func() {
 				s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.PanelGlass })),
 			).
 			Children(func() {
+				// 独立窗口没有主面板的键盘流，单独注册 Esc 以关闭权限引导。
+				ui.Shortcut(0, ui.KeyEscape, func() {
+					if state.PermissionGuideKind.Peek() != PermissionGuideNone {
+						state.ClosePermissionGuide()
+					}
+				})
+				settingsToastRow(state)
 				SettingsContent(state, false)
+				PermissionGuideOverlay(state)
+				ConfirmOverlay(state)
 			})
 	}
+}
+
+/**
+ * settingsToastRow 在独立偏好设置窗口内展示轻提示：主面板此时通常已隐藏，保存失败等说明必须就地可见。
+ */
+func settingsToastRow(state *PanelState) {
+	ui.Show(func() bool { return strings.TrimSpace(state.ToastMessage.Get()) != "" }, func() {
+		ui.Row().
+			Style(s.Width(s.Fill), s.Padding(6, 12), s.Radius(10), s.Align(s.Center), s.Justify(s.SpaceBetween),
+				s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.FocusedCardBg }))).
+			Children(func() {
+				ui.Text(state.ToastMessage).Style(
+					s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium),
+					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+				)
+				borderlessActionButton(state, "关闭提示", false, state.ClearToast)
+			})
+	})
 }
 
 /**
@@ -310,7 +337,7 @@ func settingsGeneralTab(state *PanelState) {
 			settingsToggleRow(
 				state,
 				"隐藏状态栏图标",
-				"隐藏后可通过全局快捷键 ⌘⇧V 随时呼出剪切板主面板与设置",
+				"隐藏后可通过“呼出 / 隐藏主面板”全局快捷键打开剪切板与设置",
 				func() bool { return state.Settings.Get().HideStatusBarIcon },
 				func() {
 					state.UpdateSettings(func(cfg *domain.AppSettings) {
@@ -620,9 +647,7 @@ func settingsClipboardTab(state *PanelState) {
 							borderlessPillButton(state, item.label, func() bool {
 								return state.Settings.Get().RetentionCount == item.val
 							}, func() {
-								state.UpdateSettings(func(cfg *domain.AppSettings) {
-									cfg.RetentionCount = item.val
-								})
+								state.ChangeRetention(item.val, state.Settings.Peek().RetentionDays)
 							})
 						}
 					})
@@ -638,18 +663,19 @@ func settingsClipboardTab(state *PanelState) {
 					{domain.RetentionDaysForever, "永久"},
 				}
 				ui.Row().
-					Style(s.Gap(6), s.Wrap(true)).
+					Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).
 					Children(func() {
-						for _, d := range days {
-							item := d
-							borderlessPillButton(state, item.label, func() bool {
-								return state.Settings.Get().RetentionDays == item.val
-							}, func() {
-								state.UpdateSettings(func(cfg *domain.AppSettings) {
-									cfg.RetentionDays = item.val
+						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+							for _, d := range days {
+								borderlessPillButton(state, d.label, func() bool {
+									return state.Settings.Get().RetentionDays == d.val
+								}, func() {
+									state.ChangeRetention(state.Settings.Peek().RetentionCount, d.val)
 								})
-							})
-						}
+							}
+						})
+						// 与时长选项拉开距离，避免把清空动作误认为一个时长档位。
+						borderlessPillButton(state, "清空未置顶历史", nil, state.RequestClearUnpinned)
 					})
 			})
 
@@ -783,151 +809,6 @@ func settingsPrivacyTab(state *PanelState) {
 					})
 				},
 			)
-		})
-}
-
-/**
- * settingsShortcutsTab 渲染“快捷键与关于”分页：默认全局快捷键清单、权限按需引导入口与离线说明。
- */
-func settingsShortcutsTab(state *PanelState) {
-	actionNames := map[domain.ShortcutAction]string{
-		domain.ShortcutCaptureRegion:    "区域截图",
-		domain.ShortcutCaptureRepeat:    "重复上次区域截图",
-		domain.ShortcutCaptureScroll:    "滚动长截图",
-		domain.ShortcutCaptureOCR:       "截图并离线 OCR",
-		domain.ShortcutTogglePanel:      "呼出 / 隐藏主面板",
-		domain.ShortcutDirectPlainPaste: "无面板纯文本直贴",
-		domain.ShortcutQuickList:        "光标极速列表",
-		domain.ShortcutResetPanel:       "复位面板居中",
-		domain.ShortcutPrevPinboard:     "上一个分组",
-		domain.ShortcutNextPinboard:     "下一个分组",
-	}
-
-	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(14)).
-		Children(func() {
-			settingsSectionBlock(state, "全局快捷键", "遵循 Product.md 7.1 节默认键位编排", func() {
-				ui.Box().
-					Style(
-						s.Width(s.Fill),
-						s.Columns(s.Repeat(2, s.Fr(1))),
-						s.Gap(6),
-					).
-					Children(func() {
-						for _, act := range domain.AllShortcutActions() {
-							action := act
-							label := actionNames[action]
-							if label == "" {
-								label = string(action)
-							}
-							ui.Row().
-								Style(
-									s.Width(s.Fill),
-									s.Padding(6, 10),
-									s.Radius(8),
-									s.Align(s.Center),
-									s.Justify(s.SpaceBetween),
-									s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.CardDefault })),
-								).
-								Children(func() {
-									ui.Text(label).Style(
-										s.FontSize(12),
-										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-									)
-									ui.Text(func() string {
-										return state.Settings.Get().GlobalShortcuts[action]
-									}).Style(
-										s.FontSize(12),
-										s.FontWeight(s.Semibold),
-										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
-									)
-								})
-						}
-					})
-
-				borderlessPillButton(state, "恢复默认快捷键", nil, func() {
-					state.UpdateSettings(func(cfg *domain.AppSettings) {
-						cfg.GlobalShortcuts = domain.DefaultGlobalShortcuts()
-					})
-					state.ShowToast("已恢复默认全局快捷键")
-				})
-			})
-
-			settingsSectionBlock(state, "截图画布单键速查", "选区确定后可直接使用单键切换工具与输出动作", func() {
-				canvasKeys := []struct {
-					key  string
-					desc string
-				}{
-					{"1", "矩形"},
-					{"2", "椭圆"},
-					{"3", "箭头"},
-					{"4", "画笔"},
-					{"5", "马赛克/模糊"},
-					{"6", "文字"},
-					{"7", "高亮"},
-					{"8", "序号"},
-					{"9", "吸管"},
-					{"Q", "取色"},
-					{"Shift", "切换 HEX/RGB"},
-					{"R", "贴图"},
-					{"S", "保存"},
-					{"↵ / ⌘C", "复制"},
-					{"⌘Z / ⌘⇧Z", "撤销重做"},
-					{"Esc", "取消"},
-				}
-				ui.Box().
-					Style(
-						s.Width(s.Fill),
-						s.Columns(s.Repeat(2, s.Fr(1))),
-						s.Gap(6),
-					).
-					Children(func() {
-						for _, item := range canvasKeys {
-							entry := item
-							ui.Row().
-								Style(
-									s.Width(s.Fill),
-									s.Padding(6, 10),
-									s.Radius(8),
-									s.Align(s.Center),
-									s.Justify(s.SpaceBetween),
-									s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.CardDefault })),
-								).
-								Children(func() {
-									ui.Text(entry.desc).Style(
-										s.FontSize(12),
-										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-									)
-									ui.Text(entry.key).Style(
-										monoFontAttr(),
-										s.FontSize(12),
-										s.FontWeight(s.Semibold),
-										s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
-									)
-								})
-						}
-					})
-			})
-
-			settingsSectionBlock(state, "系统权限与关于", "AmberClipper v0.1.0", func() {
-				ui.Row().
-					Style(s.Gap(8), s.Wrap(true)).
-					Children(func() {
-						borderlessPillButton(state, "打开本地数据目录", func() bool { return true }, func() {
-							if state.Actions.OnOpenDataDir != nil {
-								state.Actions.OnOpenDataDir()
-							} else {
-								state.ShowToast("当前环境暂未绑定数据目录打开动作")
-							}
-						})
-						borderlessPillButton(state, "辅助功能权限引导", nil, func() {
-							state.ShowPermissionGuide(PermissionGuideAccessibility)
-						})
-						borderlessPillButton(state, "屏幕录制权限引导", nil, func() {
-							state.ShowPermissionGuide(PermissionGuideScreenRecording)
-						})
-					})
-			})
 		})
 }
 

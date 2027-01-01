@@ -20,6 +20,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +42,7 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/storage"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	amberui "github.com/nishiki4love/AmberClipper/internal/ui"
+	"github.com/nishiki4love/AmberClipper/internal/update"
 	"github.com/nishiki4love/AmberClipper/internal/window"
 	"github.com/nishiki4love/AmberClipper/modules/macbridge"
 	"github.com/nishiki4love/AmberClipper/modules/maccapture"
@@ -94,6 +98,8 @@ type amberAppOptions struct {
 	TrayFactory window.TrayFactory
 	/** ShortcutBackend 为可选的全局快捷键后端，留空使用默认 mygo.GlobalShortcut。 */
 	ShortcutBackend window.ShortcutBackend
+	/** UpdateBackend 为更新后端；留空视为未配置更新源，不会发起任何网络请求。 */
+	UpdateBackend update.Backend
 }
 
 /**
@@ -104,13 +110,15 @@ type amberApp struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	opts           amberAppOptions
-	dataDir        string
-	clock          func() time.Time
-	store          *storage.Store
-	settingsSvc    *settings.Service
-	bridge         macbridge.Bridge
-	capturer       maccapture.Capturer
+	opts        amberAppOptions
+	dataDir     string
+	clock       func() time.Time
+	store       *storage.Store
+	settingsSvc *settings.Service
+	bridge      macbridge.Bridge
+	capturer    maccapture.Capturer
+	/** trimTimer 延迟归还空闲内存，连续操作时顺延。 */
+	trimTimer      *time.Timer
 	recognizer     macvision.Recognizer
 	guard          *privacy.Guard
 	expiry         *privacy.ExpiryScheduler
@@ -125,6 +133,11 @@ type amberApp struct {
 
 	captureOverlayCtrl *window.CaptureOverlayController
 	countdownCtrl      *window.CountdownOverlayController
+	cursorList         *window.CursorListController
+	cursorListState    *amberui.CursorListState
+	updateSvc          *update.Service
+	/** listBase 为当前列表首条记录在查询结果中的偏移，仅在 UI 主线程读写。 */
+	listBase int
 
 	systemDark atomic.Bool
 	ocrReqSeq  atomic.Uint64
@@ -147,6 +160,7 @@ type amberApp struct {
 	countdownGen          uint64
 	pendingFallbackNotice string
 	prevSettings          domain.AppSettings
+	shortcutRecording     bool
 	cleanups              []func()
 	closed                bool
 }
@@ -231,6 +245,7 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		capturer:     capturer,
 		recognizer:   recognizer,
 		prevSettings: initialCfg.Clone(),
+		updateSvc:    update.NewService(opts.UpdateBackend),
 	}
 
 	mediaSaver := func(_ context.Context, pngData []byte, _ string) (clip.SavedMedia, error) {
@@ -372,6 +387,8 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 
 	app.state = amberui.NewPanelState(settingsSvc, app.buildUIActions())
 	app.state.Now.Set(clock())
+	app.newCursorList()
+	app.syncUpdateStatus()
 	app.secondaryTheme = ui.NewSignal(app.currentTheme())
 
 	// 订阅设置变更以统一同步窗口、托盘、贴图跨空间、主题、开机自启与保留策略副作用。
@@ -390,6 +407,9 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 func (a *amberApp) startRuntime() {
 	// 1. 配置为菜单栏常驻模式（默认不在程序坞显示图标）。
 	window.ConfigureMenuBarApp()
+	// 窗口全部隐藏后 macOS 会让应用进入 App Nap：热键呼出明显变慢，剪贴板轮询也会被推迟。
+	// 此声明只解除降频，不阻止电脑休眠。
+	a.addCleanup(mygo.Power.KeepRunning("即时响应截图与剪贴板快捷键"))
 
 	// 2. 初始化并订阅 macOS 系统深浅色外观变更，同步刷新主面板、贴图与二级浮窗主题。
 	initialDark := mygo.Theme.IsDark()
@@ -422,8 +442,8 @@ func (a *amberApp) startRuntime() {
 					a.reloadAllData()
 					a.state.FocusSearch()
 				} else {
-					a.state.ClearRevealedSecrets()
-					a.state.QuickLookEditMode.Set(false)
+					a.state.ResetTransient()
+					a.trimMemoryWhenIdle()
 				}
 			})
 		},
@@ -487,9 +507,7 @@ func (a *amberApp) startRuntime() {
 			OnOpenPreferences: func() {
 				a.openPreferencesWindow()
 			},
-			OnCheckUpdates: func() {
-				a.showPanelWithToast("AmberClipper v0.1.0 为纯本地离线版本，当前已是最新开发基线")
-			},
+			OnCheckUpdates: a.checkUpdatesFromTray,
 			OnQuit: func() {
 				mygo.App.Quit()
 			},
@@ -513,14 +531,29 @@ func (a *amberApp) startRuntime() {
 
 	// 4. 初始化全局快捷键管理器并按持久化配置注册全部默认热键。
 	shortcutMgr := window.NewShortcutManager(a.opts.ShortcutBackend)
-	a.registerGlobalShortcuts(shortcutMgr, cfg.GlobalShortcuts)
 	a.mu.Lock()
 	a.shortcutMgr = shortcutMgr
 	a.mu.Unlock()
+	a.applyShortcuts()
 
 	// 5. 启动后台低功耗剪贴板监听与敏感凭证定时销毁调度器。
 	a.monitor.Start(a.ctx)
 	a.expiry.Start(a.ctx)
+	a.startTrashSweeper()
+
+	// 6. 同步更新策略：自动检查仅在用户开启且已配置更新源时生效，静默安装始终关闭。
+	a.updateSvc.Apply(cfg.AutoCheckUpdates)
+	a.addCleanup(a.updateSvc.Watch(func() { a.postToUI(a.syncUpdateStatus) }))
+	a.postToUI(a.syncUpdateStatus)
+
+	// 7. 已授权时预热截图管线（只枚举显示器，不截屏、不弹窗），避免首次截图明显慢于后续。
+	if a.capturer != nil {
+		go func() {
+			if err := a.capturer.WarmUp(a.ctx); err != nil && !errors.Is(err, maccapture.ErrPermissionDenied) {
+				log.Printf("amberclipper: 截图预热失败，首次截图时将重新枚举: %v", err)
+			}
+		}()
+	}
 }
 
 /**
@@ -534,6 +567,9 @@ func (a *amberApp) Close() {
 		return
 	}
 	a.closed = true
+	if a.trimTimer != nil {
+		a.trimTimer.Stop()
+	}
 	cleanups := a.cleanups
 	a.cleanups = nil
 	shortcutMgr := a.shortcutMgr
@@ -596,6 +632,9 @@ func (a *amberApp) Close() {
 	if a.countdownCtrl != nil {
 		a.countdownCtrl.Close()
 	}
+	if a.cursorList != nil {
+		a.cursorList.Close()
+	}
 	if a.pinMgr != nil {
 		a.pinMgr.CloseAll()
 	}
@@ -629,22 +668,8 @@ func (a *amberApp) Close() {
  * @returns 完整绑定的 amberui.Actions 结构体。
  */
 func (a *amberApp) buildUIActions() amberui.Actions {
-	return amberui.Actions{
-		OnPaste: func(item domain.ClipItem, plainText bool) {
-			res, err := a.paster.PasteItem(a.ctx, item, clip.PasteOptions{
-				ForcePlainText: plainText,
-				BeforePaste:    a.hidePanelWindow,
-			})
-			if err != nil {
-				a.state.ShowToast("粘贴失败：" + err.Error())
-				return
-			}
-			a.state.ClearRevealedSecrets()
-			a.state.ShowToast(res.Message)
-			if res.DegradedToCopyOnly {
-				a.state.ShowPermissionGuide(amberui.PermissionGuideAccessibility)
-			}
-		},
+	actions := amberui.Actions{
+		OnPaste: a.pasteFromPanel,
 		OnPasteImageFile: func(item domain.ClipItem) {
 			filePath := firstLinePath(item.ContentText)
 			res, err := a.paster.PasteImageFileAsImageWithOptions(a.ctx, filePath, clip.PasteOptions{
@@ -714,7 +739,7 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 				a.state.ShowToast("保存修改失败：" + err.Error())
 				return
 			}
-			a.reloadItems(a.state.CurrentSearchQuery())
+			a.refreshItems()
 		},
 		OnDelete: func(item domain.ClipItem) {
 			if err := a.store.Clips().SoftDelete(a.ctx, []int64{item.ID}, a.clock()); err != nil {
@@ -731,7 +756,7 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 				a.state.ShowToast("更新置顶状态失败：" + err.Error())
 				return
 			}
-			a.reloadItems(a.state.CurrentSearchQuery())
+			a.refreshItems()
 			if nextPinned {
 				a.state.ShowToast("已置顶，免受自动清理")
 			} else {
@@ -753,14 +778,16 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		OnLocateInHistory: func(item domain.ClipItem) {
 			idx, err := a.store.Clips().LocateHistoryIndex(a.ctx, item.ID)
 			if err != nil {
-				a.reloadItems(a.state.CurrentSearchQuery())
+				a.refreshItems()
 				a.state.ShowToast("未能在完整历史中定位该条目")
 				return
 			}
 			pageSize := domain.DefaultSearchPageSize
 			offset := (idx / pageSize) * pageSize
+			// 直接换到目标所在页，继续向下滚动时从该页往后追加。
 			a.state.PageOffset.Set(offset)
-			a.reloadItems(a.state.CurrentSearchQuery())
+			a.listBase = offset
+			a.refreshItems()
 			localIdx := idx - offset
 			if localIdx >= 0 && localIdx < len(a.state.Items.Peek()) {
 				a.state.SelectedIndex.Set(localIdx)
@@ -828,6 +855,8 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		// 此处避免二次执行 mutate 造成布尔开关反转。
 		OnUpdateSettings: nil,
 	}
+	a.bindManageActions(&actions)
+	return actions
 }
 
 // ---------- 截图、延时、重复选区、二次标注、贴图与离线 OCR 全链路编排 ----------
@@ -851,7 +880,7 @@ func (a *amberApp) handleScreenRecordingDenied() {
 
 /**
  * startRegionCapture 启动多屏区域截图或截图直出离线 OCR（req.AutoRunOCR=true）流程：
- * 静默校验权限后调用 captureSvc.PrepareSession 极速冻结当前光标所在屏幕并打开无边框全屏遮罩。
+ * 静默校验权限后立即在光标所在屏幕弹出无边框全屏遮罩，同时后台抓取冻结帧，到达后定格画面。
  * @param req 屏幕捕获请求参数。
  */
 func (a *amberApp) startRegionCapture(req domain.CaptureRequest) {
@@ -860,7 +889,7 @@ func (a *amberApp) startRegionCapture(req domain.CaptureRequest) {
 	}
 	a.cancelDelayedCapture()
 
-	sess, err := a.captureSvc.PrepareSession(a.ctx, req)
+	sess, freeze, err := a.captureSvc.BeginSession(a.ctx, req)
 	if err != nil {
 		if errors.Is(err, maccapture.ErrPermissionDenied) {
 			return
@@ -876,7 +905,60 @@ func (a *amberApp) startRegionCapture(req domain.CaptureRequest) {
 	if err := a.openCaptureOverlayForSession(sess, req, notice); err != nil {
 		sess.Close()
 		a.showPanelWithToast("打开截图遮罩窗失败：" + err.Error())
+		return
 	}
+	// 窗口送出后才抓帧：两者都依赖系统窗口服务，同时进行会互相拖慢，遮罩可能超出 150 ms。
+	// 抓帧会排除本应用的窗口，遮罩不会出现在截图里。
+	go func() {
+		err := freeze()
+		a.postToUI(func() { a.finishFreeze(sess, err) })
+	}()
+}
+
+/**
+ * trimMemoryWhenIdle 在最后一次截图或面板操作 2 秒后归还空闲内存。
+ * 全屏帧与列表刷新会留下数十 MB 临时缓冲，而常驻应用空闲时几乎不触发 GC，
+ * 主动归还才能守住静默内存红线；连续操作会不断顺延，避免与交互争抢 CPU。
+ */
+func (a *amberApp) trimMemoryWhenIdle() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return
+	}
+	if a.trimTimer == nil {
+		a.trimTimer = time.AfterFunc(memoryTrimDelay, func() {
+			// 带清理函数的窗口与位图需要两轮 GC 才真正释放像素。
+			runtime.GC()
+			debug.FreeOSMemory()
+		})
+		return
+	}
+	a.trimTimer.Reset(memoryTrimDelay)
+}
+
+/**
+ * finishFreeze 在 UI 线程接收抓帧结果：成功则定格画面并接管键盘，失败则收起遮罩并说明原因。
+ * 用户已取消或已开启新一轮截图时忽略迟到的结果。
+ */
+func (a *amberApp) finishFreeze(sess *capture.Session, err error) {
+	a.mu.Lock()
+	st := a.activeOverlayState
+	a.mu.Unlock()
+	if st == nil || st.Session != sess {
+		return
+	}
+	if err != nil {
+		a.closeCaptureOverlay()
+		if errors.Is(err, maccapture.ErrPermissionDenied) {
+			a.handleScreenRecordingDenied()
+			return
+		}
+		a.showPanelWithToast("启动区域截图失败：" + err.Error())
+		return
+	}
+	a.captureOverlayCtrl.Focus()
+	st.FrameArrived()
 }
 
 /**
@@ -921,12 +1003,17 @@ func (a *amberApp) openCaptureOverlayForSession(sess *capture.Session, req domai
 	}
 
 	overlayState := amberui.NewCaptureOverlayState(sess, a.secondaryTheme, amberui.CaptureModeRegionOverlay, actions)
+	overlayState.CanvasKeys = a.settingsSvc.Current().CanvasShortcuts
 	if strings.TrimSpace(initialNotice) != "" {
 		overlayState.StatusToast.Set(initialNotice)
 	}
 
 	content := buildCaptureOverlayContent(overlayState, req.AutoRunOCR)
-	if err := a.captureOverlayCtrl.OpenForDisplay(sess.Display(), content); err != nil {
+	open := a.captureOverlayCtrl.OpenForDisplay
+	if sess.AwaitingFrame() {
+		open = a.captureOverlayCtrl.OpenInactiveForDisplay
+	}
+	if err := open(sess.Display(), content); err != nil {
 		return err
 	}
 
@@ -1138,6 +1225,9 @@ func (a *amberApp) closeCaptureOverlay() {
 	}
 	if a.captureOverlayCtrl != nil {
 		a.captureOverlayCtrl.Close()
+	}
+	if st != nil {
+		a.trimMemoryWhenIdle()
 	}
 }
 
@@ -1496,6 +1586,8 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 			a.closeImageEditorWindow()
 		},
 	})
+
+	editorState.CanvasKeys = a.settingsSvc.Current().CanvasShortcuts
 
 	a.closeImageEditorWindow()
 
@@ -1926,7 +2018,6 @@ func (a *amberApp) handleSettingsChanged(cfg domain.AppSettings) {
 	a.prevSettings = cfg.Clone()
 	panel := a.panelCtrl
 	tray := a.trayMgr
-	shortcutMgr := a.shortcutMgr
 	a.mu.Unlock()
 
 	if panel != nil {
@@ -1939,6 +2030,13 @@ func (a *amberApp) handleSettingsChanged(cfg domain.AppSettings) {
 		if cfg.SafeBlurEnabled != prev.SafeBlurEnabled {
 			panel.SetContentProtection(cfg.SafeBlurEnabled)
 		}
+	}
+	if cfg.SafeBlurEnabled != prev.SafeBlurEnabled {
+		a.cursorList.SetContentProtection(cfg.SafeBlurEnabled)
+	}
+	if cfg.AutoCheckUpdates != prev.AutoCheckUpdates {
+		a.updateSvc.Apply(cfg.AutoCheckUpdates)
+		a.postToUI(a.syncUpdateStatus)
 	}
 
 	if cfg.PinAcrossSpaces != prev.PinAcrossSpaces && a.pinMgr != nil {
@@ -1995,13 +2093,9 @@ func (a *amberApp) handleSettingsChanged(cfg domain.AppSettings) {
 		}
 	}
 
-	if !shortcutsEqual(cfg.GlobalShortcuts, prev.GlobalShortcuts) {
-		if shortcutMgr != nil {
-			a.registerGlobalShortcuts(shortcutMgr, cfg.GlobalShortcuts)
-			if tray != nil {
-				tray.UpdateAccelerators(shortcutMgr.Accelerators())
-			}
-		}
+	if !shortcutsEqual(cfg.GlobalShortcuts, prev.GlobalShortcuts) || !slices.Equal(cfg.ItemShortcuts, prev.ItemShortcuts) {
+		a.applyShortcuts()
+		a.postToUI(a.syncBoundItems)
 	}
 }
 
@@ -2053,7 +2147,8 @@ func (a *amberApp) reloadAllData() {
 	if topApps, err := a.store.Clips().TopSourceApps(a.ctx, 6); err == nil {
 		a.state.SetTopSourceApps(topApps)
 	}
-	a.reloadItems(a.state.CurrentSearchQuery())
+	a.syncBoundItems()
+	a.refreshItems()
 }
 
 /**
@@ -2075,6 +2170,7 @@ func (a *amberApp) reloadItems(query domain.SearchQuery) {
 		a.state.SetItems(merged, res.Total)
 		return
 	}
+	a.listBase = 0
 	a.state.SetItems(res.Items, res.Total)
 }
 
@@ -2215,11 +2311,10 @@ func (a *amberApp) openPreferencesWindow() {
 }
 
 /**
- * registerGlobalShortcuts 按设置中的快捷键映射向 ShortcutManager 批量注册全部全局热键。
- * @param mgr 全局快捷键管理器。
+ * globalShortcutBindings 按设置中的键位映射生成全部全局动作热键，由 applyShortcuts 统一注册。
  * @param bindings 领域层的全局快捷键映射表。
  */
-func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings map[domain.ShortcutAction]string) {
+func (a *amberApp) globalShortcutBindings(bindings map[domain.ShortcutAction]string) []window.ShortcutBinding {
 	handlers := map[window.ShortcutAction]func(){
 		window.ActionPanelToggle: func() {
 			a.togglePanel()
@@ -2241,9 +2336,7 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 				})
 			}
 		},
-		window.ActionCursorQuickList: func() {
-			a.togglePanel()
-		},
+		window.ActionCursorQuickList: a.toggleCursorList,
 		window.ActionPanelPinOrReset: func() {
 			a.mu.Lock()
 			panel := a.panelCtrl
@@ -2289,16 +2382,14 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 
 	specs := window.DefaultShortcutSpecs()
 	customAccs := domainShortcutsToWindowAccelerators(bindings)
+	out := make([]window.ShortcutBinding, 0, len(specs)+domain.MaxItemShortcuts)
 	for _, spec := range specs {
-		if acc, ok := customAccs[spec.Action]; ok && acc != "" {
+		if acc := customAccs[spec.Action]; acc != "" {
 			spec.Accelerator = acc
 		}
-		fn := handlers[spec.Action]
-		st := mgr.Register(spec, fn)
-		if st.Conflict {
-			log.Printf("amberclipper: 全局快捷键 %s (%s) 注册冲突: %s", spec.Action, spec.Accelerator, st.Error)
-		}
+		out = append(out, window.ShortcutBinding{Spec: spec, Handler: handlers[spec.Action]})
 	}
+	return out
 }
 
 /**
@@ -2335,6 +2426,7 @@ func (a *amberApp) syncWindowVibrancies(systemDark bool) {
 	if editorWin != nil {
 		editorWin.SetVibrancy(vib)
 	}
+	a.cursorList.SetVibrancy(vib)
 }
 
 /**
@@ -2658,23 +2750,10 @@ func dockSnapshotToGeometry(snap window.DockSnapshot) domain.WindowGeometry {
  * @returns 适配 window.ShortcutAction 的 MyGo 加速器映射（如 "Cmd+Shift+V"）。
  */
 func domainShortcutsToWindowAccelerators(src map[domain.ShortcutAction]string) map[window.ShortcutAction]string {
-	actionMap := map[domain.ShortcutAction]window.ShortcutAction{
-		domain.ShortcutCaptureRegion:    window.ActionCaptureArea,
-		domain.ShortcutCaptureRepeat:    window.ActionCaptureRepeat,
-		domain.ShortcutCaptureScroll:    window.ActionCaptureScroll,
-		domain.ShortcutCaptureOCR:       window.ActionCaptureOCR,
-		domain.ShortcutTogglePanel:      window.ActionPanelToggle,
-		domain.ShortcutDirectPlainPaste: window.ActionPastePlainLatest,
-		domain.ShortcutQuickList:        window.ActionCursorQuickList,
-		domain.ShortcutResetPanel:       window.ActionPanelPinOrReset,
-		domain.ShortcutPrevPinboard:     window.ActionPinboardPrev,
-		domain.ShortcutNextPinboard:     window.ActionPinboardNext,
-	}
-
 	out := make(map[window.ShortcutAction]string, len(src))
-	for dAct, wAct := range actionMap {
+	for dAct, wAct := range windowActions {
 		if combo, ok := src[dAct]; ok {
-			if acc := shortcutSymbolToAccelerator(combo); acc != "" {
+			if acc := settings.ShortcutAccelerator(combo); acc != "" {
 				out[wAct] = acc
 			}
 		}
@@ -2682,38 +2761,30 @@ func domainShortcutsToWindowAccelerators(src map[domain.ShortcutAction]string) m
 	return out
 }
 
+/** windowActions 将领域层快捷键动作映射到窗口层热键动作。 */
+var windowActions = map[domain.ShortcutAction]window.ShortcutAction{
+	domain.ShortcutCaptureRegion:    window.ActionCaptureArea,
+	domain.ShortcutCaptureRepeat:    window.ActionCaptureRepeat,
+	domain.ShortcutCaptureScroll:    window.ActionCaptureScroll,
+	domain.ShortcutCaptureOCR:       window.ActionCaptureOCR,
+	domain.ShortcutTogglePanel:      window.ActionPanelToggle,
+	domain.ShortcutDirectPlainPaste: window.ActionPastePlainLatest,
+	domain.ShortcutQuickList:        window.ActionCursorQuickList,
+	domain.ShortcutResetPanel:       window.ActionPanelPinOrReset,
+	domain.ShortcutPrevPinboard:     window.ActionPinboardPrev,
+	domain.ShortcutNextPinboard:     window.ActionPinboardNext,
+}
+
 /**
- * shortcutSymbolToAccelerator 将 macOS 符号快捷键（如 "⌘⌥⇧V"、"⌘\\"）转换为 MyGo 加速器格式（如 "Cmd+Alt+Shift+V"）。
- * @param raw 原始快捷键字符串。
- * @returns MyGo 兼容的加速器字符串。
+ * domainActionFor 反查窗口层动作对应的领域动作，用于在设置页对应行展示注册失败原因。
  */
-func shortcutSymbolToAccelerator(raw string) string {
-	norm := settings.NormalizeShortcut(raw)
-	if norm == "" {
-		return ""
-	}
-	parts := make([]string, 0, 5)
-	var keyBuf strings.Builder
-	for _, r := range norm {
-		switch r {
-		case '⌘':
-			parts = append(parts, "Cmd")
-		case '⌃':
-			parts = append(parts, "Ctrl")
-		case '⌥':
-			parts = append(parts, "Alt")
-		case '⇧':
-			parts = append(parts, "Shift")
-		default:
-			keyBuf.WriteRune(r)
+func domainActionFor(action window.ShortcutAction) domain.ShortcutAction {
+	for dAct, wAct := range windowActions {
+		if wAct == action {
+			return dAct
 		}
 	}
-	key := strings.TrimSpace(keyBuf.String())
-	if key == "" {
-		return ""
-	}
-	parts = append(parts, key)
-	return strings.Join(parts, "+")
+	return ""
 }
 
 /**
@@ -2837,11 +2908,30 @@ func (a *mygoFloatingWindow) OnClose(fn func(bool) bool) func() {
 	})
 }
 
+/** memoryTrimDelay 为最后一次交互到归还空闲内存的等待时间。 */
+const memoryTrimDelay = 2 * time.Second
+
+/**
+ * probe 为性能实测构建（-tags perf）预留的挂点；常规构建中两个函数均为空，不影响任何行为。
+ */
+var probe struct {
+	/** configure 在创建应用前调整依赖注入选项。 */
+	configure func(*amberAppOptions)
+	/** started 在原生窗口与后台任务就绪后执行实测。 */
+	started func(*amberApp)
+}
+
 /**
  * main 为 AmberClipper 进程入口，负责构建应用实例并交由 MyGo 原生事件循环托管生命周期。
  */
 func main() {
-	application, err := newAmberApp(amberAppOptions{})
+	// 更新插件必须在事件循环启动前注册；未配置更新源时它保持停用，不会联网。
+	mygo.Use(update.Plugin())
+	opts := amberAppOptions{UpdateBackend: update.PluginBackend{}}
+	if probe.configure != nil {
+		probe.configure(&opts)
+	}
+	application, err := newAmberApp(opts)
 	if err != nil {
 		log.Fatalf("AmberClipper 启动失败: %v", err)
 	}
@@ -2854,6 +2944,9 @@ func main() {
 	})
 	mygo.App.WhenReady(func() {
 		application.startRuntime()
+		if probe.started != nil {
+			probe.started(application)
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {

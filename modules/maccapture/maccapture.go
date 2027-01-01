@@ -86,7 +86,7 @@ type CursorInfo struct {
  * CapturedDisplay 表示单次显示器冻结帧捕获的图像结果与元数据。
  * ImageRGBA 固定采用标准非预乘 8 位 sRGB RGBA 字节序（每像素 4 字节：R、G、B、A），
  * 行步长为 Stride（通常为 PixelWidth * 4），可直接构造 Go image.NRGBA 实现零误差像素读取。
- * 为保障截图启动延迟，原生捕获优先填充 ImageRGBA，ImagePNG 按需留空或由调用方/替身提供。
+ * 原生捕获只返回 FrameToken，像素由 CaptureFrame 分条读入 ImageRGBA；替身可直接填充 ImageRGBA 或 ImagePNG。
  */
 type CapturedDisplay struct {
 	/** Display 为本次捕获目标显示器的完整元数据。 */
@@ -99,6 +99,8 @@ type CapturedDisplay struct {
 	ImagePNG []byte
 	/** CapturedAt 为冻结帧捕获完成的时间戳。 */
 	CapturedAt time.Time
+	/** FrameToken 为原生侧暂存画面的句柄，0 表示像素已随结果返回。业务代码应通过 CaptureFrame 取得完整画面。 */
+	FrameToken int64
 }
 
 /**
@@ -168,6 +170,14 @@ type Capturer interface {
 	CursorLocation() (CursorInfo, error)
 
 	/**
+	 * WarmUp 预先枚举可共享内容并缓存各显示器的截图过滤器，缩短启动后首次截图的等待。
+	 * 只读取显示器与应用清单，不截取任何画面；未授权时直接返回 ErrPermissionDenied，绝不弹窗。
+	 * @param ctx 支持取消的上下文。
+	 * @returns 预热失败的原因；调用方可忽略，首次截图会自行重新枚举。
+	 */
+	WarmUp(ctx context.Context) error
+
+	/**
 	 * CaptureDisplayFrame 极速捕获目标显示器的静态冻结帧，并排除当前进程自身窗口。
 	 * 未授予屏幕录制权限时立即返回 ErrPermissionDenied；displayID 为空返回 ErrInvalidArgument；
 	 * 目标显示器不存在返回 ErrDisplayNotFound。
@@ -176,6 +186,22 @@ type Capturer interface {
 	 * @returns 包含标准非预乘 RGBA 像素缓冲与行步长的冻结帧结果。
 	 */
 	CaptureDisplayFrame(ctx context.Context, displayID string) (CapturedDisplay, error)
+
+	/**
+	 * CopyFrameRows 将暂存画面从 firstRow 起的若干整行转换为 RGBA 写入 into。
+	 * 分条读取避免整张画面经过桥接层时产生数十 MB 临时分配。
+	 * @param token CaptureDisplayFrame 返回的 FrameToken。
+	 * @param firstRow 起始行，自顶向下从 0 计。
+	 * @param into 至少能容纳一整行的缓冲区。
+	 * @returns 本次写入的行数；句柄无效返回 ErrInvalidArgument。
+	 */
+	CopyFrameRows(token int64, firstRow int, into *native.Buffer) (int, error)
+
+	/**
+	 * ReleaseFrame 释放暂存画面，重复调用安全。
+	 * @param token CaptureDisplayFrame 返回的 FrameToken。
+	 */
+	ReleaseFrame(token int64)
 
 	/**
 	 * ListVisibleWindows 枚举屏幕上的可见应用窗口，自动过滤自身进程、非 0 层级及宽高小于 16pt 的幽灵窗口。

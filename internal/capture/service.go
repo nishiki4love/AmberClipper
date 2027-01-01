@@ -188,23 +188,42 @@ func NewService(opts ServiceOptions) *Service {
 }
 
 /**
- * PrepareSession 执行多屏区域截图极速准备流程：
- * 1. 静默检测屏幕录制权限（未授权直接回调引导并返回 ErrPermissionDenied，绝不抓帧）；
- * 2. 按偏好设置自动隐藏主面板；
- * 3. 查询光标所在活跃显示器；
- * 4. 并发执行显示器冻结帧抓取与可见窗口 Z-Order 枚举，组装交互式 Session。
+ * PrepareSession 完成区域截图准备并等待冻结帧就绪，适用于不需要先行弹出遮罩的流程。
  * @param ctx 支持取消与超时的上下文。
  * @param req 捕获请求选项。
  * @returns 已冻结画面的交互式 Session 指针及可能的错误。
  */
 func (s *Service) PrepareSession(ctx context.Context, req domain.CaptureRequest) (*Session, error) {
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	sess, freeze, err := s.BeginSession(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := freeze(); err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+/**
+ * BeginSession 立即返回可供遮罩绑定的会话，并把耗时的抓帧交给返回的 freeze 函数：
+ * 1. 静默检测屏幕录制权限（未授权直接回调引导并返回 ErrPermissionDenied，绝不抓帧）；
+ * 2. 按偏好设置自动隐藏主面板；
+ * 3. 查询光标所在活跃显示器；
+ * 4. freeze 并发抓取冻结帧与可见窗口 Z-Order 并补齐到会话。
+ * 系统截屏服务空闲后首次响应可达数百毫秒，拆开后遮罩弹出不再受其影响。
+ * @param ctx 支持取消与超时的上下文。
+ * @param req 捕获请求选项。
+ * @returns 等待画面的会话、可在后台协程调用一次的抓帧函数，以及可能的错误。
+ */
+func (s *Service) BeginSession(ctx context.Context, req domain.CaptureRequest) (*Session, func() error, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	if err := s.ensureScreenRecordingPermission(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if s.shouldHideMainPanel(req) && s.hideMainPanel != nil {
@@ -213,55 +232,49 @@ func (s *Service) PrepareSession(ctx context.Context, req domain.CaptureRequest)
 
 	displays, err := s.capturer.ListDisplays()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(displays) == 0 {
-		return nil, maccapture.ErrDisplayNotFound
+		return nil, nil, maccapture.ErrDisplayNotFound
 	}
 
 	targetDisplay, err := s.resolveTargetDisplay(displays, req.PreferredDisplay)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	sess := newPendingSession(targetDisplay, s)
+	return sess, func() error { return s.freezeSession(ctx, sess, targetDisplay) }, nil
+}
 
+/** freezeSession 并发抓取冻结帧与窗口列表，并补齐到会话。 */
+func (s *Service) freezeSession(ctx context.Context, sess *Session, targetDisplay maccapture.DisplayInfo) error {
 	var (
-		captured maccapture.CapturedDisplay
-		frameErr error
-		windows  []maccapture.WindowInfo
-		wg       sync.WaitGroup
+		windows []maccapture.WindowInfo
+		wg      sync.WaitGroup
 	)
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		captured, frameErr = s.capturer.CaptureDisplayFrame(ctx, targetDisplay.DisplayID)
-	}()
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		// 窗口枚举失败时降级为空列表，不阻塞用户手动自由框选。
 		if list, listErr := s.capturer.ListVisibleWindows(targetDisplay.DisplayID); listErr == nil {
 			windows = list
 		}
-	}()
+	})
+	captured, err := maccapture.CaptureFrame(ctx, s.capturer, targetDisplay.DisplayID)
 	wg.Wait()
-
-	if frameErr != nil {
-		return nil, frameErr
+	if err != nil {
+		return err
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	frame, err := DecodeCapturedFrame(captured)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if captured.Display.DisplayID == "" {
 		captured.Display = targetDisplay
 	}
-	return NewSession(captured.Display, frame, windows, s), nil
+	return sess.attachFrame(captured.Display, frame, windows)
 }
 
 /**
@@ -478,7 +491,7 @@ func (s *Service) RepeatLastCapture(ctx context.Context) (domain.CaptureResult, 
 		}
 	}
 
-	captured, err := s.capturer.CaptureDisplayFrame(ctx, targetDisplay.DisplayID)
+	captured, err := maccapture.CaptureFrame(ctx, s.capturer, targetDisplay.DisplayID)
 	if err != nil {
 		return domain.CaptureResult{}, err
 	}

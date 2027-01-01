@@ -869,11 +869,9 @@ func TestIteration2RegionCaptureAnnotateAutoSaveRepeatAndDelayed(t *testing.T) {
 	})
 	ovState.SyncFromSession()
 	ovState.TriggerCopy()
+	// 遮罩先于冻结帧弹出：此刻触发的复制会在画面补齐后自动执行。
+	uiq.WaitUntil(t, 3*time.Second, "复制后关闭捕获遮罩窗", func() bool { return !app.captureOverlayCtrl.IsOpen() })
 	uiq.Drain()
-
-	if app.captureOverlayCtrl.IsOpen() {
-		t.Fatalf("完成复制后应关闭捕获遮罩窗")
-	}
 
 	// 验证主面板刷新且首条记录为 SourceTypeLocalScreenshot（2x Retina 逻辑 200x120 -> 物理 400x240）。
 	items := app.state.Items.Peek()
@@ -923,6 +921,7 @@ func TestIteration2RegionCaptureAnnotateAutoSaveRepeatAndDelayed(t *testing.T) {
 	app.mu.Unlock()
 	ovSave.Session.SetSelection(domain.Rect{X: 50, Y: 50, Width: 100, Height: 80})
 	ovSave.TriggerSave()
+	uiq.WaitUntil(t, 3*time.Second, "画面定格后执行保存", func() bool { return !app.captureOverlayCtrl.IsOpen() })
 	uiq.Drain()
 	if saveDialogCalls != 1 {
 		t.Fatalf("期望 SaveDialog 被调用 1 次，实际 %d 次", saveDialogCalls)
@@ -949,6 +948,7 @@ func TestIteration2RegionCaptureAnnotateAutoSaveRepeatAndDelayed(t *testing.T) {
 	app.mu.Unlock()
 	ovExt.Session.SetSelection(domain.Rect{X: 850, Y: 40, Width: 180, Height: 120})
 	ovExt.TriggerCopy()
+	uiq.WaitUntil(t, 3*time.Second, "副屏截图复制完成", func() bool { return !app.captureOverlayCtrl.IsOpen() })
 	uiq.Drain()
 
 	// 移除外接副屏 "2"，光标切回主屏 "1"。
@@ -1031,14 +1031,15 @@ func TestIteration2PixelColorPickerDirectCard(t *testing.T) {
 		Stride:    400 * 4,
 	})
 
-	overlays := &fakeOverlayFactory{}
+	uiq := newTestUIQueue()
+	overlays := &fakeOverlayFactory{dispatch: uiq.Dispatch}
 	app, err := newAmberApp(amberAppOptions{
 		DataDir:              dataDir,
 		Bridge:               fakeBridge,
 		Capturer:             fakeCapturer,
 		Recognizer:           macvision.NewFakeRecognizer(),
 		OverlayWindowFactory: overlays.Factory(),
-		UIDispatch:           func(fn func()) { fn() },
+		UIDispatch:           uiq.Dispatch,
 	})
 	if err != nil {
 		t.Fatalf("初始化 amberApp 失败: %v", err)
@@ -1052,12 +1053,15 @@ func TestIteration2PixelColorPickerDirectCard(t *testing.T) {
 	if ovState == nil {
 		t.Fatalf("期望区域截图遮罩状态已初始化")
 	}
+	uiq.WaitUntil(t, 3*time.Second, "冻结帧就绪", func() bool { return !ovState.Session.AwaitingFrame() })
+	uiq.Drain()
 
 	ttOverlay := mygoui.NewTester(amberui.CaptureOverlayView(ovState), 400, 300)
 	defer ttOverlay.Close()
 
 	ttOverlay.MoveTo(mygoui.Point{X: 160, Y: 120})
 	ttOverlay.Key(0, mygoui.KeyQ)
+	uiq.Drain()
 
 	if app.captureOverlayCtrl.IsOpen() {
 		t.Fatalf("放大镜按 Q 取色后应自动退出截图遮罩")

@@ -15,3 +15,4 @@
 | 2026-12-31 | Iteration 1 核心架构与剪切板 MVP 落地 | [2026-12-31-iteration1-architecture-mvp.md](./2026-12-31-iteration1-architecture-mvp.md) |
 | 2027-01-01 | Iteration 2 截图、标注、桌面贴图与离线 OCR 全闭环落地 | [2027-01-01-iteration2-capture-pin-ocr.md](./2027-01-01-iteration2-capture-pin-ocr.md) |
 | 2027-01-01 | 原生 Go UI 像素级视觉还原与质感打磨 | [2027-01-01-ui-visual-redesign.md](./2027-01-01-ui-visual-redesign.md) |
+| 2027-01-01 | P0 缺口补齐与 MVP 收口验收（含性能实测与公证清单） | [2027-01-01-mvp-p0-closure.md](./2027-01-01-mvp-p0-closure.md) |

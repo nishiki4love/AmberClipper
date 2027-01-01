@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"strings"
@@ -91,6 +92,8 @@ type CaptureOverlayState struct {
 	Mode CaptureOverlayMode
 	/** Actions 为输出动作与取消回调集合。 */
 	Actions CaptureOverlayActions
+	/** CanvasKeys 为画布单键映射，须在视图构建前注入；缺省使用默认键位。 */
+	CanvasKeys map[domain.CanvasAction]string
 
 	/** Phase 为同步自 Session 的生命周期阶段信号。 */
 	Phase *ui.Signal[capture.SessionPhase]
@@ -147,6 +150,8 @@ type CaptureOverlayState struct {
 
 	/** frameBitmap 为一次性缓存的冻结底图纹理，避免每帧重复上传像素。 */
 	frameBitmap *ui.Bitmap
+	/** afterFrozen 保存画面冻结前触发的最后一次输出操作，冻结后立即执行。 */
+	afterFrozen func()
 
 	/** 内部指针拖拽与草稿状态（仅在主线程事件与 Draw 中读写）。 */
 	dragMode         overlayDragMode
@@ -165,6 +170,19 @@ type CaptureOverlayState struct {
 	lastCanvasW      float32
 	lastCanvasH      float32
 	textInputEl      ui.Element
+}
+
+/**
+ * frozenFrameBitmap 将冻结帧转为可绘制位图。
+ * 屏幕帧恒为不透明，此时预乘与非预乘像素完全一致，可直接共享内存，
+ * 省去约 30 MB 的逐像素转换，这是遮罩首帧延迟的主要来源之一。
+ * 含透明像素的图片（二次标注入口）仍走标准转换，保证半透明边缘正确。
+ */
+func frozenFrameBitmap(frame *image.NRGBA) *ui.Bitmap {
+	if frame.Opaque() {
+		return ui.NewBitmap(&image.RGBA{Pix: frame.Pix, Stride: frame.Stride, Rect: frame.Rect})
+	}
+	return ui.NewBitmap(frame)
 }
 
 /**
@@ -202,7 +220,7 @@ func NewCaptureOverlayState(
 
 	if sess != nil {
 		if frame := sess.Frame(); frame != nil && !frame.Bounds().Empty() {
-			frameBmp = ui.NewBitmap(frame)
+			frameBmp = frozenFrameBitmap(frame)
 		}
 		dispBounds := capture.ScreenRectToDomainRect(sess.Display().LogicalBounds)
 		initCursorX = dispBounds.X + dispBounds.Width/2
@@ -231,6 +249,7 @@ func NewCaptureOverlayState(
 		Theme:                th,
 		Mode:                 mode,
 		Actions:              actions,
+		CanvasKeys:           domain.DefaultCanvasShortcuts(),
 		Phase:                ui.NewSignal(initPhase),
 		Selection:            ui.NewSignal(initSel),
 		HasSelection:         ui.NewSignal(initHasSel),
@@ -285,6 +304,40 @@ func (st *CaptureOverlayState) SyncFromSession() {
 		st.NextStepNumber.Set(canvas.NextStepNumber())
 	}
 	st.bumpRedraw()
+}
+
+/**
+ * FrameArrived 在冻结帧补齐后调用：用静止画面替换透出的实时桌面，刷新吸附与取色，
+ * 并执行用户在等待期间触发的输出操作。须在 UI 线程调用。
+ */
+func (st *CaptureOverlayState) FrameArrived() {
+	if st.Session == nil || st.Session.Phase() == capture.PhaseClosed {
+		return
+	}
+	if frame := st.Session.Frame(); frame != nil && !frame.Bounds().Empty() {
+		st.frameBitmap = frozenFrameBitmap(frame)
+	}
+	x, y := st.CursorX.Peek(), st.CursorY.Peek()
+	st.LastMagnifier.Set(st.Session.SampleMagnifier(x, y, 5))
+	if st.CursorInside.Peek() {
+		st.Session.HoverAt(x, y)
+	}
+	st.SyncFromSession()
+	if fn := st.afterFrozen; fn != nil {
+		st.afterFrozen = nil
+		fn()
+	}
+}
+
+/**
+ * whenFrozen 在画面已冻结时立即执行 fn，否则留待 FrameArrived；等待期间只保留最后一次操作。
+ */
+func (st *CaptureOverlayState) whenFrozen(fn func()) {
+	if st.Session != nil && st.Session.AwaitingFrame() {
+		st.afterFrozen = fn
+		return
+	}
+	fn()
 }
 
 /**
@@ -552,6 +605,10 @@ func (st *CaptureOverlayState) NudgeSelection(dx, dy float64) {
  */
 func (st *CaptureOverlayState) PickColorAtCursor(exitAfter bool) capture.MagnifierSample {
 	var sample capture.MagnifierSample
+	if st.Session != nil && st.Session.AwaitingFrame() {
+		st.whenFrozen(func() { st.PickColorAtCursor(exitAfter) })
+		return sample
+	}
 	if st.Session != nil {
 		sample = st.Session.SampleMagnifier(st.CursorX.Peek(), st.CursorY.Peek(), 5)
 		st.LastMagnifier.Set(sample)
@@ -605,7 +662,7 @@ func (st *CaptureOverlayState) CommitTextAt(localX, localY float64) (capture.Ann
  */
 func (st *CaptureOverlayState) TriggerCopy() {
 	if st.Actions.OnCopy != nil {
-		st.Actions.OnCopy(st.Session)
+		st.whenFrozen(func() { st.Actions.OnCopy(st.Session) })
 	}
 }
 
@@ -614,7 +671,7 @@ func (st *CaptureOverlayState) TriggerCopy() {
  */
 func (st *CaptureOverlayState) TriggerSave() {
 	if st.Actions.OnSave != nil {
-		st.Actions.OnSave(st.Session)
+		st.whenFrozen(func() { st.Actions.OnSave(st.Session) })
 	}
 }
 
@@ -623,7 +680,7 @@ func (st *CaptureOverlayState) TriggerSave() {
  */
 func (st *CaptureOverlayState) TriggerPin() {
 	if st.Actions.OnPin != nil {
-		st.Actions.OnPin(st.Session)
+		st.whenFrozen(func() { st.Actions.OnPin(st.Session) })
 	}
 }
 
@@ -632,7 +689,7 @@ func (st *CaptureOverlayState) TriggerPin() {
  */
 func (st *CaptureOverlayState) TriggerOCR() {
 	if st.Actions.OnOCR != nil {
-		st.Actions.OnOCR(st.Session)
+		st.whenFrozen(func() { st.Actions.OnOCR(st.Session) })
 	}
 }
 
@@ -779,57 +836,46 @@ func CaptureOverlayView(st *CaptureOverlayState) func() {
 }
 
 /**
- * registerCaptureShortcuts 绑定画布单键（1~9、Q、R、S）与编辑组合键（↵、⌘C、⌘Z、⌘⇧Z、Delete/Backspace、方向键、Esc）。
+ * registerCaptureShortcuts 绑定画布单键（默认 1~9、Q、R、S，可自定义）与编辑组合键（↵、⌘C、⌘Z、⌘⇧Z、Delete/Backspace、方向键、Esc）。
  */
 func registerCaptureShortcuts(st *CaptureOverlayState) {
 	canUseSingleKey := func() bool {
 		return !st.TextEditing.Peek()
 	}
 
-	// 单键 1 至 9 切换对应标注工具。
-	toolKeys := []struct {
-		key  ui.Key
-		tool capture.ToolType
-	}{
-		{ui.Key1, capture.ToolRect},
-		{ui.Key2, capture.ToolEllipse},
-		{ui.Key3, capture.ToolArrow},
-		{ui.Key4, capture.ToolBrush},
-		{ui.Key5, capture.ToolMosaic},
-		{ui.Key6, capture.ToolText},
-		{ui.Key7, capture.ToolHighlight},
-		{ui.Key8, capture.ToolStep},
-		{ui.Key9, capture.ToolEyedropper},
-	}
-	for _, tk := range toolKeys {
-		entry := tk
-		ui.Shortcut(0, entry.key, func() {
+	// 单键切换工具与触发输出动作，键位来自偏好设置。
+	bind := func(action domain.CanvasAction, run func()) {
+		key, ok := canvasKey(st.CanvasKeys[action])
+		if !ok {
+			return
+		}
+		ui.Shortcut(0, key, func() {
 			if canUseSingleKey() {
-				st.SetActiveTool(entry.tool)
+				run()
 			}
 		})
 	}
-
-	// Q 执行像素取色回调（区域模式默认取色并退出）。
-	ui.Shortcut(0, ui.KeyQ, func() {
-		if canUseSingleKey() {
-			exitAfter := st.Mode == CaptureModeRegionOverlay && st.ActiveTool.Peek() != capture.ToolEyedropper
-			st.PickColorAtCursor(exitAfter)
-		}
+	for action, tool := range map[domain.CanvasAction]capture.ToolType{
+		domain.CanvasActionRect:       capture.ToolRect,
+		domain.CanvasActionEllipse:    capture.ToolEllipse,
+		domain.CanvasActionArrow:      capture.ToolArrow,
+		domain.CanvasActionBrush:      capture.ToolBrush,
+		domain.CanvasActionMosaic:     capture.ToolMosaic,
+		domain.CanvasActionText:       capture.ToolText,
+		domain.CanvasActionHighlight:  capture.ToolHighlight,
+		domain.CanvasActionStep:       capture.ToolStep,
+		domain.CanvasActionEyedropper: capture.ToolEyedropper,
+	} {
+		bind(action, func() { st.SetActiveTool(tool) })
+	}
+	// 像素取色（区域模式默认取色并退出）。
+	bind(domain.CanvasActionPickColor, func() {
+		exitAfter := st.Mode == CaptureModeRegionOverlay && st.ActiveTool.Peek() != capture.ToolEyedropper
+		st.PickColorAtCursor(exitAfter)
 	})
-
-	// R 触发贴到桌面。
-	ui.Shortcut(0, ui.KeyR, func() {
-		if canUseSingleKey() {
-			st.TriggerPin()
-		}
-	})
-
-	// S 触发保存（二次标注模式另存为新记录）。
-	ui.Shortcut(0, ui.KeyS, func() {
-		if !canUseSingleKey() {
-			return
-		}
+	bind(domain.CanvasActionPin, st.TriggerPin)
+	// 保存（二次标注模式另存为新记录）。
+	bind(domain.CanvasActionSave, func() {
 		if st.Mode == CaptureModeImageEditor {
 			st.TriggerSaveAsNew()
 		} else {
@@ -1773,6 +1819,9 @@ func (st *CaptureOverlayState) paintOverlayCanvas(p *ui.Painter, r ui.Rect) {
 	// 1. 绘制缓存的冻结底图纹理。
 	if st.frameBitmap != nil {
 		p.Image(st.frameBitmap, r, ui.FillBox)
+	} else if st.Session != nil && (st.Session.AwaitingFrame() || st.Session.Frame() != nil) {
+		// 画面冻结前（含帧已补齐、位图尚未上屏的间隙）透出实时桌面；保留极低不透明度，避免系统把全透明区域的点击穿透给下层应用。
+		p.Fill(r, s.RGBA(0, 0, 0, 0.02), 0)
 	} else {
 		p.Fill(r, t.Background.ToStyleColor(), 0)
 	}
@@ -1833,7 +1882,7 @@ func (st *CaptureOverlayState) paintOverlayCanvas(p *ui.Painter, r ui.Rect) {
 	}
 
 	// 5. 在悬停、框选或吸管模式下绘制光标处高倍局部像素放大镜。
-	showMagnifier := st.CursorInside.Peek() &&
+	showMagnifier := st.CursorInside.Peek() && !st.Session.AwaitingFrame() &&
 		(phase == capture.PhaseHover || phase == capture.PhaseDragging || st.ActiveTool.Peek() == capture.ToolEyedropper)
 	if showMagnifier {
 		cx, cy := st.globalPointToCanvas(st.CursorX.Peek(), st.CursorY.Peek(), disp, r)

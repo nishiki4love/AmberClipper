@@ -255,13 +255,15 @@ func handleSearchInputKey(state *PanelState, k ui.TextKey) bool {
 		return false
 	}
 
-	if k.Key >= ui.Key1 && k.Key <= ui.Key9 {
-		idx := int(k.Key - ui.Key1)
-		// 搜索词为空时直接支持 1~9 与 ⇧1~⇧9 速贴；任意时刻均支持 ⌘1~⌘9 与 ⌘⇧1~⌘⇧9。
-		if k.Mods&ui.Cmd != 0 || ((k.Mods == 0 || k.Mods == ui.Shift) && state.Query.Peek() == "") {
-			state.PasteAtIndex(idx, k.Mods&ui.Shift != 0)
-			return true
-		}
+	// 搜索框常驻焦点，搜索词为空时 ⌘⌫ 交给记录删除，否则仍用于清除输入。
+	if k.Key == ui.KeyBackspace && k.Mods == ui.Cmd && state.Query.Peek() == "" {
+		state.RequestDelete(state.SelectedItems())
+		return true
+	}
+
+	if idx, plain, ok := quickPasteDigit(state, k.Mods, k.Key); ok {
+		state.PasteAtIndex(idx, plain)
+		return true
 	}
 
 	return false
@@ -289,62 +291,85 @@ func handleSearchContainerKey(state *PanelState, k ui.KeyEvent) bool {
 		state.ToggleQuickLook()
 		return true
 	}
-	if k.Key >= ui.Key1 && k.Key <= ui.Key9 {
-		idx := int(k.Key - ui.Key1)
-		if k.Mods&ui.Cmd != 0 || ((k.Mods == 0 || k.Mods == ui.Shift) && state.Query.Peek() == "") {
-			state.PasteAtIndex(idx, k.Mods&ui.Shift != 0)
-			return true
-		}
+	if idx, plain, ok := quickPasteDigit(state, k.Mods, k.Key); ok {
+		state.PasteAtIndex(idx, plain)
+		return true
 	}
 	return false
 }
 
 /**
- * pinboardSwitcher 渲染胶囊条中区的纯文字分组切换列表（全部历史 + 动态分组）。
- * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底，项间距 16px。
+ * pinboardSwitcher 渲染胶囊条中区的纯文字分组切换列表（全部历史 + 动态分组）与分组管理入口。
+ * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底；自建分组较多时横向滚动，不挤压搜索框。
  */
 func pinboardSwitcher(state *PanelState) {
 	ui.Row().
+		// 标签行高约 23px，默认 12px 命中区的滚动条会抢走下半部的点击与拖动，因此收窄为细线。
+		ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 3, ThumbWidth: 2}).
 		Style(
 			s.Align(s.Center),
-			s.Shrink(0),
 			s.Dynamic(func() s.Attr {
 				if state.LayoutMode.Get() == window.LayoutDrawerList {
 					return s.Of(s.Gap(10), s.Wrap(true))
 				}
-				return s.Of(s.Gap(16), s.Wrap(false))
+				return s.Of(s.Gap(14), s.Wrap(false), s.MaxWidth(330), s.Overflow(s.ScrollX))
 			}),
 		).
 		Children(func() {
-			pinboardTabButton(state, 0, "全部历史")
+			pinboardTabButton(state, domain.Pinboard{Name: allHistoryLabel})
 
 			ui.For(state.Pinboards, func(b domain.Pinboard) int64 { return b.ID }, func(b domain.Pinboard) {
-				pinboardTabButton(state, b.ID, b.Name)
+				pinboardTabButton(state, b)
 			})
 		})
+	borderlessIconButton(state, IconPlus, 14, "管理分组", func() bool {
+		return state.PinboardManagerOpen.Get()
+	}, func() {
+		state.OpenPinboardManager(0)
+	}).Style(s.Shrink(0))
 }
 
 /**
- * pinboardTabButton 渲染单个纯文字无边框分组切换项。
+ * pinboardTabButton 渲染单个分组标签：点击切换，右键管理，拖动排序，并接收卡片拖放归类。
+ * “全部历史”（ID 为 0）只接收卡片拖放，含义为移出分组。
  */
-func pinboardTabButton(state *PanelState, boardID int64, name string) {
+func pinboardTabButton(state *PanelState, initial domain.Pinboard) {
+	board := pinboardMemo(state, initial)
+	boardID := initial.ID
 	isActive := ui.NewMemo(func() bool {
 		return state.ActivePinboardID.Get() == boardID
 	})
+	dropHover := ui.NewSignal(false)
 
-	ui.ButtonBase().
-		Label(name).
+	tab := ui.ButtonBase().
+		Label(func() string { return board.Get().Name }).
 		OnClick(func() {
 			state.SelectPinboard(boardID)
 		}).
+		OnDrop(func(v cardDrag, _ ui.Point) {
+			dropHover.Set(false)
+			state.AssignItems(v.ids, boardID)
+		}).
+		OnDragOver(func(_ cardDrag, over bool) { dropHover.Set(over) }).
 		Style(
-			s.Padding(2, 0),
+			s.Padding(3, 4),
+			s.Gap(5),
+			s.Align(s.Center),
+			s.Shrink(0),
 			s.Radius(6),
 			s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent),
+			s.Background(func() s.Color {
+				if dropHover.Get() {
+					return state.Theme.Get().AccentSwatch.WithAlpha(0.22).ToStyleColor()
+				}
+				return s.Transparent
+			}),
 		).
 		Children(func() {
-			ui.Text(name).Style(
+			if boardID > 0 {
+				pinboardDot(state, 6, func() string { return board.Get().ColorToken })
+			}
+			ui.Text(func() string { return board.Get().Name }).Style(
 				sansFontAttr(),
 				s.FontSize(12),
 				s.SingleLine(true),
@@ -364,6 +389,17 @@ func pinboardTabButton(state *PanelState, boardID int64, name string) {
 				s.Hover(s.TextColor(s.Palette.Text)),
 			)
 		})
+	if boardID == 0 {
+		return
+	}
+	tab.PopoverMenu(func(m *ui.Menu) { buildPinboardMenu(state, m, board.Get()) }).
+		Drag(pinboardDrag{id: boardID}).
+		DragStartDistance(6).
+		OnDrop(func(v pinboardDrag, _ ui.Point) {
+			dropHover.Set(false)
+			state.MovePinboard(v.id, state.pinboardIndex(boardID))
+		}).
+		OnDragOver(func(v pinboardDrag, over bool) { dropHover.Set(over && v.id != boardID) })
 }
 
 /**

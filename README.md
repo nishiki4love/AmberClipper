@@ -2,7 +2,7 @@
 
 面向 macOS 13.0+ 的纯本地离线截图与剪贴板一体化桌面效率工具。基于 Go 与 [MyGo](https://mygo.run/zh) 原生 GPU UI 构建，无 WebView 与前端运行时依赖，主打菜单栏常驻、全键盘流、低内存驻留以及简洁扁平的无边框毛玻璃体验。
 
-> 当前状态：`v0.1.0` 初始化开发阶段（分支 `feat/v0.1.0-init`）。
+> 当前状态：`v0.1.0` P0 功能与性能验收完成，待 Developer ID 签名与 Apple 公证后发布。进展见 [docs/](./docs/README.md)。
 
 ## 核心能力规划
 
@@ -76,6 +76,9 @@ go test -v ./...
 
 # 5. 构建 macOS 生产应用包（.app 与 .dmg，输出至 build/）
 go tool mygo build
+
+# 6. 实测响应耗时、内存与空闲 CPU（约 4 分钟，会短暂弹出截图遮罩）
+scripts/perf-probe.sh
 ```
 
 ## 里程碑概览

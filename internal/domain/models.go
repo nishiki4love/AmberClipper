@@ -160,6 +160,14 @@ type AppSettings struct {
 	QRCodeAutoOpenURL     bool                      `json:"qr_code_auto_open_url"`
 	HidePanelOnCapture    bool                      `json:"hide_panel_on_capture"`
 	LastCaptureRegion     *LastCaptureRegion        `json:"last_capture_region,omitempty"`
+	/** QuickPasteModifier 为数字速贴修饰键。 */
+	QuickPasteModifier QuickPasteModifier `json:"quick_paste_modifier"`
+	/** CanvasShortcuts 为截图画布单键映射。 */
+	CanvasShortcuts map[CanvasAction]string `json:"canvas_shortcuts"`
+	/** ItemShortcuts 为单条记录专属全局快捷键绑定。 */
+	ItemShortcuts []ItemShortcut `json:"item_shortcuts"`
+	/** AutoCheckUpdates 控制是否在后台自动检查更新，默认关闭以坚持零主动联网。 */
+	AutoCheckUpdates bool `json:"auto_check_updates"`
 }
 
 /**
@@ -262,6 +270,10 @@ func DefaultAppSettings() AppSettings {
 		QRCodeAutoOpenURL:  false,
 		HidePanelOnCapture: true,
 		LastCaptureRegion:  nil,
+		QuickPasteModifier: QuickPasteModifierCommand,
+		CanvasShortcuts:    DefaultCanvasShortcuts(),
+		ItemShortcuts:      []ItemShortcut{},
+		AutoCheckUpdates:   false,
 	}
 }
 
@@ -307,6 +319,10 @@ func (s AppSettings) Clone() AppSettings {
 	if s.GlobalShortcuts != nil {
 		out.GlobalShortcuts = maps.Clone(s.GlobalShortcuts)
 	}
+	if s.CanvasShortcuts != nil {
+		out.CanvasShortcuts = maps.Clone(s.CanvasShortcuts)
+	}
+	out.ItemShortcuts = slices.Clone(s.ItemShortcuts)
 	if s.LastCaptureRegion != nil {
 		regionCopy := *s.LastCaptureRegion
 		out.LastCaptureRegion = &regionCopy
@@ -383,6 +399,12 @@ func (s AppSettings) Normalize() AppSettings {
 		}
 	}
 	out.GlobalShortcuts = mergedShortcuts
+
+	if !out.QuickPasteModifier.Valid() {
+		out.QuickPasteModifier = defaults.QuickPasteModifier
+	}
+	out.CanvasShortcuts = normalizeCanvasShortcuts(out.CanvasShortcuts)
+	out.ItemShortcuts = normalizeItemShortcuts(out.ItemShortcuts)
 	return out
 }
 

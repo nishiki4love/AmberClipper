@@ -760,3 +760,24 @@ func TestOverlayControllersConcurrentRaceSafety(t *testing.T) {
 		}
 	})
 }
+
+/**
+ * TestCaptureOverlayOpensInactiveUntilFocused 验证画面冻结前的遮罩不抢键盘焦点，
+ * 否则其他应用展开的菜单会在被截到之前消失。
+ */
+func TestCaptureOverlayOpensInactiveUntilFocused(t *testing.T) {
+	primary, _, _ := testMultiDisplayInfos()
+	win := &overlayMockWindow{}
+	ctrl := NewCaptureOverlayController(CaptureOverlayOptions{WindowFactory: func(mygo.WindowOptions) NativeWindow { return win }})
+	ctrl.Focus()
+	if err := ctrl.OpenInactiveForDisplay(primary, nil); err != nil {
+		t.Fatal(err)
+	}
+	if win.showInactiveCount != 1 || win.showCount != 0 || win.focusCount != 0 {
+		t.Fatalf("应以非激活方式展示: inactive=%d show=%d focus=%d", win.showInactiveCount, win.showCount, win.focusCount)
+	}
+	ctrl.Focus()
+	if win.focusCount != 1 {
+		t.Fatalf("定格后应接管键盘焦点，实际 %d 次", win.focusCount)
+	}
+}

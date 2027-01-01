@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -42,6 +43,7 @@ func clipItemSame(a, b domain.ClipItem) bool {
 		a.CharCount != b.CharCount ||
 		a.OCRText != b.OCRText ||
 		a.IsPinned != b.IsPinned ||
+		!samePinboard(a.PinboardID, b.PinboardID) ||
 		a.IsSecret != b.IsSecret {
 		return false
 	}
@@ -52,6 +54,13 @@ func clipItemSame(a, b domain.ClipItem) bool {
 		return false
 	}
 	return true
+}
+
+func samePinboard(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 /**
@@ -85,8 +94,17 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 
 	isSelected := ui.NewMemo(func() bool {
 		idx := idxMemo.Get()
-		return idx >= 0 && idx == state.SelectedIndex.Get()
+		if idx < 0 {
+			return false
+		}
+		if len(state.MultiSelected.Get()) > 1 {
+			return state.IsMultiSelectedReactive(itemID)
+		}
+		return idx == state.SelectedIndex.Get()
 	})
+
+	c := ui.Current()
+	var titleEl ui.Element
 
 	ui.Column().
 		Label(func() string {
@@ -94,18 +112,39 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 			return fmt.Sprintf("卡片-%d-%s", cur.ID, displayItemTitle(cur))
 		}).
 		OnClick(func() {
-			if idx := idxMemo.Peek(); idx >= 0 {
-				state.SelectedIndex.Set(idx)
-			}
+			state.ClickCard(idxMemo.Peek(), c.Modifiers())
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
-				if idx := idxMemo.Peek(); idx >= 0 {
-					state.SelectedIndex.Set(idx)
-				}
-				state.PasteSelected(ev.Mods&ui.Shift != 0)
+			// 按压只派发给卡片本身，因此由卡片按坐标区分“双击标题重命名”与“双击正文粘贴”。
+			// 带修饰键的连续点击属于多选操作，不触发双击动作。
+			if ev.Kind != ui.PointerPress || ev.Button != 0 || ev.Clicks != 2 || ev.Mods != 0 {
+				return
+			}
+			idx := idxMemo.Peek()
+			if idx < 0 {
+				return
+			}
+			state.SelectedIndex.Set(idx)
+			if titleEl.Valid() && titleEl.Bounds().Contains(ev.Window) {
+				state.BeginRename(itemMemo.Peek())
+				return
+			}
+			state.PasteSelected(false)
+		}).
+		OnMenuPress(func(ui.Point) {
+			// 右键落在多选之外时先聚焦该卡片，使菜单作用对象与高亮一致。
+			if !slices.Contains(state.MultiSelected.Peek(), itemID) {
+				state.ClickCard(idxMemo.Peek(), 0)
 			}
 		}).
+		PopoverMenu(func(m *ui.Menu) { buildCardMenu(state, m, itemMemo.Get()) }).
+		DragFrom(func() any {
+			if state.RenamingID.Peek() == itemID {
+				return nil
+			}
+			return cardDrag{ids: itemIDs(state.targetItems(itemMemo.Peek()))}
+		}).
+		DragStartDistance(6).
 		Style(
 			s.Dynamic(func() s.Attr {
 				t := state.Theme.Get()
@@ -165,7 +204,7 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 			})
 
 			// 第三段：底部主标题（13px Semibold）与次级说明/轻文字动作（11px）。
-			cardFooterSection(state, itemMemo)
+			cardFooterSection(state, itemMemo, &titleEl)
 		})
 }
 
@@ -190,8 +229,11 @@ func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMe
 					num = 1
 				}
 				base := fmt.Sprintf("%d%s%s", num, theme.MetaSeparator, displaySourceName(cur))
+				if at := slices.Index(state.MultiSelected.Get(), cur.ID); at >= 0 {
+					base = fmt.Sprintf("已选 %d%s%s", at+1, theme.MetaSeparator, base)
+				}
 				if cur.IsPinned {
-					return base + theme.MetaSeparator + "已置顶"
+					base += theme.MetaSeparator + "已置顶"
 				}
 				return base
 			}).Style(
@@ -1018,27 +1060,79 @@ func textCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 /**
  * cardFooterSection 渲染卡片底部主标题（13px Semibold）与次级说明/轻文字动作行（11px）。
  */
-func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
+func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], titleEl *ui.Element) {
+	itemID := itemMemo.Peek().ID
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(2)).
 		Children(func() {
-			ui.Text(func() string {
-				cur := itemMemo.Get()
-				if state.SafeBlurEnabled.Get() {
-					return cur.ContentType.Label() + theme.MetaSeparator + "已遮挡"
-				}
-				return displayItemTitle(cur)
-			}).Style(
-				sansFontAttr(),
-				s.FontSize(13),
-				s.FontWeight(s.Semibold),
-				s.SingleLine(true),
-				s.Ellipsis("…"),
-				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
-			)
+			ui.Show(func() bool { return state.RenamingID.Get() == itemID }, func() {
+				cardTitleEditor(state)
+			}, func() {
+				cardTitleText(state, itemMemo, titleEl)
+			})
 
 			cardFooterActions(state, itemMemo)
 		})
+}
+
+/**
+ * cardTitleEditor 渲染标题内联编辑框：回车或失焦提交，Esc 放弃，结束后焦点归还搜索框以延续键盘流。
+ */
+func cardTitleEditor(state *PanelState) {
+	in := ui.TextInputBase(state.RenameDraft).
+		OnSubmit(func() {
+			state.CommitRename()
+			state.FocusSearch()
+		}).
+		OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEscape {
+				return false
+			}
+			state.CancelRename()
+			state.FocusSearch()
+			return true
+		})
+	in.SetTextSelection(0, len(state.RenameDraft.Peek()))
+	in.Element.
+		Label("重命名标题").
+		AutoFocus().
+		OnFocus(func(on bool) {
+			if !on {
+				state.CommitRename()
+			}
+		}).
+		Style(
+			s.Width(s.Fill),
+			s.Padding(2, 6),
+			s.Radius(6),
+			sansFontAttr(),
+			s.FontSize(13),
+			s.FontWeight(s.Semibold),
+			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
+			s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+			s.CaretColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+		)
+}
+
+/**
+ * cardTitleText 渲染只读标题，并登记元素句柄供卡片判断双击位置。
+ */
+func cardTitleText(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], titleEl *ui.Element) {
+	ui.Text(func() string {
+		cur := itemMemo.Get()
+		if state.SafeBlurEnabled.Get() {
+			return cur.ContentType.Label() + theme.MetaSeparator + "已遮挡"
+		}
+		return displayItemTitle(cur)
+	}).Ref(titleEl).Style(
+		s.Width(s.Fill),
+		sansFontAttr(),
+		s.FontSize(13),
+		s.FontWeight(s.Semibold),
+		s.SingleLine(true),
+		s.Ellipsis("…"),
+		s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+	)
 }
 
 /**
