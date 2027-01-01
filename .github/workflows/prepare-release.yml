@@ -1,0 +1,110 @@
+# 准备发版：在 Actions 页面手动运行，自动创建只含版本号和更新日志的发版 PR。
+# 首次使用前，将应用和工作流合并到 main，并在 Settings > Actions > General
+# 启用 Allow GitHub Actions to create and approve pull requests。
+name: 准备发版
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号，例如 0.2.0。留空则根据上次发版后的提交自动决定
+        required: false
+        type: string
+
+permissions:
+  contents: write # 推送 release/v* 分支
+  pull-requests: write # 创建发版 PR
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: 确认从 main 发版，且没有进行中的发版 PR
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::请在 main 分支上运行本工作流"
+            exit 1
+          fi
+          open="$(gh pr list --state open --base main --limit 200 --json url,headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("release/v"))) | .url] | join(" ")')"
+          if [ -n "$open" ]; then
+            echo "::error::已有未处理的发版 PR，请先合并或关闭：$open"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0 # 计算版本号和更新日志需要完整历史与标签
+
+      - name: 更新版本号和更新日志
+        id: release
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version="$(scripts/prepare-release.sh "$REQUESTED")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: 推送发版分支
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          branch="release/v$VERSION"
+          if git show HEAD:CHANGELOG.md 2> /dev/null | awk -v title="## [$VERSION]" '
+            index($0, title) == 1 { found = 1 } END { exit !found }'; then
+            echo "::error::v$VERSION 的版本号和更新日志已在 main 上。需要重新打包时，请重跑该发版 PR 合并时的发版任务"
+            exit 1
+          fi
+          git add mygo.json CHANGELOG.md
+          existing="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if [ -n "$existing" ]; then
+            # 首次推送成功但创建 PR 失败时，允许重试同一份改动。
+            git fetch --quiet origin "refs/heads/$branch"
+            if git diff --cached --quiet FETCH_HEAD; then
+              exit 0
+            fi
+            echo "::error::远端已有分支 ${branch}，且内容不同。请检查该分支后手动创建 PR"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "chore(release): 准备 v$VERSION"
+          git push origin "HEAD:refs/heads/$branch"
+
+      - name: 创建发版 PR
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          {
+            echo "请由维护者合并此 PR，合并后开始打包 **v$VERSION**。"
+            echo
+            echo "请检查版本号和更新日志，可以直接在本分支修改 \`CHANGELOG.md\`。本 PR 请勿加入功能代码。"
+            echo
+            echo "合并后会生成一个草稿 Release。下载安装包验收，确认无误再手动公开。"
+            echo
+            echo "## 更新日志预览"
+            awk -v title="## [$VERSION]" '/^## /{on=(index($0, title)==1); next} on' CHANGELOG.md
+          } > "$RUNNER_TEMP/body.md"
+          if url="$(gh pr create --base main --head "release/v$VERSION" \
+            --title "chore(release): 发布 v$VERSION" --body-file "$RUNNER_TEMP/body.md")"; then
+            echo "发版 PR 已创建：$url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # 常见原因是仓库没有允许 Actions 创建 PR。分支已推送，可以手动补开。
+            link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...release/v$VERSION?expand=1"
+            echo "分支已推送，请打开链接手动创建 PR：$link" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::创建 PR 失败。请手动创建：$link 。以后要自动创建，请在 Settings > Actions > General 勾选 Allow GitHub Actions to create and approve pull requests"
+            exit 1
+          fi
