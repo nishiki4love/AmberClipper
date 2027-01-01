@@ -2912,12 +2912,12 @@ func (a *mygoFloatingWindow) OnClose(fn func(bool) bool) func() {
 const memoryTrimDelay = 2 * time.Second
 
 /**
- * probe 为性能实测构建（-tags perf）预留的挂点；常规构建中两个函数均为空，不影响任何行为。
+ * probe 供性能实测与真窗口端到端测试复用正式启动流程；常规构建中两个函数均为空。
  */
 var probe struct {
 	/** configure 在创建应用前调整依赖注入选项。 */
 	configure func(*amberAppOptions)
-	/** started 在原生窗口与后台任务就绪后执行实测。 */
+	/** started 在原生窗口与后台任务就绪后启动探测。 */
 	started func(*amberApp)
 }
 
