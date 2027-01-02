@@ -32,10 +32,10 @@ const (
 
 /** allowedLiterals 按文件登记允许保留的字符串及理由。不再出现的条目也会报错，避免白名单失效后无人清理。 */
 var allowedLiterals = map[string]map[string][]string{
-	"app_batch1.go":                      {whyStored: {"合并文本"}},
-	"app_batch2.go":                      {whyStored: {"文本结果"}},
-	"main.go":                            {whyStored: {"OCR 识别文本"}},
-	"app_batch4.go":                      {"错误摘要与迁移日志，不展示": {"amberclipper: 资料库位置不可用 %q: %v", "阶段=%s %s"}},
+	"internal/app/viewer_collage.go":     {whyStored: {"合并文本"}},
+	"internal/app/textlab.go":            {whyStored: {"文本结果"}},
+	"internal/app/ocr.go":                {whyStored: {"OCR 识别文本"}},
+	"internal/app/library_migration.go":  {"错误摘要与迁移日志，不展示": {"amberclipper: 资料库位置不可用 %q: %v", "阶段=%s %s"}},
 	"internal/capture/scroll_session.go": {whyStored: {"长截图 %d×%d"}},
 	"internal/capture/service.go":        {whyStored: {"拼图 · %d 张", "截图 %d×%d", "（已标注）"}},
 	"internal/clip/classifier.go":        {whyStored: {"图片 %d×%d", "图片", "文件", "%s 等 %d 项", " 代码片段", "代码片段"}},
@@ -57,7 +57,7 @@ var allowedLiterals = map[string]map[string][]string{
 	"internal/ui/settings_view.go":   {whyAutonym: {"简体中文"}},
 	"internal/ui/pinboard_editor.go": {whyUserRule: {`^(\d+)\s*(?:-|~|至)\s*(\d+)$`}},
 	"modules/maccapture/fake.go":     {whyFake: {"内建视网膜显示器", "外接 1080p 显示器"}},
-	"perf_probe.go": {whySynthetic: {
+	"internal/app/perf_probe.go": {whySynthetic: {
 		"https://example.com/articles/%d\n第 %d 条：离线识别、剪贴板隐私与截图标注 func Handle%d() error { return nil }", "记录 %05d",
 	}},
 	"e2e/testdata/desktop_app.go": {whySynthetic: {"测试来源"}},

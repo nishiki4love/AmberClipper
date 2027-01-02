@@ -24,3 +24,4 @@
 | 2027-01-02 | 批次 4（P2）上下文关联、端到端加密同步、资料库迁移与中英文切换落地 | [2027-01-02-batch4-context-sync-migration-i18n.md](./2027-01-02-batch4-context-sync-migration-i18n.md) |
 | 2027-01-02 | 跨平台适配评估（Windows 11、Linux X11、Linux Wayland） | [2027-01-02-cross-platform-assessment.md](./2027-01-02-cross-platform-assessment.md) |
 | 2027-01-02 | P1 + P2 功能分支合并回 feat/v0.1.0-init（重复功能取舍、审查修复与性能复测） | [2027-01-02-merge-p1-p2-into-v0.1.0.md](./2027-01-02-merge-p1-p2-into-v0.1.0.md) |
+| 2027-01-02 | 根目录架构收敛与 `internal/app` 领域分层 | [2027-01-02-app-layer-architecture.md](./2027-01-02-app-layer-architecture.md) |

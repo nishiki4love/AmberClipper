@@ -145,7 +145,7 @@ func e2eBuild(t *testing.T, ctx context.Context, root, outDir string) {
 	t.Helper()
 	// 仅在这次构建中将启动注入编入 main，复用其私有挂点并让测试源码集中在 e2e。
 	overlay := struct{ Replace map[string]string }{Replace: map[string]string{
-		filepath.Join(root, "desktop_e2e_app.go"): filepath.Join(root, "e2e", "testdata", "desktop_app.go"),
+		filepath.Join(root, "internal", "app", "desktop_e2e_app.go"): filepath.Join(root, "e2e", "testdata", "desktop_app.go"),
 	}}
 	config, err := json.Marshal(overlay)
 	if err != nil {

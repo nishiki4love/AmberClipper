@@ -1,6 +1,6 @@
 //go:build darwin && !ios && desktop_e2e
 
-package main
+package app
 
 import (
 	"context"
