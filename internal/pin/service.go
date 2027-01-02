@@ -8,6 +8,8 @@ package pin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 // 编译期接口一致性校验，确保 *Manager 完整实现 domain.PinService。
@@ -39,8 +42,12 @@ type Options struct {
 	OnEdit func(info domain.PinWindowInfo, pngData []byte)
 	/** OnCopy 在用户点击贴图悬浮微条「复制」按钮时触发。 */
 	OnCopy func(info domain.PinWindowInfo, pngData []byte)
+	/** OnCopyText 在用户于图片贴图划词取字或点击便利贴文本/色值格式时触发；未注入时回退调用 OnCopy。 */
+	OnCopyText func(info domain.PinWindowInfo, text string)
 	/** OnClosed 在贴图窗口关闭并移除多实例表后触发。 */
 	OnClosed func(info domain.PinWindowInfo)
+	/** OCRService 为可选的离线文字识别领域服务，供图片贴图按需触发隐形 OCR 划词层。 */
+	OCRService domain.OCRService
 	/** ThemeProvider 返回当前语义主题 Token；留空时默认使用 WarmJadeAmber。 */
 	ThemeProvider func() theme.Theme
 	/** WindowFactory 隔离底层 *mygo.Window 创建过程；生产环境留空默认创建无边框置顶 Panel 窗口。 */
@@ -59,15 +66,23 @@ type Options struct {
  * pinInstance 保存单个活跃贴图窗口的运行时状态、图像快照与资源清理句柄。
  */
 type pinInstance struct {
-	info         domain.PinWindowInfo
-	title        string
-	contentText  string
-	sourceApp    string
-	pngData      []byte
-	baseWidth    float64
-	baseHeight   float64
-	scale        float64
-	acrossSpaces bool
+	info            domain.PinWindowInfo
+	title           string
+	contentText     string
+	sourceApp       string
+	pngData         []byte
+	pngHash         string
+	baseWidth       float64
+	baseHeight      float64
+	scale           float64
+	acrossSpaces    bool
+	hasSavedOpacity bool
+	savedOpacity    float64
+
+	ocrGen       uint64
+	ocrCacheHash string
+	ocrCached    bool
+	ocrBlocks    []domain.OCRTextBlock
 
 	win            NativeWindow
 	viewState      *PinViewState
@@ -86,6 +101,7 @@ type Manager struct {
 	opts               Options
 	factory            WindowFactory
 	spacesConfigurator SpacesConfigurator
+	ocrService         domain.OCRService
 	acrossSpaces       bool
 	zoomHintDuration   time.Duration
 	now                func() time.Time
@@ -122,11 +138,22 @@ func NewManager(opts Options) *Manager {
 		opts:               opts,
 		factory:            factory,
 		spacesConfigurator: opts.SpacesConfigurator,
+		ocrService:         opts.OCRService,
 		acrossSpaces:       acrossSpaces,
 		zoomHintDuration:   hintDuration,
 		now:                nowFn,
 		pins:               make(map[string]*pinInstance),
 	}
+}
+
+/**
+ * SetOCRService 动态注入或更新用于图片贴图按需隐形划词层的离线 OCR 领域服务。
+ * @param svc 离线 OCR 服务实例。
+ */
+func (m *Manager) SetOCRService(svc domain.OCRService) {
+	m.mu.Lock()
+	m.ocrService = svc
+	m.mu.Unlock()
 }
 
 /**
@@ -160,7 +187,7 @@ func (m *Manager) PinClipItem(ctx context.Context, item domain.ClipItem, opts do
 
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
-		title = strings.TrimSpace(item.Title)
+		title = strings.TrimSpace(item.DisplayTitle())
 	}
 	sourceApp := strings.TrimSpace(item.SourceApp)
 	if sourceApp == "" && item.SourceType == domain.SourceTypeLocalScreenshot {
@@ -181,7 +208,7 @@ func (m *Manager) PinClipItem(ctx context.Context, item domain.ClipItem, opts do
 			return domain.PinWindowInfo{}, fmt.Errorf("pin: read clip image %q: %w", imgPath, err)
 		}
 		if title == "" {
-			title = "图片贴图"
+			title = locales.ToolsPinImageTitle()
 		}
 		opts.Title = title
 		return m.createImagePin(item.ID, title, sourceApp, raw, opts)
@@ -234,11 +261,17 @@ func (m *Manager) UpdatePinImage(ctx context.Context, pinID string, pngData []by
 		return fmt.Errorf("pin: %q: %w", pinID, domain.ErrNotFound)
 	}
 	inst.pngData = copiedBytes
+	inst.pngHash = computePinImageHash(copiedBytes)
 	inst.baseWidth = newBaseW
 	inst.baseHeight = newBaseH
 	inst.info.ContentType = domain.ContentTypeImage
 	inst.info.Bounds.Width = newBaseW * inst.scale
 	inst.info.Bounds.Height = newBaseH * inst.scale
+	// 图像经二次标注更新后，立即递增代次并失效旧 OCR 文本块缓存，避免划词坐标错位。
+	inst.ocrGen++
+	inst.ocrCacheHash = ""
+	inst.ocrCached = false
+	inst.ocrBlocks = nil
 	newBounds := inst.info.Bounds
 	win := inst.win
 	vs := inst.viewState
@@ -249,13 +282,20 @@ func (m *Manager) UpdatePinImage(ctx context.Context, pinID string, pngData []by
 		win.Update(func() {
 			vs.ContentType.Set(domain.ContentTypeImage)
 			vs.Bitmap.Set(bmp)
+			vs.OCRBlocks.Set(nil)
+			vs.OCRSelectedIndices.Set(nil)
+			vs.OCRSelectMode.Set(false)
+			vs.OCRLoading.Set(false)
 		})
 	}
 	return nil
 }
 
 /**
- * SetClickThrough 切换指定贴图窗口的鼠标穿透对照模式，并同步更新原生窗口事件忽略属性与视图状态。
+ * SetClickThrough 切换指定贴图窗口的鼠标穿透对照模式：
+ * 1. 开启穿透时记忆原不透明度，若当前不透明度高于 0.55 自动降至 0.45 方便叠图对照；
+ *    通过 SetInputRegion 仅保留左上角 28×28 微型恢复控制点响应点击，其余全部区域穿透到底层；
+ * 2. 退出穿透时还原记忆的不透明度并清空输入区限制（SetInputRegion(nil)），恢复全窗交互。
  * @param ctx 上下文，支持取消检查。
  * @param pinID 目标贴图标识。
  * @param enabled true 开启鼠标穿透，false 恢复正常鼠标交互。
@@ -272,18 +312,222 @@ func (m *Manager) SetClickThrough(ctx context.Context, pinID string, enabled boo
 		m.mu.Unlock()
 		return fmt.Errorf("pin: %q: %w", pinID, domain.ErrNotFound)
 	}
-	inst.info.ClickThrough = enabled
+
+	if enabled {
+		if !inst.info.ClickThrough {
+			inst.savedOpacity = inst.info.Opacity
+			inst.hasSavedOpacity = true
+			if inst.info.Opacity > ClickThroughAutoOpacityThreshold {
+				inst.info.Opacity = ClickThroughDefaultOpacity
+			}
+		}
+		inst.info.ClickThrough = true
+	} else {
+		if inst.info.ClickThrough && inst.hasSavedOpacity {
+			inst.info.Opacity = ClampOpacity(inst.savedOpacity)
+		}
+		inst.hasSavedOpacity = false
+		inst.info.ClickThrough = false
+	}
+
+	nextOpacity := inst.info.Opacity
 	win := inst.win
 	vs := inst.viewState
 	m.mu.Unlock()
 
 	if win != nil {
-		win.SetIgnoreMouseEvents(enabled)
+		win.SetOpacity(nextOpacity)
+		// MyGo 约定 SetIgnoreMouseEvents(true) 会覆盖 SetInputRegion，
+		// 因此穿透态保持 IgnoreMouseEvents=false 并通过 SetInputRegion 仅开放左上角 28×28 恢复热区。
+		win.SetIgnoreMouseEvents(false)
+		if enabled {
+			win.SetInputRegion(ClickThroughInputRegion())
+		} else {
+			win.SetInputRegion(nil)
+		}
 		win.Update(func() {
 			vs.ClickThrough.Set(enabled)
+			vs.Opacity.Set(nextOpacity)
+			if enabled {
+				vs.Hovered.Set(false)
+				vs.OCRSelectMode.Set(false)
+			}
 		})
 	}
 	return nil
+}
+
+/**
+ * ToggleClickThrough 反转指定贴图的鼠标穿透对照状态并返回切换后的状态。
+ * @param ctx 上下文对象。
+ * @param pinID 目标贴图标识。
+ * @returns 切换后是否处于穿透态及可能的错误。
+ */
+func (m *Manager) ToggleClickThrough(ctx context.Context, pinID string) (bool, error) {
+	if err := checkContext(ctx); err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	inst, ok := m.pins[pinID]
+	if !ok {
+		m.mu.Unlock()
+		return false, fmt.Errorf("pin: %q: %w", pinID, domain.ErrNotFound)
+	}
+	target := !inst.info.ClickThrough
+	m.mu.Unlock()
+
+	if err := m.SetClickThrough(ctx, pinID, target); err != nil {
+		return false, err
+	}
+	return target, nil
+}
+
+/**
+ * ExitAllClickThrough 一键解除全部活跃贴图的鼠标穿透对照模式并还原不透明度，
+ * 供全局解绑快捷键在任意时刻快速恢复贴图交互。
+ * @returns 本次成功恢复交互的贴图数量。
+ */
+func (m *Manager) ExitAllClickThrough() int {
+	m.mu.Lock()
+	targets := make([]string, 0, len(m.order))
+	for _, id := range m.order {
+		if inst, ok := m.pins[id]; ok && inst.info.ClickThrough {
+			targets = append(targets, id)
+		}
+	}
+	m.mu.Unlock()
+
+	restored := 0
+	for _, id := range targets {
+		if err := m.SetClickThrough(context.Background(), id, false); err == nil {
+			restored++
+		}
+	}
+	return restored
+}
+
+/**
+ * ToggleAllClickThrough 切换全部活跃贴图的鼠标穿透状态：
+ * 若当前存在任意处于穿透态的贴图，则全部退出穿透并返回 false；
+ * 若全部贴图均处于正常交互态且至少存在 1 张贴图，则统一进入穿透对照模式并返回 true。
+ * @returns 切换后全局贴图是否处于穿透对照态。
+ */
+func (m *Manager) ToggleAllClickThrough() bool {
+	m.mu.Lock()
+	allIDs := slices.Clone(m.order)
+	anyClickThrough := false
+	for _, id := range allIDs {
+		if inst, ok := m.pins[id]; ok && inst.info.ClickThrough {
+			anyClickThrough = true
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	if len(allIDs) == 0 {
+		return false
+	}
+	if anyClickThrough {
+		m.ExitAllClickThrough()
+		return false
+	}
+	for _, id := range allIDs {
+		_ = m.SetClickThrough(context.Background(), id, true)
+	}
+	return true
+}
+
+/**
+ * TriggerPinOCR 按需对指定图片贴图执行离线 OCR 识别并开启隐形划词取字层。
+ * 同一张图片（按内容 SHA-256 哈希判定）命中内存缓存时零重复识别；
+ * 若在异步识别期间图像通过 UpdatePinImage 刷新或贴图已关闭，则自动丢弃过期结果。
+ * @param ctx 控制取消与超时的上下文。
+ * @param pinID 目标图片贴图标识。
+ * @returns 识别出的文本块切片及可能的错误。
+ */
+func (m *Manager) TriggerPinOCR(ctx context.Context, pinID string) ([]domain.OCRTextBlock, error) {
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	inst, ok := m.pins[pinID]
+	if !ok {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("pin: %q: %w", pinID, domain.ErrNotFound)
+	}
+	if inst.info.ContentType != domain.ContentTypeImage || len(inst.pngData) == 0 {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("pin: %q is not an image pin: %w", pinID, domain.ErrInvalidArgument)
+	}
+	if inst.ocrCached && inst.ocrCacheHash == inst.pngHash {
+		cached := slices.Clone(inst.ocrBlocks)
+		win := inst.win
+		vs := inst.viewState
+		m.mu.Unlock()
+		if win != nil {
+			win.Update(func() {
+				vs.OCRBlocks.Set(cached)
+				vs.OCRLoading.Set(false)
+				vs.OCRSelectMode.Set(true)
+			})
+		}
+		return cached, nil
+	}
+	ocrSvc := m.ocrService
+	if ocrSvc == nil {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("pin: ocr service not configured: %w", domain.ErrInvalidArgument)
+	}
+	pngCopy := slices.Clone(inst.pngData)
+	expectedHash := inst.pngHash
+	inst.ocrGen++
+	gen := inst.ocrGen
+	win := inst.win
+	vs := inst.viewState
+	m.mu.Unlock()
+
+	if win != nil {
+		win.Update(func() {
+			vs.OCRSelectMode.Set(true)
+			vs.OCRLoading.Set(true)
+		})
+	}
+
+	res, err := ocrSvc.RecognizeImage(ctx, pngCopy, nil)
+	if err != nil {
+		m.mu.Lock()
+		cur, exists := m.pins[pinID]
+		stillCurrent := exists && cur == inst && cur.ocrGen == gen
+		m.mu.Unlock()
+		if stillCurrent && win != nil {
+			win.Update(func() {
+				vs.OCRLoading.Set(false)
+			})
+		}
+		return nil, err
+	}
+
+	blocks := slices.Clone(res.Blocks)
+	m.mu.Lock()
+	cur, exists := m.pins[pinID]
+	if !exists || cur != inst || cur.ocrGen != gen || cur.pngHash != expectedHash {
+		m.mu.Unlock()
+		return blocks, nil
+	}
+	cur.ocrCacheHash = expectedHash
+	cur.ocrCached = true
+	cur.ocrBlocks = slices.Clone(blocks)
+	m.mu.Unlock()
+
+	if win != nil {
+		win.Update(func() {
+			vs.OCRBlocks.Set(blocks)
+			vs.OCRLoading.Set(false)
+			vs.OCRSelectMode.Set(true)
+		})
+	}
+	return blocks, nil
 }
 
 /**
@@ -591,7 +835,7 @@ func (m *Manager) createImagePin(clipItemID int64, title, sourceApp string, pngD
 		title = strings.TrimSpace(opts.Title)
 	}
 	if title == "" {
-		title = "贴图"
+		title = locales.ToolsPin()
 	}
 
 	return m.spawnPin(pinSpawnSpec{
@@ -646,6 +890,14 @@ func (m *Manager) spawnPin(spec pinSpawnSpec) (domain.PinWindowInfo, error) {
 	if spec.opts.Opacity != 0 {
 		opacity = ClampOpacity(spec.opts.Opacity)
 	}
+	hasSavedOpacity := false
+	savedOpacity := opacity
+	if spec.opts.EnableClickThrough {
+		hasSavedOpacity = true
+		if opacity > ClickThroughAutoOpacityThreshold {
+			opacity = ClickThroughDefaultOpacity
+		}
+	}
 
 	bounds, scale := resolveInitialBounds(spec.baseWidth, spec.baseHeight, spec.opts.InitialBounds)
 
@@ -682,8 +934,17 @@ func (m *Manager) spawnPin(spec pinSpawnSpec) (domain.PinWindowInfo, error) {
 		OnCopy: func() {
 			m.triggerCopy(pinID)
 		},
+		OnCopyText: func(text string) {
+			m.triggerCopyText(pinID, text)
+		},
 		OnClose: func() {
 			_ = m.ClosePin(context.Background(), pinID)
+		},
+		OnToggleClickThrough: func() {
+			_, _ = m.ToggleClickThrough(context.Background(), pinID)
+		},
+		OnToggleOCR: func() {
+			m.togglePinOCRAsync(pinID)
 		},
 		OnWheelZoom: func(deltaY float32) (float64, bool) {
 			next, err := m.ZoomByWheel(pinID, deltaY)
@@ -704,7 +965,7 @@ func (m *Manager) spawnPin(spec pinSpawnSpec) (domain.PinWindowInfo, error) {
 		},
 	}
 
-	winOpts := buildPinWindowOptions(spec.title, bounds, opacity, spec.opts.EnableClickThrough, ui.View(PinView(viewState, viewActions)))
+	winOpts := buildPinWindowOptions(spec.title, bounds, opacity, false, ui.View(PinView(viewState, viewActions)))
 	win := factory(winOpts)
 
 	inst := &pinInstance{
@@ -717,16 +978,19 @@ func (m *Manager) spawnPin(spec pinSpawnSpec) (domain.PinWindowInfo, error) {
 			ClickThrough: spec.opts.EnableClickThrough,
 			CreatedAt:    createdAt,
 		},
-		title:        spec.title,
-		contentText:  spec.contentText,
-		sourceApp:    spec.sourceApp,
-		pngData:      spec.pngData,
-		baseWidth:    spec.baseWidth,
-		baseHeight:   spec.baseHeight,
-		scale:        scale,
-		acrossSpaces: across,
-		win:          win,
-		viewState:    viewState,
+		title:           spec.title,
+		contentText:     spec.contentText,
+		sourceApp:       spec.sourceApp,
+		pngData:         spec.pngData,
+		pngHash:         computePinImageHash(spec.pngData),
+		baseWidth:       spec.baseWidth,
+		baseHeight:      spec.baseHeight,
+		scale:           scale,
+		acrossSpaces:    across,
+		hasSavedOpacity: hasSavedOpacity,
+		savedOpacity:    savedOpacity,
+		win:             win,
+		viewState:       viewState,
 	}
 
 	// 先注册到实例表，再绑定原生回调与显示窗口，确保回调触发时能查到实例。
@@ -765,12 +1029,21 @@ func (m *Manager) spawnPin(spec pinSpawnSpec) (domain.PinWindowInfo, error) {
 	}
 
 	if win != nil {
+		win.SetIgnoreMouseEvents(false)
 		if spec.opts.EnableClickThrough {
-			win.SetIgnoreMouseEvents(true)
+			win.SetInputRegion(ClickThroughInputRegion())
+		} else {
+			win.SetInputRegion(nil)
 		}
 		win.SetOpacity(opacity)
 		applyAcrossSpaces(win, across, configurator)
 		win.Show()
+	}
+
+	if spec.opts.EnableOCRTextOverlay && spec.contentType == domain.ContentTypeImage {
+		go func() {
+			_, _ = m.TriggerPinOCR(context.Background(), pinID)
+		}()
 	}
 
 	m.mu.Lock()
@@ -962,6 +1235,70 @@ func (m *Manager) triggerCopy(pinID string) {
 	m.mu.Unlock()
 
 	m.opts.OnCopy(info, payload)
+}
+
+/**
+ * triggerCopyText 在锁外派发局部划词文本、代码片段或色值格式复制回调；未注入 OnCopyText 时回退 OnCopy。
+ */
+func (m *Manager) triggerCopyText(pinID, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	m.mu.Lock()
+	inst, ok := m.pins[pinID]
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	info := inst.info
+	onCopyText := m.opts.OnCopyText
+	onCopy := m.opts.OnCopy
+	m.mu.Unlock()
+
+	if onCopyText != nil {
+		onCopyText(info, text)
+		return
+	}
+	if onCopy != nil {
+		onCopy(info, []byte(text))
+	}
+}
+
+/**
+ * togglePinOCRAsync 响应图片贴图「划词」按钮或 O 键：已开启划词态时退出，否则异步触发按需离线 OCR。
+ */
+func (m *Manager) togglePinOCRAsync(pinID string) {
+	m.mu.Lock()
+	inst, ok := m.pins[pinID]
+	if !ok || inst.info.ContentType != domain.ContentTypeImage {
+		m.mu.Unlock()
+		return
+	}
+	win := inst.win
+	vs := inst.viewState
+	m.mu.Unlock()
+
+	if vs.OCRSelectMode.Peek() {
+		if win != nil {
+			win.Update(func() {
+				vs.OCRSelectMode.Set(false)
+				vs.OCRSelectedIndices.Set(nil)
+			})
+		}
+		return
+	}
+
+	go func() {
+		_, _ = m.TriggerPinOCR(context.Background(), pinID)
+	}()
+}
+
+func computePinImageHash(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 /**

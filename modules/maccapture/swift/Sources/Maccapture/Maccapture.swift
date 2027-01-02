@@ -279,6 +279,205 @@ final class NativeCapturer: Capturer {
     }
 
     /**
+     * 为目标显示器的局部逻辑选区打开可复用抓帧句柄（面向滚动长截图高频采集）。
+     * 句柄首次抓帧时缓存排除本进程窗口的 SCContentFilter 与局部 sourceRect，
+     * 避免每帧重复全屏抓帧与 SCShareableContent IPC 枚举；调用 close() 即刻释放底层资源。
+     * @param displayID 目标活跃显示器的 DisplayID。
+     * @param region 全局逻辑坐标系下的目标抓帧选区矩形。
+     * @returns 遵循 RegionGrabber 协议的局部抓帧句柄。
+     */
+    func openRegionGrabber(displayID: String, region: ScreenRect) throws -> any RegionGrabber {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MaccaptureError.permissionDenied
+        }
+
+        let trimmedID = displayID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw MaccaptureError.invalidArgument
+        }
+        guard
+            region.x.isFinite,
+            region.y.isFinite,
+            region.width.isFinite,
+            region.height.isFinite,
+            region.width > 0,
+            region.height > 0
+        else {
+            throw MaccaptureError.invalidArgument
+        }
+        guard let numericID = UInt32(trimmedID) else {
+            throw MaccaptureError.displayNotFound
+        }
+
+        let displays = try listDisplays()
+        guard let targetDisplay = displays.first(where: { $0.displayID == trimmedID }) else {
+            throw MaccaptureError.displayNotFound
+        }
+
+        let displayCGRect = Self.cgRect(from: targetDisplay.logicalBounds)
+        let clipped = Self.cgRect(from: region).intersection(displayCGRect)
+        guard !clipped.isNull, clipped.width >= 1.0, clipped.height >= 1.0 else {
+            throw MaccaptureError.invalidArgument
+        }
+
+        let scaleX: Double = targetDisplay.logicalBounds.width > 0
+            ? Double(targetDisplay.pixelWidth) / targetDisplay.logicalBounds.width
+            : max(1.0, targetDisplay.scaleFactor)
+        let scaleY: Double = targetDisplay.logicalBounds.height > 0
+            ? Double(targetDisplay.pixelHeight) / targetDisplay.logicalBounds.height
+            : max(1.0, targetDisplay.scaleFactor)
+
+        let localSourceRect = CGRect(
+            x: clipped.origin.x - displayCGRect.origin.x,
+            y: clipped.origin.y - displayCGRect.origin.y,
+            width: clipped.size.width,
+            height: clipped.size.height
+        )
+        let pixelWidth = max(1, Int(round(Double(clipped.size.width) * scaleX)))
+        let pixelHeight = max(1, Int(round(Double(clipped.size.height) * scaleY)))
+
+        let clippedScreenRect = ScreenRect(
+            x: Double(clipped.origin.x),
+            y: Double(clipped.origin.y),
+            width: Double(clipped.size.width),
+            height: Double(clipped.size.height)
+        )
+
+        return NativeRegionGrabber(
+            targetDisplay: targetDisplay,
+            numericDisplayID: numericID,
+            clippedLogicalRegion: clippedScreenRect,
+            localSourceRect: localSourceRect,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight
+        )
+    }
+
+    /**
+     * 使用 ScreenCaptureKit 独立窗口过滤器捕获单个应用窗口的透明背景图像。
+     * macOS 14.0+ 优先走 SCScreenshotManager，配置 ignoreShadowsSingleWindow = !includeShadow、
+     * shouldBeOpaque = false 与透明背景，完整保留 macOS 原生圆角与柔和外扩投影 Alpha 通道；
+     * macOS 13.x 自动走 SCStream 单窗口回退，若受系统策略限制失败则返回 windowCaptureFallback。
+     * @param windowID 目标 CoreGraphics 窗口 ID。
+     * @param includeShadow 为 true 时保留 macOS 原生窗口软阴影。
+     * @returns 携带非预乘 RGBA 像素缓冲与窗口元数据的 CapturedWindow。
+     */
+    func captureWindowImage(windowID: UInt32, includeShadow: Bool) async throws -> CapturedWindow {
+        try Task.checkCancellation()
+
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MaccaptureError.permissionDenied
+        }
+        guard windowID != 0 else {
+            throw MaccaptureError.invalidArgument
+        }
+
+        let displays = try listDisplays()
+
+        let shareableContent: SCShareableContent
+        do {
+            shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if !CGPreflightScreenCaptureAccess() {
+                throw MaccaptureError.permissionDenied
+            }
+            throw MaccaptureError.windowCaptureFallback
+        }
+
+        try Task.checkCancellation()
+
+        guard let scWindow = shareableContent.windows.first(where: { $0.windowID == CGWindowID(windowID) }) else {
+            throw MaccaptureError.windowNotFound
+        }
+
+        let windowRect = scWindow.frame
+        let dominantDisplayID = Self.dominantDisplayID(for: windowRect, in: displays) ?? (displays.first?.displayID ?? "")
+        let matchedDisplay = displays.first(where: { $0.displayID == dominantDisplayID })
+        var resolvedScale = max(1.0, matchedDisplay?.scaleFactor ?? 1.0)
+
+        let contentFilter = SCContentFilter(desktopIndependentWindow: scWindow)
+        let configuration = SCStreamConfiguration()
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.backgroundColor = CGColor.clear
+
+        let frame: (data: Data, stride: Int, width: Int, height: Int)
+        if #available(macOS 14.0, *) {
+            configuration.ignoreShadowsSingleWindow = !includeShadow
+            configuration.capturesShadowsOnly = false
+            configuration.shouldBeOpaque = false
+
+            let filterScale = Double(contentFilter.pointPixelScale)
+            if filterScale.isFinite && filterScale >= 1.0 {
+                resolvedScale = filterScale
+            }
+            let contentRect = contentFilter.contentRect
+            let logicalW = contentRect.width > 0 ? Double(contentRect.width) : Double(windowRect.width)
+            let logicalH = contentRect.height > 0 ? Double(contentRect.height) : Double(windowRect.height)
+            configuration.width = max(1, Int(round(logicalW * resolvedScale)))
+            configuration.height = max(1, Int(round(logicalH * resolvedScale)))
+            configuration.scalesToFit = true
+
+            let cgImage: CGImage
+            do {
+                cgImage = try await SCScreenshotManager.captureImage(
+                    contentFilter: contentFilter,
+                    configuration: configuration
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if !CGPreflightScreenCaptureAccess() {
+                    throw MaccaptureError.permissionDenied
+                }
+                throw MaccaptureError.windowCaptureFallback
+            }
+            try Task.checkCancellation()
+            frame = try Self.extractNRGBA(from: cgImage)
+        } else {
+            configuration.width = max(1, Int(round(Double(windowRect.width) * resolvedScale)))
+            configuration.height = max(1, Int(round(Double(windowRect.height) * resolvedScale)))
+            configuration.scalesToFit = true
+            do {
+                frame = try await Self.captureSingleFrameWithSCStream(
+                    filter: contentFilter,
+                    configuration: configuration
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if !CGPreflightScreenCaptureAccess() {
+                    throw MaccaptureError.permissionDenied
+                }
+                throw MaccaptureError.windowCaptureFallback
+            }
+            try Task.checkCancellation()
+        }
+
+        return CapturedWindow(
+            windowID: windowID,
+            displayID: dominantDisplayID,
+            windowBounds: ScreenRect(
+                x: Double(windowRect.origin.x),
+                y: Double(windowRect.origin.y),
+                width: Double(windowRect.size.width),
+                height: Double(windowRect.size.height)
+            ),
+            scaleFactor: resolvedScale,
+            imageRGBA: frame.data,
+            stride: frame.stride,
+            width: frame.width,
+            height: frame.height,
+            hasShadow: includeShadow,
+            capturedAt: Date()
+        )
+    }
+
+    /**
      * 枚举屏幕上可见的应用窗口，过滤自身进程、非 0 层级及宽高小于 16pt 的幽灵窗口。
      * 保持 CGWindowList 返回的从前到后层叠顺序，并将过滤结果连续编号为 ZOrder 0..N-1。
      * @param displayID 目标显示器 ID；传空字符串时返回全部活跃显示器上的可见窗口。
@@ -732,7 +931,7 @@ final class NativeCapturer: Capturer {
      * @param cgImage 源 CGImage。
      * @returns (RGBA 数据, 行步长, 宽度, 高度) 四元组。
      */
-    private static func extractNRGBA(from cgImage: CGImage) throws -> (Data, Int, Int, Int) {
+    fileprivate static func extractNRGBA(from cgImage: CGImage) throws -> (Data, Int, Int, Int) {
         let width = cgImage.width
         let height = cgImage.height
         guard width > 0, height > 0 else {
@@ -780,7 +979,7 @@ final class NativeCapturer: Capturer {
      * @param configuration 流输出尺寸与 sRGB 色彩配置。
      * @returns (RGBA 数据, 行步长, 宽度, 高度) 四元组。
      */
-    private static func captureSingleFrameWithSCStream(
+    fileprivate static func captureSingleFrameWithSCStream(
         filter: SCContentFilter,
         configuration: SCStreamConfiguration
     ) async throws -> (Data, Int, Int, Int) {
@@ -1073,6 +1272,185 @@ private final class SingleFrameStreamReceiver: NSObject, SCStreamOutput, SCStrea
         } else {
             finish(with: .failure(MaccaptureError.captureFailed))
         }
+    }
+}
+
+/**
+ * NativeRegionGrabber 实现 RegionGrabber 协议，面向滚动长截图的高频局部区域抓取。
+ * 会话期缓存排除本进程窗口的 SCContentFilter 与局部 sourceRect 配置，
+ * macOS 14.0+ 复用过滤器执行 SCScreenshotManager.captureImage；
+ * macOS 13.x 复用过滤器执行单帧 SCStream 捕获；调用 close() 即刻释放全部缓存引用。
+ */
+private final class NativeRegionGrabber: RegionGrabber, @unchecked Sendable {
+    private let targetDisplay: DisplayInfo
+    private let numericDisplayID: UInt32
+    private let clippedLogicalRegion: ScreenRect
+    private let localSourceRect: CGRect
+    private let pixelWidth: Int
+    private let pixelHeight: Int
+
+    private let lock = NSLock()
+    private var closed = false
+    private var cachedFilter: SCContentFilter?
+    private var cachedConfig: SCStreamConfiguration?
+
+    init(
+        targetDisplay: DisplayInfo,
+        numericDisplayID: UInt32,
+        clippedLogicalRegion: ScreenRect,
+        localSourceRect: CGRect,
+        pixelWidth: Int,
+        pixelHeight: Int
+    ) {
+        self.targetDisplay = targetDisplay
+        self.numericDisplayID = numericDisplayID
+        self.clippedLogicalRegion = clippedLogicalRegion
+        self.localSourceRect = localSourceRect
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+    }
+
+    /**
+     * 抓取当前局部选区的一帧非预乘 RGBA 图像，复用已缓存的 SCContentFilter 与局部 sourceRect。
+     */
+    func grab() async throws -> CapturedDisplay {
+        try Task.checkCancellation()
+        guard CGPreflightScreenCaptureAccess() else {
+            throw MaccaptureError.permissionDenied
+        }
+        guard !isClosed() else {
+            throw MaccaptureError.captureFailed
+        }
+
+        let (filter, config) = try await resolveFilterAndConfig()
+        try Task.checkCancellation()
+        guard !isClosed() else {
+            throw MaccaptureError.captureFailed
+        }
+
+        let frame: (data: Data, stride: Int, width: Int, height: Int)
+        if #available(macOS 14.0, *) {
+            let cgImage: CGImage
+            do {
+                cgImage = try await SCScreenshotManager.captureImage(
+                    contentFilter: filter,
+                    configuration: config
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if !CGPreflightScreenCaptureAccess() {
+                    throw MaccaptureError.permissionDenied
+                }
+                throw MaccaptureError.captureFailed
+            }
+            try Task.checkCancellation()
+            frame = try NativeCapturer.extractNRGBA(from: cgImage)
+        } else {
+            frame = try await NativeCapturer.captureSingleFrameWithSCStream(
+                filter: filter,
+                configuration: config
+            )
+            try Task.checkCancellation()
+        }
+
+        var resolvedDisplay = targetDisplay
+        resolvedDisplay.logicalBounds = clippedLogicalRegion
+        resolvedDisplay.pixelWidth = frame.width
+        resolvedDisplay.pixelHeight = frame.height
+
+        return CapturedDisplay(
+            display: resolvedDisplay,
+            imageRGBA: frame.data,
+            stride: frame.stride,
+            imagePNG: Data(),
+            capturedAt: Date()
+        )
+    }
+
+    /**
+     * 标记句柄已关闭并立即清空缓存的 ScreenCaptureKit 过滤器与配置对象，释放原生引用。
+     */
+    func close() throws {
+        lock.lock()
+        closed = true
+        cachedFilter = nil
+        cachedConfig = nil
+        lock.unlock()
+    }
+
+    private func isClosed() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed
+    }
+
+    /**
+     * 惰性构建并缓存排除本进程窗口的 SCContentFilter 与带局部 sourceRect 的 SCStreamConfiguration。
+     */
+    private func resolveFilterAndConfig() async throws -> (SCContentFilter, SCStreamConfiguration) {
+        lock.lock()
+        if let f = cachedFilter, let c = cachedConfig {
+            lock.unlock()
+            return (f, c)
+        }
+        lock.unlock()
+
+        let shareableContent: SCShareableContent
+        do {
+            shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if !CGPreflightScreenCaptureAccess() {
+                throw MaccaptureError.permissionDenied
+            }
+            throw MaccaptureError.captureFailed
+        }
+
+        try Task.checkCancellation()
+
+        guard let scDisplay = shareableContent.displays.first(where: { $0.displayID == numericDisplayID }) else {
+            throw MaccaptureError.displayNotFound
+        }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownApps = shareableContent.applications.filter { $0.processID == ownPID }
+        let filter: SCContentFilter
+        if !ownApps.isEmpty {
+            filter = SCContentFilter(
+                display: scDisplay,
+                excludingApplications: ownApps,
+                exceptingWindows: []
+            )
+        } else {
+            let ownWindows = shareableContent.windows.filter { $0.owningApplication?.processID == ownPID }
+            filter = SCContentFilter(display: scDisplay, excludingWindows: ownWindows)
+        }
+
+        let config = SCStreamConfiguration()
+        config.sourceRect = localSourceRect
+        config.width = pixelWidth
+        config.height = pixelHeight
+        config.showsCursor = false
+        config.capturesAudio = false
+        config.scalesToFit = true
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+
+        lock.lock()
+        if closed {
+            lock.unlock()
+            throw MaccaptureError.captureFailed
+        }
+        if let existingFilter = cachedFilter, let existingConfig = cachedConfig {
+            lock.unlock()
+            return (existingFilter, existingConfig)
+        }
+        cachedFilter = filter
+        cachedConfig = config
+        lock.unlock()
+        return (filter, config)
     }
 }
 

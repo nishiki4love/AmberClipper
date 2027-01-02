@@ -496,3 +496,151 @@ func TestServiceIteration2CaptureHelpers(t *testing.T) {
 		t.Errorf("期望自定义目录 /Users/demo/Shots，实际为 %q", gotDir)
 	}
 }
+
+/**
+ * TestServiceBatch1BeautifyCollageAndWindowShadow 验证批次 1 新增配置在 settings.Service 层的
+ * 默认初始化、异常边界归一化、持久化与旧版 JSON 仓储向后兼容加载。
+ */
+func TestServiceBatch1BeautifyCollageAndWindowShadow(t *testing.T) {
+	ctx := context.Background()
+	repo := &jsonSettingsRepo{
+		raw: []byte(`{
+			"theme_pack": "amber",
+			"appearance_mode": "system",
+			"panel_opacity": 88
+		}`),
+	}
+
+	svc := NewService(repo)
+	loaded, err := svc.Load(ctx)
+	if err != nil {
+		t.Fatalf("从旧版 JSON 加载批次 1 默认配置失败: %v", err)
+	}
+	if loaded.DefaultWindowShadowCapture || svc.DefaultWindowShadowCapture() {
+		t.Error("旧版 JSON 缺省 DefaultWindowShadowCapture 应为 false")
+	}
+	defBeautify := svc.BeautifySettings()
+	if defBeautify.Enabled || defBeautify.PresetID != domain.BeautifyPresetWarmAmber ||
+		defBeautify.Padding != 32 || defBeautify.CornerRadius != 12 || !defBeautify.ShadowEnabled {
+		t.Errorf("旧版 JSON 缺省 BeautifySettings 不符合预期: %+v", defBeautify)
+	}
+	defCollage := svc.CollageSettings()
+	if defCollage.Mode != domain.CollageModeVertical || defCollage.Spacing != 12 ||
+		defCollage.Padding != 16 || defCollage.Align != domain.CollageAlignCenter ||
+		defCollage.BackgroundHex != "#FAF8F4" {
+		t.Errorf("旧版 JSON 缺省 CollageSettings 不符合预期: %+v", defCollage)
+	}
+
+	// 验证异常参数写入时自动执行边界归一化并落盘。
+	if err := svc.SetDefaultWindowShadowCapture(ctx, true); err != nil {
+		t.Fatalf("SetDefaultWindowShadowCapture 失败: %v", err)
+	}
+	savedBeautify, err := svc.SetBeautifySettings(ctx, domain.BeautifySettings{
+		Enabled:       true,
+		PresetID:      "unknown_preset",
+		Padding:       999,
+		CornerRadius:  -20,
+		ShadowEnabled: false,
+	})
+	if err != nil {
+		t.Fatalf("SetBeautifySettings 失败: %v", err)
+	}
+	if !savedBeautify.Enabled || savedBeautify.PresetID != domain.DefaultBeautifyPresetID ||
+		savedBeautify.Padding != domain.MaxBeautifyPadding ||
+		savedBeautify.CornerRadius != domain.MinBeautifyCornerRadius ||
+		savedBeautify.ShadowEnabled {
+		t.Errorf("BeautifySettings 边界归一化结果异常: %+v", savedBeautify)
+	}
+
+	savedCollage, err := svc.SetCollageSettings(ctx, domain.CollageSettings{
+		Mode:          "bad_mode",
+		Spacing:       -5,
+		Padding:       500,
+		Align:         "bad_align",
+		BackgroundHex: "#202a30",
+	})
+	if err != nil {
+		t.Fatalf("SetCollageSettings 失败: %v", err)
+	}
+	if savedCollage.Mode != domain.DefaultCollageMode ||
+		savedCollage.Spacing != domain.MinCollageSpacing ||
+		savedCollage.Padding != domain.MaxCollagePadding ||
+		savedCollage.Align != domain.DefaultCollageAlign ||
+		savedCollage.BackgroundHex != "#202A30" {
+		t.Errorf("CollageSettings 边界归一化结果异常: %+v", savedCollage)
+	}
+
+	// 重新创建 Service 实例验证 JSON 持久化闭环恢复（含 ShadowEnabled=false）。
+	svc2 := NewService(repo)
+	if _, err := svc2.Load(ctx); err != nil {
+		t.Fatalf("重载批次 1 配置失败: %v", err)
+	}
+	if !svc2.DefaultWindowShadowCapture() {
+		t.Error("重载后 DefaultWindowShadowCapture 应为 true")
+	}
+	if got := svc2.BeautifySettings(); got != savedBeautify {
+		t.Errorf("重载后 BeautifySettings 不一致: got=%+v want=%+v", got, savedBeautify)
+	}
+	if got := svc2.CollageSettings(); got != savedCollage {
+		t.Errorf("重载后 CollageSettings 不一致: got=%+v want=%+v", got, savedCollage)
+	}
+}
+
+/**
+ * TestServiceBatch2TrashAndPasteQueueSettings 验证批次 2 回收站保留小时数与顺序粘贴队列配置的
+ * 默认读取、越界归一化、持久化与旧版 JSON 重载兼容性。
+ */
+func TestServiceBatch2TrashAndPasteQueueSettings(t *testing.T) {
+	ctx := context.Background()
+	repo := &jsonSettingsRepo{
+		raw: []byte(`{"theme_pack":"cool","panel_opacity":84}`),
+	}
+
+	svc := NewService(repo)
+	if _, err := svc.Load(ctx); err != nil {
+		t.Fatalf("加载旧版 JSON 失败: %v", err)
+	}
+	if got := svc.TrashRetentionHours(); got != 24 {
+		t.Fatalf("旧版 JSON 缺省 TrashRetentionHours 应为 24，实际=%d", got)
+	}
+	defPQ := svc.PasteQueueSettings()
+	if defPQ.Order != domain.PasteQueueOrderFIFO || defPQ.SuffixKey != domain.PasteQueueSuffixNone || defPQ.MergeSeparator != "\n" {
+		t.Fatalf("旧版 JSON 缺省 PasteQueueSettings 异常: %+v", defPQ)
+	}
+
+	// 验证越界归一化与持久化。
+	hours, err := svc.SetTrashRetentionHours(ctx, 500)
+	if err != nil {
+		t.Fatalf("SetTrashRetentionHours 失败: %v", err)
+	}
+	if hours != domain.MaxTrashRetentionHours {
+		t.Fatalf("超大保留小时数应钳制为 %d，实际=%d", domain.MaxTrashRetentionHours, hours)
+	}
+
+	savedPQ, err := svc.SetPasteQueueSettings(ctx, domain.PasteQueueSettings{
+		Order:          domain.PasteQueueOrder("invalid"),
+		SuffixKey:      domain.PasteQueueSuffixTab,
+		AutoEnqueue:    true,
+		Paused:         true,
+		MergeSeparator: " | ",
+	})
+	if err != nil {
+		t.Fatalf("SetPasteQueueSettings 失败: %v", err)
+	}
+	if savedPQ.Order != domain.PasteQueueOrderFIFO || savedPQ.SuffixKey != domain.PasteQueueSuffixTab ||
+		!savedPQ.AutoEnqueue || !savedPQ.Paused || savedPQ.MergeSeparator != " | " {
+		t.Fatalf("PasteQueueSettings 归一化保存结果异常: %+v", savedPQ)
+	}
+
+	// 重建 Service 验证 JSON 持久化恢复。
+	svc2 := NewService(repo)
+	if _, err := svc2.Load(ctx); err != nil {
+		t.Fatalf("重载配置失败: %v", err)
+	}
+	if svc2.TrashRetentionHours() != domain.MaxTrashRetentionHours {
+		t.Fatalf("重载后 TrashRetentionHours 不符: %d", svc2.TrashRetentionHours())
+	}
+	if got := svc2.PasteQueueSettings(); got != savedPQ {
+		t.Fatalf("重载后 PasteQueueSettings 不符: got=%+v want=%+v", got, savedPQ)
+	}
+}

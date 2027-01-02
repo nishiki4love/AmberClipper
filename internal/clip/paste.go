@@ -18,15 +18,17 @@ import (
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/locales"
 	"github.com/nishiki4love/AmberClipper/modules/macbridge"
 )
 
 const (
 	/** DefaultPasteDelay 为写入系统剪贴板后模拟 ⌘V 前的默认短暂等待，确保焦点切回目标应用。 */
 	DefaultPasteDelay = 35 * time.Millisecond
-	/** AccessibilityDegradedMessage 为缺少辅助功能权限时平滑降级为“选中即复制”的用户提示文案。 */
-	AccessibilityDegradedMessage = "未授予辅助功能权限，已自动降级为复制到剪贴板，请按 ⌘V 手动粘贴"
 )
+
+/** AccessibilityDegradedMessage 返回缺少辅助功能权限时平滑降级为“选中即复制”的用户提示，取当前语言。 */
+func AccessibilityDegradedMessage() string { return locales.PasteAccessibilityDenied() }
 
 /**
  * PasteAction 表示本次粘贴执行最终落地的动作类型。
@@ -92,6 +94,14 @@ type CleanURLResult struct {
 type SelfWriteRecorder interface {
 	/** MarkSelfWrite 告知监听引擎跳过本次自身回写产生的剪贴板变更。 */
 	MarkSelfWrite(changeCount int64, contentHash string)
+}
+
+/**
+ * SelfWriteGate 是 SelfWriteRecorder 的可选扩展：写入期间暂停采集，避免轮询落在写入与登记之间的空隙。
+ */
+type SelfWriteGate interface {
+	/** BeginSelfWrite 标记自身写入开始，返回的函数在登记完成后调用。 */
+	BeginSelfWrite() func()
 }
 
 /**
@@ -192,11 +202,11 @@ func (e *PasteExecutor) PasteItem(ctx context.Context, item domain.ClipItem, opt
 	}
 
 	usePlainText := e.shouldUsePlainText(opts.ForcePlainText, targetBundleID)
-	contentHash, err := e.writeItemToPasteboard(item, usePlainText, opts.ImagePNGOverride)
-	if err != nil {
+	if err := e.writeAsSelf(func() (string, error) {
+		return e.writeItemToPasteboard(item, usePlainText, opts.ImagePNGOverride)
+	}); err != nil {
 		return PasteResult{}, err
 	}
-	e.recordSelfWrite(contentHash)
 
 	return e.finalizePaste(ctx, wantDirect, canDirectPaste, usePlainText, targetBundleID, opts.PasteDelay)
 }
@@ -228,10 +238,11 @@ func (e *PasteExecutor) PasteLatestPlainText(ctx context.Context) (PasteResult, 
 		targetBundleID = strings.TrimSpace(appInfo.BundleID)
 	}
 
-	if err := e.bridge.WriteText(plain, "", true); err != nil {
+	if err := e.writeAsSelf(func() (string, error) {
+		return ComputeContentHash(domain.ContentTypeText, plain, "", nil, nil), e.bridge.WriteText(plain, "", true)
+	}); err != nil {
 		return PasteResult{}, err
 	}
-	e.recordSelfWrite(ComputeContentHash(domain.ContentTypeText, plain, "", nil, nil))
 
 	wantDirect := e.shouldDirectPaste(false)
 	canDirect := wantDirect && e.bridge.CheckAccessibility()
@@ -347,10 +358,11 @@ func (e *PasteExecutor) PasteImageFileAsImageWithOptions(ctx context.Context, fi
 		}
 	}
 
-	if err := e.bridge.WriteImagePNG(pngBytes); err != nil {
+	if err := e.writeAsSelf(func() (string, error) {
+		return ComputeContentHash(domain.ContentTypeImage, "", "", pngBytes, nil), e.bridge.WriteImagePNG(pngBytes)
+	}); err != nil {
 		return PasteResult{}, err
 	}
-	e.recordSelfWrite(ComputeContentHash(domain.ContentTypeImage, "", "", pngBytes, nil))
 
 	return e.finalizePaste(ctx, wantDirect, canDirect, false, targetBundleID, opts.PasteDelay)
 }
@@ -369,10 +381,11 @@ func (e *PasteExecutor) CopyCleanURL(_ context.Context, rawURL string) (CleanURL
 	if err != nil {
 		return CleanURLResult{}, err
 	}
-	if err := e.bridge.WriteText(cleaned, "", true); err != nil {
+	if err := e.writeAsSelf(func() (string, error) {
+		return ComputeContentHash(domain.ContentTypeLink, cleaned, "", nil, nil), e.bridge.WriteText(cleaned, "", true)
+	}); err != nil {
 		return CleanURLResult{}, err
 	}
-	e.recordSelfWrite(ComputeContentHash(domain.ContentTypeLink, cleaned, "", nil, nil))
 	return CleanURLResult{
 		CleanURL:        cleaned,
 		RemovedTrackers: removed,
@@ -393,10 +406,11 @@ func (e *PasteExecutor) CopyAbsolutePath(_ context.Context, path string) (string
 	if err != nil {
 		return "", err
 	}
-	if err := e.bridge.WriteText(absPath, "", true); err != nil {
+	if err := e.writeAsSelf(func() (string, error) {
+		return ComputeContentHash(domain.ContentTypeText, absPath, "", nil, nil), e.bridge.WriteText(absPath, "", true)
+	}); err != nil {
 		return "", err
 	}
-	e.recordSelfWrite(ComputeContentHash(domain.ContentTypeText, absPath, "", nil, nil))
 	return absPath, nil
 }
 
@@ -520,9 +534,9 @@ func (e *PasteExecutor) finalizePaste(
 	overrideDelay *time.Duration,
 ) (PasteResult, error) {
 	if !wantDirect {
-		msg := "已复制到剪贴板"
+		msg := locales.CommonCopied()
 		if plainText {
-			msg = "已按纯文本复制到剪贴板"
+			msg = locales.PastePlainCopied()
 		}
 		return PasteResult{
 			Action:         PasteActionCopied,
@@ -538,7 +552,7 @@ func (e *PasteExecutor) finalizePaste(
 			PlainText:          plainText,
 			DegradedToCopyOnly: true,
 			DegradedReason:     "accessibility_denied",
-			Message:            AccessibilityDegradedMessage,
+			Message:            AccessibilityDegradedMessage(),
 			TargetBundleID:     targetBundleID,
 		}, nil
 	}
@@ -564,16 +578,16 @@ func (e *PasteExecutor) finalizePaste(
 				PlainText:          plainText,
 				DegradedToCopyOnly: true,
 				DegradedReason:     "accessibility_denied",
-				Message:            AccessibilityDegradedMessage,
+				Message:            AccessibilityDegradedMessage(),
 				TargetBundleID:     targetBundleID,
 			}, nil
 		}
 		return PasteResult{}, err
 	}
 
-	msg := "已直接粘贴"
+	msg := locales.PastePasted()
 	if plainText {
-		msg = "已按纯文本直接粘贴"
+		msg = locales.PastePlainPasted()
 	}
 	return PasteResult{
 		Action:         PasteActionPasted,
@@ -610,14 +624,21 @@ func (e *PasteExecutor) shouldUsePlainText(forcePlainText bool, targetBundleID s
 }
 
 /**
- * recordSelfWrite 将刚刚完成的系统剪贴板写入上报给监听引擎以彻底阻断回环收录。
+ * writeAsSelf 执行一次系统剪贴板写入并向监听引擎登记，彻底阻断回环收录。
+ * @param write 执行写入并返回内容哈希的函数。
  */
-func (e *PasteExecutor) recordSelfWrite(contentHash string) {
-	if e.selfWrite == nil || e.bridge == nil {
-		return
+func (e *PasteExecutor) writeAsSelf(write func() (string, error)) error {
+	if gate, ok := e.selfWrite.(SelfWriteGate); ok {
+		defer gate.BeginSelfWrite()()
 	}
-	cc := e.bridge.PasteboardChangeCount()
-	e.selfWrite.MarkSelfWrite(cc, contentHash)
+	contentHash, err := write()
+	if err != nil {
+		return err
+	}
+	if e.selfWrite != nil {
+		e.selfWrite.MarkSelfWrite(e.bridge.PasteboardChangeCount(), contentHash)
+	}
+	return nil
 }
 
 /**

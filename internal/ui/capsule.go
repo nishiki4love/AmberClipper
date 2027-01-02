@@ -7,6 +7,7 @@
 package ui
 
 import (
+	"math"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -15,14 +16,16 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
  * typeFilterOption 定义二次筛选条中的精简内容类型筛选项。
  */
 type typeFilterOption struct {
-	Type  domain.ContentType
-	Label string
+	Type domain.ContentType
+	/** Label 返回当前语言的选项名称。 */
+	Label func() string
 }
 
 /**
@@ -30,24 +33,25 @@ type typeFilterOption struct {
  */
 type timeFilterOption struct {
 	Range domain.TimeRange
-	Label string
+	/** Label 返回当前语言的选项名称。 */
+	Label func() string
 }
 
 var (
 	capsuleTypeFilters = []typeFilterOption{
-		{Type: "", Label: "全部"},
-		{Type: domain.ContentTypeText, Label: "文本"},
-		{Type: domain.ContentTypeImage, Label: "图片"},
-		{Type: domain.ContentTypeLink, Label: "链接"},
-		{Type: domain.ContentTypeCode, Label: "代码"},
-		{Type: domain.ContentTypeColor, Label: "色值"},
+		{Type: "", Label: locales.PanelFilterAll},
+		{Type: domain.ContentTypeText, Label: locales.PanelFilterText},
+		{Type: domain.ContentTypeImage, Label: locales.PanelFilterImage},
+		{Type: domain.ContentTypeLink, Label: locales.PanelFilterLink},
+		{Type: domain.ContentTypeCode, Label: locales.PanelFilterCode},
+		{Type: domain.ContentTypeColor, Label: locales.PanelFilterColor},
 	}
 
 	capsuleTimeFilters = []timeFilterOption{
-		{Range: domain.TimeRangeAll, Label: "全部时间"},
-		{Range: domain.TimeRangeToday, Label: "今天"},
-		{Range: domain.TimeRangeLast7Days, Label: "近 7 天"},
-		{Range: domain.TimeRangeLast30Days, Label: "近 30 天"},
+		{Range: domain.TimeRangeAll, Label: locales.PanelTimeAll},
+		{Range: domain.TimeRangeToday, Label: locales.PanelTimeToday},
+		{Range: domain.TimeRangeLast7Days, Label: locales.PanelTimeLast7Days},
+		{Range: domain.TimeRangeLast30Days, Label: locales.PanelTimeLast30Days},
 	}
 )
 
@@ -78,7 +82,7 @@ func SearchCapsule(state *PanelState) {
 		Children(func() {
 			// 主胶囊体：默认单行全圆角细胶囊，彻底无边框。
 			ui.Row().
-				Label("搜滤胶囊条").
+				Label(locales.PanelSearchBarLabel).
 				Style(
 					s.Dynamic(func() s.Attr {
 						t := state.Theme.Get()
@@ -102,7 +106,8 @@ func SearchCapsule(state *PanelState) {
 							s.Padding(10, 20),
 							s.Align(s.Center),
 							s.Justify(s.SpaceBetween),
-							s.Gap(16),
+							// 三个区域之间用 10px 间距，把宽度留给分组标签：默认分组都要完整露出，不能停在半个字上。
+							s.Gap(10),
 							s.Wrap(false),
 						)
 					}),
@@ -112,7 +117,7 @@ func SearchCapsule(state *PanelState) {
 					// 左区：18px 单色线性放大镜 SVG + 透明无框搜索输入框 + 等宽 ⌘F 提示。
 					searchBoxArea(state)
 
-					// 中区：纯文字分组切换（间距 16px，无背景框）。
+					// 中区：纯文字分组切换（间距 12px，无背景框）。
 					pinboardSwitcher(state)
 
 					// 右区：28×28 圆形无边框单色线性 SVG 动作图标组。
@@ -138,9 +143,10 @@ func searchBoxArea(state *PanelState) {
 		}).
 		Style(
 			s.Grow(1),
-			s.MinWidth(180),
+			// 刚好容纳完整占位文案，分组再多也不会把它截成半个字。
+			s.MinWidth(242),
 			s.Align(s.Center),
-			s.Gap(10),
+			s.Gap(6),
 		).
 		Children(func() {
 			renderSVGIcon(IconSearch, 18, bindThemeColor(state, func(t theme.Theme) theme.RGBA {
@@ -148,7 +154,7 @@ func searchBoxArea(state *PanelState) {
 			}))
 
 			input := ui.TextInputBase(state.Query).
-				Placeholder("搜索剪贴板、OCR 文本或来源…").
+				Placeholder(locales.PanelSearchPlaceholder).
 				OnChange(func() {
 					state.PageOffset.Set(0)
 					state.SelectedIndex.Set(0)
@@ -159,7 +165,7 @@ func searchBoxArea(state *PanelState) {
 				})
 
 			input.Element.
-				Label("搜索剪贴板").
+				Label(locales.PanelSearchLabel).
 				AutoFocus().
 				Ref(&state.searchInput).
 				Style(
@@ -177,7 +183,7 @@ func searchBoxArea(state *PanelState) {
 			ui.Show(func() bool {
 				return strings.TrimSpace(state.Query.Get()) != ""
 			}, func() {
-				borderlessActionButton(state, "清空", false, func() {
+				borderlessActionButton(state, locales.CommonClear, false, func() {
 					state.Query.Set("")
 					state.PageOffset.Set(0)
 					state.SelectedIndex.Set(0)
@@ -206,22 +212,16 @@ func handleSearchInputKey(state *PanelState, k ui.TextKey) bool {
 	if k.Key == ui.KeyEscape {
 		return state.HandleEscape()
 	}
-	if state.QuickLookOpen.Peek() && !state.QuickLookEditMode.Peek() {
+	if state.canOperateQuickLook() {
 		switch k.Key {
 		case ui.KeySpace:
-			if k.Mods == 0 {
-				state.CloseQuickLook()
-				return true
-			}
+			return k.Mods == 0 && state.handleQuickLookKey()
 		case ui.KeyEnter:
-			if item := state.QuickLookItem.Peek(); item != nil {
-				state.pasteItem(*item, k.Mods&ui.Shift != 0)
-				return true
-			}
+			return state.handlePasteKey(k.Mods&ui.Shift != 0)
 		}
 		return false
 	}
-	if state.HasOpenOverlay() {
+	if !state.CanOperateHistory() {
 		return false
 	}
 
@@ -275,14 +275,10 @@ func handleSearchInputKey(state *PanelState, k ui.TextKey) bool {
  * @returns 已消费返回 true。
  */
 func handleSearchContainerKey(state *PanelState, k ui.KeyEvent) bool {
-	if state.QuickLookOpen.Peek() && !state.QuickLookEditMode.Peek() {
-		if k.Key == ui.KeySpace && k.Mods == 0 {
-			state.CloseQuickLook()
-			return true
-		}
-		return false
+	if state.canOperateQuickLook() {
+		return k.Key == ui.KeySpace && k.Mods == 0 && state.handleQuickLookKey()
 	}
-	if state.HasOpenOverlay() {
+	if !state.CanOperateHistory() {
 		return false
 	}
 	if k.Key == ui.KeySpace && k.Mods == 0 && state.Query.Peek() == "" {
@@ -300,70 +296,196 @@ func handleSearchContainerKey(state *PanelState, k ui.KeyEvent) bool {
 }
 
 /**
- * pinboardSwitcher 渲染胶囊条中区的纯文字分组切换列表（全部历史 + 动态分组）。
- * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底，项间距 16px。
+ * pinboardSwitcher 渲染胶囊条中区的纯文字分组切换列表（全部历史 + 动态分组）与新建、编辑入口。
+ * 激活态仅以字重加粗与主焦点色标示，严禁加边框或彩色胶囊底，项间距 12px。
+ * 分组过多时标签区自身横向滚动，新建与编辑按钮固定在末尾，右侧动作区不受挤压。
  */
 func pinboardSwitcher(state *PanelState) {
 	ui.Row().
 		Style(
 			s.Align(s.Center),
-			s.Shrink(0),
+			s.Gap(2),
 			s.Dynamic(func() s.Attr {
 				if state.LayoutMode.Get() == window.LayoutDrawerList {
-					return s.Of(s.Gap(10), s.Wrap(true))
+					return s.Of(s.Width(s.Fill))
 				}
-				return s.Of(s.Gap(16), s.Wrap(false))
+				return s.Of(s.Shrink(1), s.MinWidth(120))
 			}),
 		).
 		Children(func() {
-			pinboardTabButton(state, 0, "全部历史")
+			scroll := ui.NewScrollState()
+			var tabs ui.Element
+			ui.Row().
+				Label(locales.PanelGroupTabsLabel).
+				Ref(&tabs).
+				TrackScroll(scroll).
+				OnScroll(func(ev ui.ScrollEvent) bool {
+					// 普通鼠标只有纵向滚轮，映射为横向滚动才能看到被截住的分组。
+					if ev.DY == 0 || math.Abs(float64(ev.DY)) <= math.Abs(float64(ev.DX)) || !tabs.Valid() {
+						return false
+					}
+					x := ui.Untrack(scroll.X) + ev.DY
+					tabs.ScrollTo(max(0, min(x, ui.Untrack(scroll.MaxX))), 0)
+					return true
+				}).
+				Style(
+					s.Align(s.Center),
+					s.Shrink(1),
+					s.MinWidth(0),
+					s.Overflow(s.ScrollX),
+					s.Wrap(false),
+					s.Gap(func() float32 {
+						if state.LayoutMode.Get() == window.LayoutDrawerList {
+							return 10
+						}
+						return 12
+					}),
+				).
+				Children(func() {
+					pinboardTabButton(state, 0)
+					ui.For(state.Pinboards, func(b domain.Pinboard) int64 { return b.ID }, func(b domain.Pinboard) {
+						pinboardTabButton(state, b.ID)
+					})
+				})
 
-			ui.For(state.Pinboards, func(b domain.Pinboard) int64 { return b.ID }, func(b domain.Pinboard) {
-				pinboardTabButton(state, b.ID, b.Name)
-			})
+			ui.Row().
+				Style(s.Align(s.Center), s.Shrink(0)).
+				Children(func() {
+					ui.Show(func() bool { return state.ActivePinboardID.Get() > 0 }, func() {
+						borderlessIconButton(state, IconToolBrush, 14, locales.PanelEditCurrentGroup, nil, func() {
+							state.RequestEditPinboard(state.ActivePinboardID.Peek())
+						}).Style(s.Width(24))
+					})
+					borderlessIconButton(state, IconPlus, 15, locales.PanelNewGroup, nil, state.RequestNewPinboard).Style(s.Width(24))
+				})
 		})
 }
 
 /**
- * pinboardTabButton 渲染单个纯文字无边框分组切换项。
+ * pinboardTabButton 渲染单个纯文字无边框分组切换项，boardID 为 0 表示全部历史。
+ * 名称、标记色与锁图标按 ID 从分组列表实时派生，重命名、换色、加锁与解锁都会原地刷新。
+ * 标记色只用于名称前的一枚小色点，私密分组直接作用在锁图标上；文字仍用主题色，不会形成彩色标签堆砌。
+ * 标签同时是卡片拖拽的落点：落在分组上归入该组，落在全部历史上移出分组。
  */
-func pinboardTabButton(state *PanelState, boardID int64, name string) {
+func pinboardTabButton(state *PanelState, boardID int64) {
+	type tabInfo struct {
+		name              string
+		accent            string
+		encrypted, locked bool
+	}
+	info := ui.NewMemo(func() tabInfo {
+		if boardID == 0 {
+			return tabInfo{name: locales.PanelAllHistory()}
+		}
+		b, _ := findPinboard(state.Pinboards.Get(), boardID)
+		return tabInfo{name: b.DisplayName(), accent: b.ColorToken, encrypted: b.IsEncrypted, locked: b.IsEncrypted && !state.UnlockedPinboards.Get()[boardID]}
+	})
 	isActive := ui.NewMemo(func() bool {
 		return state.ActivePinboardID.Get() == boardID
 	})
+	dropping := ui.NewSignal(false)
+	labelColor := func() s.Color {
+		t := state.Theme.Get()
+		if isActive.Get() || dropping.Get() {
+			return t.AccentText.ToStyleColor()
+		}
+		return t.TextSecondary.ToStyleColor()
+	}
 
-	ui.ButtonBase().
-		Label(name).
+	tab := ui.ButtonBase().
+		Label(func() string { return info.Get().name }).
 		OnClick(func() {
 			state.SelectPinboard(boardID)
 		}).
+		ContextMenu(func(m *ui.Menu) {
+			if boardID > 0 {
+				if state.IsPinboardLocked(boardID) {
+					m.Item(locales.PanelUnlockGroup()).OnClick(func() { state.SelectPinboard(boardID) })
+				}
+				m.Item(locales.PanelEditGroup()).OnClick(func() { state.RequestEditPinboard(boardID) })
+			}
+			m.Item(locales.PanelNewGroup()).OnClick(state.RequestNewPinboard)
+		}).
+		OnDrop(func(p clipDragPayload, _ ui.Point) {
+			state.AssignItemsToPinboard(p.items, boardID)
+		}).
+		OnDragOver(func(_ clipDragPayload, over bool) {
+			dropping.Set(over)
+		}).
 		Style(
-			s.Padding(2, 0),
-			s.Radius(6),
+			s.Padding(4, 6),
+			s.Margin(0, -6),
+			s.Radius(8),
+			s.Gap(4),
+			s.Shrink(0),
+			s.Align(s.Center),
 			s.Cursor(s.CursorPointer),
-			s.Background(s.Transparent),
+			s.Background(func() s.Color {
+				if dropping.Get() {
+					return state.Theme.Get().FocusedCardBg.ToStyleColor()
+				}
+				return s.Transparent
+			}),
 		).
 		Children(func() {
-			ui.Text(name).Style(
+			ui.Show(func() bool {
+				_, ok := pinboardAccentColor(info.Get().accent)
+				return ok && !info.Get().encrypted
+			}, func() {
+				ui.Box().
+					Label(func() string { return locales.PanelGroupColorLabel(info.Get().name) }).
+					Style(
+						s.Width(6),
+						s.Height(6),
+						s.Radius(3),
+						s.Shrink(0),
+						s.Background(func() s.Color {
+							color, _ := pinboardAccentColor(info.Get().accent)
+							return color.ToStyleColor()
+						}),
+					)
+			})
+			ui.Show(func() bool { return info.Get().encrypted }, func() {
+				ui.Icon(func() *ui.SVG {
+					if info.Get().locked {
+						return IconLock
+					}
+					return IconUnlock
+				}).Style(
+					s.Width(12),
+					s.Height(12),
+					s.Shrink(0),
+					s.TextColor(func() s.Color {
+						if color, ok := pinboardAccentColor(info.Get().accent); ok {
+							return color.ToStyleColor()
+						}
+						return labelColor()
+					}),
+				)
+			})
+			ui.Text(func() string { return info.Get().name }).Style(
 				sansFontAttr(),
+				s.MaxWidth(132),
 				s.FontSize(12),
 				s.SingleLine(true),
+				s.Ellipsis("…"),
 				s.FontWeight(func() s.Weight {
 					if isActive.Get() {
 						return s.Semibold
 					}
 					return s.Regular
 				}),
-				s.TextColor(func() s.Color {
-					t := state.Theme.Get()
-					if isActive.Get() {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
+				s.TextColor(labelColor),
 				s.Hover(s.TextColor(s.Palette.Text)),
 			)
 		})
+
+	// 用 ⌘[ ⌘] 切到可视范围外的分组时，把激活标签滚入视野。
+	ui.Watch(isActive.Get, func(active, _ bool) {
+		if active {
+			tab.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+		}
+	})
 }
 
 /**
@@ -375,38 +497,39 @@ func capsuleQuickActions(state *PanelState) {
 		Style(
 			s.Align(s.Center),
 			s.Shrink(0),
-			s.Gap(4),
+			// 按钮自带 28px 点击区，图标之间已有足够留白，不再叠加间距。
+			s.Gap(0),
 		).
 		Children(func() {
-			borderlessIconButton(state, IconCropFree, 17, "区域截图", nil, func() {
+			borderlessIconButton(state, IconCropFree, 17, locales.PanelCaptureArea, nil, func() {
 				if state.Actions.OnTriggerScreenshot != nil {
 					state.Actions.OnTriggerScreenshot()
 					return
 				}
-				state.ShowToast("区域截图（⌘⇧A）")
+				state.ShowToast(locales.PanelCaptureAreaHint())
 			})
 
-			borderlessIconButton(state, IconUnfoldMore, 17, "长截图", nil, func() {
+			borderlessIconButton(state, IconUnfoldMore, 17, locales.PanelScrollingCapture, nil, func() {
 				if state.Actions.OnTriggerScrollCapture != nil {
 					state.Actions.OnTriggerScrollCapture()
 					return
 				}
-				state.ShowToast("滚动长截图（⌥C）")
+				state.ShowToast(locales.PanelScrollingCaptureHint())
 			})
 
-			borderlessIconButton(state, IconBlurOn, 17, "安全模糊", func() bool {
+			borderlessIconButton(state, IconBlurOn, 17, locales.PanelPrivacyBlur, func() bool {
 				return state.SafeBlurEnabled.Get()
 			}, func() {
 				state.ToggleSafeBlur()
 			})
 
-			borderlessIconButton(state, IconFilter, 16, "筛选条件", func() bool {
+			borderlessIconButton(state, IconFilter, 16, locales.PanelFilters, func() bool {
 				return state.IsFilterBarVisibleReactive()
 			}, func() {
 				state.ToggleFilterBar()
 			})
 
-			borderlessIconButton(state, IconSettings, 16, "偏好设置", func() bool {
+			borderlessIconButton(state, IconSettings, 16, locales.PanelPreferences, func() bool {
 				return state.SettingsOpen.Get()
 			}, func() {
 				if state.SettingsOpen.Peek() {
@@ -424,7 +547,7 @@ func capsuleQuickActions(state *PanelState) {
  */
 func filterBarTray(state *PanelState) {
 	ui.Row().
-		Label("二级筛选条").
+		Label(locales.PanelFilterBarLabel).
 		Style(
 			s.Dynamic(func() s.Attr {
 				t := state.Theme.Get()
@@ -498,11 +621,11 @@ func filterBarTray(state *PanelState) {
 				ui.Row().
 					Style(s.Align(s.Center), s.Gap(4)).
 					Children(func() {
-						borderlessActionButton(state, "定位到完整历史", true, func() {
+						borderlessActionButton(state, locales.PanelLocateInHistory, true, func() {
 							state.LocateSelectedInHistory()
 						})
 						metaDot(state)
-						borderlessActionButton(state, "重置筛选", false, func() {
+						borderlessActionButton(state, locales.PanelResetFilters, false, func() {
 							state.ClearSearchAndFilters()
 						})
 					})
@@ -513,7 +636,7 @@ func filterBarTray(state *PanelState) {
 /**
  * filterTextButton 渲染无边框纯文字筛选切换项。
  */
-func filterTextButton(state *PanelState, label string, active *ui.Memo[bool], onClick func()) {
+func filterTextButton[V ui.StringValue](state *PanelState, label V, active *ui.Memo[bool], onClick func()) {
 	ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).

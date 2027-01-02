@@ -1,0 +1,2 @@
+/* 局域网权限弹窗中的用途说明，与 mygo.json 中的默认值一致。 */
+"NSLocalNetworkUsageDescription" = "Used only after you turn on local network sync, to find your other devices on the same network and send data to them directly, encrypted, without any server.";

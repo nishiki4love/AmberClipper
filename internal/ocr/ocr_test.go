@@ -591,3 +591,48 @@ func TestAnalyzeImageConcurrencyErrorsAndCancellation(t *testing.T) {
 		}
 	})
 }
+
+/** overwritingRecognizer 在识别途中执行 during，模拟用户此时覆盖了原图。 */
+type overwritingRecognizer struct {
+	macvision.Recognizer
+	during func()
+}
+
+func (r overwritingRecognizer) RecognizeText(ctx context.Context, data []byte, languages []string) (macvision.RecognizeResult, error) {
+	r.during()
+	return r.Recognizer.RecognizeText(ctx, data, languages)
+}
+
+/**
+ * TestStaleRecognitionIsNotWrittenBack 验证识别期间图片已被打码覆盖时，旧结果不写回，被遮住的文字不会重新可搜；
+ * 结果仍返回给界面，不视为失败。
+ */
+func TestStaleRecognitionIsNotWrittenBack(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	item := domain.ClipItem{ContentType: domain.ContentTypeImage, Title: "截图", ContentHash: "before-redaction"}
+	if err := store.Clips().Create(ctx, &item); err != nil {
+		t.Fatal(err)
+	}
+	fake := macvision.NewFakeRecognizer()
+	fake.SetTextBlocks([]macvision.TextBlock{{Text: "被遮住的卡号", Confidence: 0.9}})
+	svc := NewService(Options{Repo: store.Clips(), Recognizer: overwritingRecognizer{fake, func() {
+		redacted := item
+		redacted.ContentHash = "after-redaction"
+		if err := store.Clips().Update(ctx, &redacted); err != nil {
+			t.Error(err)
+		}
+	}}})
+	res, err := svc.AnalyzeClipItem(ctx, item, AnalyzeOptions{ImageBytes: []byte("png")})
+	if err != nil || res.UpdatedClipID != 0 || !strings.Contains(res.OCR.FullText, "被遮住的卡号") {
+		t.Fatalf("结果应返回但不写回: updated=%d text=%q err=%v", res.UpdatedClipID, res.OCR.FullText, err)
+	}
+	row, err := store.Clips().GetByID(ctx, item.ID)
+	if err != nil || row.OCRText != "" {
+		t.Fatalf("旧识别文字不应写回: %q %v", row.OCRText, err)
+	}
+}

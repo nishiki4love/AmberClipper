@@ -866,8 +866,11 @@ func TestShortcutManagerDefaultsAndConflicts(t *testing.T) {
 		ActionPanelToggle: func() { toggleHits++ },
 	})
 
-	if len(results) != 10 {
-		t.Fatalf("Product.md 7.1 默认全局快捷键应为 10 项，实际 %d", len(results))
+	if len(results) != 11 {
+		t.Fatalf("默认全局快捷键应为 11 项（含贴图鼠标穿透解绑热键），实际 %d", len(results))
+	}
+	if _, ok := backend.registered[normalizeAccelerator("Cmd+Alt+Shift+P")]; !ok {
+		t.Fatalf("贴图鼠标穿透解绑热键 Cmd+Alt+Shift+P 未成功注册")
 	}
 
 	conflicts := sm.Conflicts()
@@ -903,8 +906,8 @@ func TestShortcutManagerDefaultsAndConflicts(t *testing.T) {
 	// 解除外部占用后一键恢复默认，确认原回调仍被保留。
 	delete(backend.external, normalizeAccelerator("Alt+C"))
 	resetResults := sm.ResetDefaults()
-	if len(resetResults) != 10 || len(sm.Conflicts()) != 0 {
-		t.Fatalf("恢复默认快捷键失败：conflicts=%#v", sm.Conflicts())
+	if len(resetResults) != 11 || len(sm.Conflicts()) != 0 {
+		t.Fatalf("恢复默认快捷键失败：len=%d conflicts=%#v", len(resetResults), sm.Conflicts())
 	}
 	backend.registered[normalizeAccelerator("Cmd+Shift+V")]()
 	if toggleHits != 2 {

@@ -18,8 +18,10 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,17 +31,24 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nishiki4love/AmberClipper/internal/appinfo"
 	"github.com/nishiki4love/AmberClipper/internal/capture"
 	"github.com/nishiki4love/AmberClipper/internal/clip"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
+	"github.com/nishiki4love/AmberClipper/internal/migration"
 	"github.com/nishiki4love/AmberClipper/internal/ocr"
 	"github.com/nishiki4love/AmberClipper/internal/pin"
 	"github.com/nishiki4love/AmberClipper/internal/privacy"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/internal/smartrule"
 	"github.com/nishiki4love/AmberClipper/internal/storage"
+	"github.com/nishiki4love/AmberClipper/internal/syncengine"
+	"github.com/nishiki4love/AmberClipper/internal/textlab"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	amberui "github.com/nishiki4love/AmberClipper/internal/ui"
+	"github.com/nishiki4love/AmberClipper/internal/vault"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
 	"github.com/nishiki4love/AmberClipper/modules/macbridge"
 	"github.com/nishiki4love/AmberClipper/modules/maccapture"
 	"github.com/nishiki4love/AmberClipper/modules/macvision"
@@ -56,8 +65,12 @@ var errOverlayHandedOff = errors.New("amberclipper: capture overlay handed off")
  * 默认值面向 macOS 真实运行环境，同时允许端到端集成测试替换数据目录、原生模块、对话框、窗口工厂与时钟。
  */
 type amberAppOptions struct {
-	/** DataDir 为本地资料库根目录；为空时自动采用 storage.DefaultDataDir()。 */
+	/** DataDir 为本地资料库根目录，给出后直接使用而不读取引导文件；为空时按引导文件定位。 */
 	DataDir string
+	/** BootstrapDir 为存放引导文件与设备身份的固定目录；为空时依次采用 DataDir 与 storage.DefaultDataDir()。 */
+	BootstrapDir string
+	/** UseDefaultLibrary 表示原资料库不可用时，用户选择本次运行改用默认位置的另一份资料库。引导文件保持不变。 */
+	UseDefaultLibrary bool
 	/** Bridge 为 macOS 原生桥接实现；为空时调用 macbridge.NewBridge()。 */
 	Bridge macbridge.Bridge
 	/** Capturer 为 macOS 原生屏幕捕获器；为空时调用 maccapture.NewCapturer()。 */
@@ -76,6 +89,8 @@ type amberAppOptions struct {
 	PollInterval time.Duration
 	/** ExpiryInterval 为敏感凭证后台销毁检查间隔，非正值时使用 privacy.DefaultExpiryCheckInterval。 */
 	ExpiryInterval time.Duration
+	/** TrashCheckInterval 为 24 小时回收站后台物理清理检查间隔，非正值时使用 privacy.DefaultTrashCheckInterval。 */
+	TrashCheckInterval time.Duration
 	/** CountdownTickInterval 为延时截图倒计时单步间隔，非正值时默认 1 秒（测试可注入短周期）。 */
 	CountdownTickInterval time.Duration
 	/** DisablePasteDelay 为 true 时跳过模拟粘贴前延迟，用于高速确定性集成测试。 */
@@ -94,6 +109,54 @@ type amberAppOptions struct {
 	TrayFactory window.TrayFactory
 	/** ShortcutBackend 为可选的全局快捷键后端，留空使用默认 mygo.GlobalShortcut。 */
 	ShortcutBackend window.ShortcutBackend
+	/** SystemAppearance 为系统深浅色来源，留空使用 mygo.Theme；后者依赖应用主循环，测试须注入替身。 */
+	SystemAppearance systemAppearance
+	/** VaultKDF 为私密分组与同步口令的 Argon2id 参数，零值字段使用生产默认值（测试可注入低成本参数）。 */
+	VaultKDF vault.KDFParams
+	/** VaultLockCheckInterval 为私密分组空闲锁定的巡检间隔，非正值时使用 vault 默认值。 */
+	VaultLockCheckInterval time.Duration
+	/** ModelCatalog 为本地增强 OCR 模型清单，留空使用 ocr.DefaultModelCatalog()。 */
+	ModelCatalog []ocr.ModelSpec
+	/** ModelHTTPClient 为模型下载客户端，只在用户点击下载后使用；留空使用默认客户端。 */
+	ModelHTTPClient *http.Client
+	/** ONNXSession 为增强识别的底层推理会话，留空使用本机 ONNX Runtime 动态库。 */
+	ONNXSession ocr.ONNXSession
+	/** OpenMigrationDirDialog 为选择资料库新位置的目录选择器，留空使用系统面板。 */
+	OpenMigrationDirDialog func() (string, error)
+	/** OnMigrationProgress 在迁移协程内同步接收进度，供测试在指定阶段暂停或取消。 */
+	OnMigrationProgress func(migration.Progress)
+	/** Relaunch 重新启动应用，留空使用 mygo.App.Relaunch。 */
+	Relaunch func()
+	/** SyncSecrets 为同步凭证存储，留空使用系统钥匙串。 */
+	SyncSecrets syncengine.SecretStore
+	/** SyncHTTPTransport 为 WebDAV 传输层，留空使用引擎默认值。 */
+	SyncHTTPTransport http.RoundTripper
+	/** SyncNetwork 为局域网访问，留空使用本机网络。 */
+	SyncNetwork syncengine.Network
+	/** SyncRetryBackoff 为网络恢复后的重试间隔，留空使用默认值。 */
+	SyncRetryBackoff []time.Duration
+	/** NetworkFingerprint 概括本机当前网络地址，用于发现网络变化，留空读取系统接口列表。 */
+	NetworkFingerprint func() string
+	/** LibraryProbeInterval 为资料库断开期间探测是否恢复的间隔，非正值时使用默认值。 */
+	LibraryProbeInterval time.Duration
+	/** NetworkCheckInterval 为核对网络地址的间隔，非正值时使用默认值。 */
+	NetworkCheckInterval time.Duration
+	/** PowerEvents 为系统唤醒与锁屏事件，留空使用 mygo.Power。 */
+	PowerEvents powerEvents
+	/** ApplyLanguage 在启动与语言切换时接收界面语言。留空时不改变语言，只有 main 接入框架，避免测试写入本机设置。 */
+	ApplyLanguage func(domain.InterfaceLanguage)
+	/** OnLocaleChanged 订阅界面语言变化，回调在界面线程执行；留空时不订阅。 */
+	OnLocaleChanged func(fn func(locale string)) (off func())
+}
+
+/**
+ * systemAppearance 抽象系统深浅色的读取与变更订阅。
+ */
+type systemAppearance interface {
+	/** IsDark 返回系统当前是否为深色外观。 */
+	IsDark() bool
+	/** OnUpdated 订阅外观变化，返回取消订阅函数。 */
+	OnUpdated(fn func()) (off func())
 }
 
 /**
@@ -104,43 +167,80 @@ type amberApp struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	opts           amberAppOptions
-	dataDir        string
+	opts amberAppOptions
+	/** bootstrapDir 为固定的引导目录。资料库目录会随迁移变化，一律通过 store.BaseDir() 读取。 */
+	bootstrapDir   string
 	clock          func() time.Time
 	store          *storage.Store
 	settingsSvc    *settings.Service
 	bridge         macbridge.Bridge
 	capturer       maccapture.Capturer
-	recognizer     macvision.Recognizer
 	guard          *privacy.Guard
 	expiry         *privacy.ExpiryScheduler
+	trashSched     *privacy.TrashScheduler
 	monitor        *clip.Monitor
 	paster         *clip.PasteExecutor
+	queueSvc       *clip.QueueService
 	textRasterizer capture.TextRasterizer
 	captureSvc     *capture.Service
 	pinMgr         *pin.Manager
 	ocrSvc         *ocr.Service
+	smartRules     *smartrule.Engine
+	vaultSvc       *vault.VaultService
+	shareGuard     *privacy.ScreenShareGuard
+	modelMgr       *ocr.ModelManager
+	onnxSession    *ocr.ManagedONNXSession
+	ocrRouter      *ocr.RouterRecognizer
+	batch3         batch3Runtime
+	contextLinker  *clip.ContextLinker
+	migration      migrationRuntime
+	sync           syncRuntime
 	state          *amberui.PanelState
 	secondaryTheme *ui.Signal[theme.Theme]
 
 	captureOverlayCtrl *window.CaptureOverlayController
+	scrollOverlayCtrl  *window.ScrollCaptureOverlayController
 	countdownCtrl      *window.CountdownOverlayController
+	queueCapsuleCtrl   *window.QueueCapsuleController
+	queueCapsuleState  *amberui.QueueCapsuleState
 
-	systemDark atomic.Bool
-	ocrReqSeq  atomic.Uint64
-	bgWG       sync.WaitGroup
+	systemDark      atomic.Bool
+	ocrReqSeq       atomic.Uint64
+	autoRedactSeq   atomic.Uint64
+	windowShadowSeq atomic.Uint64
+	bgWG            sync.WaitGroup
 
-	mu                    sync.Mutex
-	panelCtrl             *window.PanelController
-	trayMgr               *window.TrayManager
-	shortcutMgr           *window.ShortcutManager
-	prefsWin              *mygo.Window
-	ocrWin                window.NativeWindow
-	ocrState              *amberui.OCRWindowState
-	ocrWinCleanups        []func()
-	editorWin             window.NativeWindow
-	editorState           *amberui.CaptureOverlayState
-	editorWinCleanups     []func()
+	mu          sync.Mutex
+	panelCtrl   *window.PanelController
+	trayMgr     *window.TrayManager
+	shortcutMgr *window.ShortcutManager
+	/** panelHolds 为正在打开的系统面板数量，大于 0 时主面板失焦不隐藏。 */
+	panelHolds          int
+	prefsWin            window.NativeWindow
+	ocrWin              window.NativeWindow
+	ocrState            *amberui.OCRWindowState
+	ocrItemID           int64
+	ocrWinCleanups      []func()
+	editorWin           window.NativeWindow
+	editorState         *amberui.CaptureOverlayState
+	editorItemID        int64
+	editorWinCleanups   []func()
+	viewerWin           window.NativeWindow
+	viewerState         *amberui.ImageViewerState
+	viewerWinCleanups   []func()
+	workshopWin         window.NativeWindow
+	workshopState       *amberui.TextWorkshopState
+	workshopWinCleanups []func()
+	/** workshopBase 为文本工坊打开时的条目，写回前据此核对，仅界面线程访问。 */
+	workshopBase domain.ClipItem
+	/** outage 记录资料库中途断开的情况。 */
+	outage libraryOutage
+	/** pinBases 按贴图标识记录所展示图片的内容哈希。 */
+	pinBases              map[string]string
+	scrollSession         *capture.ScrollSession
+	scrollUIState         *amberui.ScrollCaptureUIState
+	scrollDisplay         maccapture.DisplayInfo
+	scrollSelection       domain.Rect
 	activeOverlayState    *amberui.CaptureOverlayState
 	activeCountdownState  *amberui.CountdownOverlayState
 	countdownCancel       context.CancelFunc
@@ -149,6 +249,12 @@ type amberApp struct {
 	prevSettings          domain.AppSettings
 	cleanups              []func()
 	closed                bool
+	/** languageRefreshers 为语言切换后需要重新设置的视图外文案，持有 mu 时访问。 */
+	languageRefreshers map[*func()]struct{}
+	/** liveTexts 与 settingsError 为停留在界面上、需要跟随语言切换的文案，queueItems 为胶囊正在展示的队列，仅界面线程访问。 */
+	liveTexts     map[*ui.Signal[string]]liveText
+	settingsError liveText
+	queueItems    []domain.PasteQueueItem
 }
 
 /**
@@ -162,13 +268,10 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		clock = time.Now
 	}
 
-	dataDir := strings.TrimSpace(opts.DataDir)
-	if dataDir == "" {
-		resolvedDir, err := storage.DefaultDataDir()
-		if err != nil {
-			return nil, fmt.Errorf("amberclipper: 解析默认数据目录失败: %w", err)
-		}
-		dataDir = resolvedDir
+	// 位置不可用时在这里返回，绝不能继续执行 Open：它会在原位置之外新建一份空库。
+	dataDir, bootstrapDir, err := resolveLibraryDirs(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	store, err := storage.Open(dataDir)
@@ -223,14 +326,19 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		ctx:          ctx,
 		cancel:       cancel,
 		opts:         opts,
-		dataDir:      dataDir,
+		bootstrapDir: bootstrapDir,
 		clock:        clock,
 		store:        store,
 		settingsSvc:  settingsSvc,
 		bridge:       bridge,
 		capturer:     capturer,
-		recognizer:   recognizer,
 		prevSettings: initialCfg.Clone(),
+	}
+	app.contextLinker = clip.NewContextLinker(store.Clips())
+	if err := errors.Join(app.initStorageMigration(), app.initSync()); err != nil {
+		cancel()
+		_ = store.Close()
+		return nil, err
 	}
 
 	mediaSaver := func(_ context.Context, pngData []byte, _ string) (clip.SavedMedia, error) {
@@ -255,16 +363,39 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		Clock:         clock,
 		OnPurged: func(res domain.CleanupResult) {
 			app.postToUI(func() {
-				app.reloadAllData()
+				app.reloadAfterBackgroundChange()
 				if res.Count > 0 {
-					app.state.ShowToast(fmt.Sprintf("已自动销毁 %d 条到期敏感凭证", res.Count))
+					app.state.ShowToast(locales.AppSecretsPurged(int(res.Count)))
 				}
 			})
 		},
 		OnError: func(err error) {
 			log.Printf("amberclipper: 敏感凭证销毁调度失败: %v", err)
+			app.noteLibraryError(err, false)
 		},
 	})
+
+	app.trashSched = privacy.NewTrashScheduler(privacy.TrashSchedulerOptions{
+		Repo:          store.Clips(),
+		Settings:      settingsSvc,
+		CheckInterval: opts.TrashCheckInterval,
+		Clock:         clock,
+		OnPurged: func(count int64) {
+			app.postToUI(func() {
+				app.reloadAfterBackgroundChange()
+				if count > 0 {
+					app.state.ShowToast(locales.AppTrashPurged(int(count)))
+				}
+			})
+		},
+		OnError: func(err error) {
+			log.Printf("amberclipper: 24 小时回收站自动清理异常: %v", err)
+			app.noteLibraryError(err, false)
+		},
+	})
+
+	// 装配智能分组引擎、私密分组服务、会议录屏守卫与 OCR 引擎路由。
+	app.initBatch3Services(recognizer)
 
 	app.monitor = clip.NewMonitor(clip.MonitorOptions{
 		Bridge:       bridge,
@@ -274,9 +405,16 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		PollInterval: opts.PollInterval,
 		Clock:        clock,
 		MediaSaver:   mediaSaver,
+		SmartRules:   app.smartRules,
 		OnItem:       app.handleClipboardItemCaptured,
+		OnItemCaptured: func(item domain.ClipItem) {
+			if app.queueSvc != nil {
+				_, _ = app.queueSvc.HandleAutoEnqueue(app.ctx, item)
+			}
+		},
 		OnError: func(err error) {
 			log.Printf("amberclipper: 剪贴板监听异常: %v", err)
+			app.noteLibraryError(err, true)
 		},
 	})
 
@@ -289,11 +427,25 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		DisablePasteDelay:  opts.DisablePasteDelay,
 	})
 
+	app.queueSvc = clip.NewQueueService(clip.QueueServiceOptions{
+		Repo:               store.Queue(),
+		Paster:             app.paster,
+		Bridge:             bridge,
+		Settings:           settingsSvc,
+		Clock:              clock,
+		DisableSuffixDelay: opts.DisablePasteDelay,
+	})
+
 	// 装配截图、标注与取色领域服务。
 	app.textRasterizer = capture.NewCapturerTextRasterizer(capturer)
 	saveDialog := opts.SaveDialog
 	if saveDialog == nil {
 		saveDialog = defaultSaveDialog
+	}
+	pickSavePath := saveDialog
+	saveDialog = func(ctx context.Context, dir, name string, format domain.ImageFormat) (string, error) {
+		defer app.holdPanel()()
+		return pickSavePath(ctx, dir, name, format)
 	}
 	app.captureSvc = capture.NewService(capture.ServiceOptions{
 		Capturer:       capturer,
@@ -327,29 +479,33 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		TickInterval: opts.CountdownTickInterval,
 	})
 
-	// 装配桌面悬浮贴图管理器。
+	// 装配系统原生离线 Vision OCR 与二维码解析服务。
+	app.ocrSvc = ocr.NewService(ocr.Options{
+		Recognizer:  app.ocrRouter,
+		Repo:        store.Clips(),
+		QRURLOpener: bridge.OpenURL,
+	})
+
+	// 装配桌面悬浮贴图管理器（注入离线 OCR 划词服务与文本复制回调）。
 	pinAcross := initialCfg.PinAcrossSpaces
 	app.pinMgr = pin.NewManager(pin.Options{
 		DefaultAcrossSpaces: &pinAcross,
 		SpacesConfigurator:  capturer.ConfigurePinWindowSpaces,
 		ThemeProvider:       app.currentTheme,
 		WindowFactory:       opts.PinWindowFactory,
+		OCRService:          app.ocrSvc,
 		OnEdit: func(info domain.PinWindowInfo, pngData []byte) {
 			app.openPinSecondaryEditor(info, pngData)
 		},
 		OnCopy: func(info domain.PinWindowInfo, pngData []byte) {
 			app.handlePinCopy(info, pngData)
 		},
+		OnCopyText: func(info domain.PinWindowInfo, text string) {
+			app.handlePinCopyText(info, text)
+		},
 	})
 
-	// 装配系统原生离线 Vision OCR 与二维码解析服务。
-	app.ocrSvc = ocr.NewService(ocr.Options{
-		Recognizer:  recognizer,
-		Repo:        store.Clips(),
-		QRURLOpener: bridge.OpenURL,
-	})
-
-	// 装配多屏全屏捕获叠加窗与延时倒计时胶囊小窗控制器。
+	// 装配多屏全屏捕获叠加窗、滚动长截图叠加窗与延时倒计时胶囊小窗控制器。
 	overlayFactory := app.resolveOverlayWindowFactory()
 	app.captureOverlayCtrl = window.NewCaptureOverlayController(window.CaptureOverlayOptions{
 		WindowFactory:   overlayFactory,
@@ -358,6 +514,13 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 			app.mu.Lock()
 			app.activeOverlayState = nil
 			app.mu.Unlock()
+		},
+	})
+	app.scrollOverlayCtrl = window.NewScrollCaptureOverlayController(window.ScrollCaptureOverlayOptions{
+		WindowFactory:   overlayFactory,
+		OverlayPromoter: capturer.PromoteOverlayWindow,
+		OnClosed: func() {
+			app.cleanupScrollCaptureState()
 		},
 	})
 	app.countdownCtrl = window.NewCountdownOverlayController(window.CountdownOverlayOptions{
@@ -370,16 +533,29 @@ func newAmberApp(opts amberAppOptions) (*amberApp, error) {
 		},
 	})
 
-	app.state = amberui.NewPanelState(settingsSvc, app.buildUIActions())
+	actions := app.buildUIActions()
+	guardUIActions(reflect.ValueOf(&actions).Elem(), app.migrating)
+	app.state = amberui.NewPanelState(settingsSvc, actions)
 	app.state.Now.Set(clock())
+	app.state.StorageMigration.SetLocation(store.BaseDir(), bootstrapDir)
+	if app.migration.temporary {
+		app.state.Sync.SetUnavailable(locales.AppTemporarySync())
+		app.followText(app.state.Sync.Unavailable, locales.AppTemporarySync)
+	}
+	app.addCleanup(app.onLanguageChanged(app.refreshLiveTexts))
 	app.secondaryTheme = ui.NewSignal(app.currentTheme())
+
+	// 装配边缘悬浮顺序粘贴队列胶囊并订阅队列状态同步。
+	app.initQueueCapsule()
 
 	// 订阅设置变更以统一同步窗口、托盘、贴图跨空间、主题、开机自启与保留策略副作用。
 	unsubSettings := settingsSvc.Subscribe(app.handleSettingsChanged)
 	app.addCleanup(unsubSettings)
 
-	// 首次同步加载分组、高频来源与首页历史数据。
+	// 首次同步加载分组、高频来源、首页历史、回收站计数与持久化顺序队列。
 	app.reloadAllData()
+	app.syncInitialQueueSnapshot(false)
+	app.syncOCRModelCard()
 
 	return app, nil
 }
@@ -392,7 +568,11 @@ func (a *amberApp) startRuntime() {
 	window.ConfigureMenuBarApp()
 
 	// 2. 初始化并订阅 macOS 系统深浅色外观变更，同步刷新主面板、贴图与二级浮窗主题。
-	initialDark := mygo.Theme.IsDark()
+	appearance := a.opts.SystemAppearance
+	if appearance == nil {
+		appearance = mygo.Theme
+	}
+	initialDark := appearance.IsDark()
 	a.systemDark.Store(initialDark)
 	a.state.SetSystemDark(initialDark)
 	initialTheme := a.currentTheme()
@@ -400,48 +580,25 @@ func (a *amberApp) startRuntime() {
 	a.pinMgr.RefreshTheme(initialTheme)
 
 	cfg := a.settingsSvc.Current()
-	initialSnap := geometryToDockSnapshot(cfg)
-	contentProtection := cfg.SafeBlurEnabled
 
-	panelCtrl := window.NewPanelController(window.PanelOptions{
-		Title:             "AmberClipper",
-		Content:           ui.View(amberui.PanelView(a.state)),
-		Vibrancy:          vibrancyForTheme(initialTheme.Dark),
-		CornerRadius:      window.DefaultPanelCornerRadius,
-		ContentProtection: &contentProtection,
-		Opacity:           float64(cfg.PanelOpacity) / 100.0,
-		InitialSnapshot:   initialSnap,
-		WindowFactory:     a.opts.WindowFactory,
-		ScreenProvider:    a.opts.ScreenProvider,
-		OnStateChange:     a.handlePanelDockStateChange,
-		OnSnapPreview:     a.handlePanelSnapPreview,
-		OnVisibilityChange: func(visible bool) {
-			a.postToUI(func() {
-				if visible {
-					a.state.Now.Set(a.clock())
-					a.reloadAllData()
-					a.state.FocusSearch()
-				} else {
-					a.state.ClearRevealedSecrets()
-					a.state.QuickLookEditMode.Set(false)
-				}
-			})
-		},
-	})
-	panelCtrl.SetAutoSnapEnabled(cfg.EdgeSnapEnabled)
-	panelCtrl.WarmUp()
+	// 先确定界面语言，此后创建的窗口、托盘与提示直接使用正确的文案。
+	if a.opts.OnLocaleChanged != nil {
+		a.addCleanup(a.opts.OnLocaleChanged(a.handleLocaleChanged))
+	}
+	a.applyLanguage(cfg.InterfaceLanguage)
 
-	a.mu.Lock()
-	a.panelCtrl = panelCtrl
-	a.mu.Unlock()
+	// 先完成一次会议与录屏检测，主面板创建时就带上正确的内容保护状态。
+	a.shareGuard.SetAutoEnabled(cfg.ScreenShareAutoBlur)
+	a.openMainPanel(cfg)
 
 	// 订阅系统深浅色切换并经由 postToUI 安全更新响应式主题信号与窗口毛玻璃材质。
-	unsubTheme := mygo.Theme.OnUpdated(func() {
-		dark := mygo.Theme.IsDark()
+	unsubTheme := appearance.OnUpdated(func() {
+		dark := appearance.IsDark()
 		a.systemDark.Store(dark)
 		nextTheme := a.currentTheme()
 		a.pinMgr.RefreshTheme(nextTheme)
-		a.postToUI(func() {
+		// 主题切换不访问资料库，迁移期间也应立即生效。
+		a.dispatchToUI(func() {
 			a.state.SetSystemDark(dark)
 			a.secondaryTheme.Set(nextTheme)
 			a.syncWindowVibrancies(dark)
@@ -453,53 +610,41 @@ func (a *amberApp) startRuntime() {
 	trayMgr, err := window.NewTrayManager(window.TrayOptions{
 		ID:              "amberclipper.menubar",
 		Icon:            buildTrayIconPNG(),
-		ToolTip:         "AmberClipper · 纯本地离线",
+		ToolTip:         locales.TrayToolTip(),
 		SafeBlurEnabled: cfg.SafeBlurEnabled,
 		HideStatusIcon:  cfg.HideStatusBarIcon,
 		Accelerators:    domainShortcutsToWindowAccelerators(cfg.GlobalShortcuts),
 		Factory:         a.opts.TrayFactory,
 		Actions: window.TrayActions{
-			OnCaptureArea: func() {
+			OnCaptureArea: a.unlessMigrating(func() {
 				a.startRegionCapture(domain.CaptureRequest{
 					Mode:          domain.CaptureModeRegion,
 					HideMainPanel: a.settingsSvc.Current().HidePanelOnCapture,
 				})
-			},
+			}),
 			OnCaptureDelayed: func(seconds int) {
-				a.startDelayedCapture(seconds)
+				a.unlessMigrating(func() { a.startDelayedCapture(seconds) })()
 			},
-			OnCaptureRepeat: func() {
-				a.startRepeatLastCapture()
-			},
-			OnCaptureScroll: func() {
-				a.triggerScrollCapture()
-			},
-			OnOpenClipboard: func() {
-				a.togglePanel()
-			},
-			OnToggleSafeBlur: func(enabled bool) {
-				a.postToUI(func() {
-					if a.state.SafeBlurEnabled.Peek() != enabled {
-						a.state.ToggleSafeBlur()
-					}
-				})
-			},
-			OnOpenPreferences: func() {
-				a.openPreferencesWindow()
-			},
+			OnCaptureRepeat:   a.unlessMigrating(a.startRepeatLastCapture),
+			OnCaptureScroll:   a.unlessMigrating(a.triggerScrollCapture),
+			OnOpenClipboard:   a.unlessMigrating(a.togglePanel),
+			OnToggleSafeBlur:  a.handleTraySafeBlurToggle,
+			OnOpenPreferences: a.unlessMigrating(a.openPreferencesWindow),
 			OnCheckUpdates: func() {
-				a.showPanelWithToast("AmberClipper v0.1.0 为纯本地离线版本，当前已是最新开发基线")
+				a.showPanelWithToast(locales.AppUpToDate(appinfo.Version()))
 			},
 			OnQuit: func() {
 				mygo.App.Quit()
 			},
 			OnVisibilityChanged: func(visible bool) {
-				hidden := !visible
-				if a.settingsSvc.Current().HideStatusBarIcon != hidden {
-					_, _ = a.settingsSvc.Update(a.ctx, func(c *domain.AppSettings) {
-						c.HideStatusBarIcon = hidden
-					})
-				}
+				a.runOrDefer(func() {
+					hidden := !visible
+					if a.settingsSvc.Current().HideStatusBarIcon != hidden {
+						_, _ = a.settingsSvc.Update(a.ctx, func(c *domain.AppSettings) {
+							c.HideStatusBarIcon = hidden
+						})
+					}
+				})
 			},
 		},
 	})
@@ -518,14 +663,71 @@ func (a *amberApp) startRuntime() {
 	a.shortcutMgr = shortcutMgr
 	a.mu.Unlock()
 
-	// 5. 启动后台低功耗剪贴板监听与敏感凭证定时销毁调度器。
-	a.monitor.Start(a.ctx)
-	a.expiry.Start(a.ctx)
+	// 5. 启动后台低功耗剪贴板监听、敏感凭证定时销毁与 24 小时回收站自动清理调度器。
+	a.startBackgroundServices()
+	a.startBatch3Runtime()
+
+	// 若上次退出前顺序粘贴队列仍存有待出队项，则在运行期启动后初始化控制器并自动以非激活方式显现悬浮胶囊。
+	a.ensureQueueCapsuleController()
+	a.syncInitialQueueSnapshot(true)
+
+	// 6. 按设置启动同步，并在后台清理上次中断的资料库移动。
+	a.startSyncRuntime()
+	a.goBackground(a.recoverStorageMigration)
+}
+
+/**
+ * openMainPanel 创建并预热主面板窗口控制器，初始内容保护采用手动与自动合成后的生效值。
+ * @param cfg 当前偏好设置快照。
+ */
+func (a *amberApp) openMainPanel(cfg domain.AppSettings) {
+	contentProtection := a.effectiveSafeBlur()
+	panelCtrl := window.NewPanelController(window.PanelOptions{
+		Title:             "AmberClipper",
+		Content:           ui.View(amberui.PanelView(a.state)),
+		Vibrancy:          vibrancyForTheme(a.currentTheme().Dark),
+		CornerRadius:      window.DefaultPanelCornerRadius,
+		ContentProtection: &contentProtection,
+		Opacity:           float64(cfg.PanelOpacity) / 100.0,
+		InitialSnapshot:   geometryToDockSnapshot(cfg),
+		WindowFactory:     a.opts.WindowFactory,
+		ScreenProvider:    a.opts.ScreenProvider,
+		OnStateChange:     a.handlePanelDockStateChange,
+		OnSnapPreview:     a.handlePanelSnapPreview,
+		OnVisibilityChange: func(visible bool) {
+			if !visible {
+				// 「隐藏即锁」的分组在隐藏瞬间清零密钥，不等待 UI 队列。
+				a.vaultSvc.LockHideOnPanelSessions()
+			} else {
+				// 系统睡眠期间巡检不会运行，呼出面板时先锁定已经到期的分组，避免展示睡前的明文。
+				a.vaultSvc.CheckAutoLock(a.clock())
+			}
+			if !visible {
+				// 失焦、全局快捷键与 Esc 都会经过这里。只清理内存，迁移期间也要立即执行。
+				a.dispatchToUI(a.state.HandlePanelHidden)
+				return
+			}
+			a.retryRetiredCleanup()
+			a.postToUI(func() {
+				a.state.Now.Set(a.clock())
+				a.reloadAllData()
+				a.state.FocusSearch()
+			})
+		},
+	})
+	panelCtrl.SetAutoSnapEnabled(cfg.EdgeSnapEnabled)
+	panelCtrl.WarmUp()
+
+	a.mu.Lock()
+	a.panelCtrl = panelCtrl
+	a.mu.Unlock()
 }
 
 /**
  * Close 优雅停止后台协程、倒计时与 OCR 任务，注销全局快捷键，
  * 安全销毁主面板、捕获遮罩、倒计时窗、全部桌面贴图、OCR 浮窗与二次标注窗，最后关闭 SQLite 数据库。
+ * 私密分组密钥最先清零，仍在派生中的解锁结果会被丢弃，不会在退出过程中重新装入内存。
+ * 进行中的资料库迁移会被取消并等待它回滚；已经越过提交点时等待它完成切换。
  */
 func (a *amberApp) Close() {
 	a.mu.Lock()
@@ -554,6 +756,19 @@ func (a *amberApp) Close() {
 	a.editorWin = nil
 	a.editorWinCleanups = nil
 	a.editorState = nil
+	viewerWin := a.viewerWin
+	viewerCleanups := a.viewerWinCleanups
+	a.viewerWin = nil
+	a.viewerWinCleanups = nil
+	a.viewerState = nil
+	workshopWin := a.workshopWin
+	workshopCleanups := a.workshopWinCleanups
+	a.workshopWin = nil
+	a.workshopWinCleanups = nil
+	a.workshopState = nil
+	scrollSess := a.scrollSession
+	a.scrollSession = nil
+	a.scrollUIState = nil
 	cdCancel := a.countdownCancel
 	a.countdownCancel = nil
 	a.countdownGen++
@@ -561,18 +776,36 @@ func (a *amberApp) Close() {
 	a.activeCountdownState = nil
 	a.mu.Unlock()
 
-	// 先取消上下文与倒计时并停止后台监听，等待所有托管后台任务退出，防止退出过程访问已关闭数据库或 UI。
+	if a.vaultSvc != nil {
+		a.vaultSvc.Close()
+	}
+
+	// 取消上下文、倒计时与滚动长截图会话，再停止后台监听与清理调度并等待所有托管协程退出。
 	if cdCancel != nil {
 		cdCancel()
 	}
+	if scrollSess != nil {
+		scrollSess.Cancel()
+	}
 	a.cancel()
+	if a.shareGuard != nil {
+		if err := a.shareGuard.Close(); err != nil {
+			log.Printf("amberclipper: 停止会议与录屏检测失败: %v", err)
+		}
+	}
 	if a.monitor != nil {
 		a.monitor.Stop()
 	}
 	if a.expiry != nil {
 		a.expiry.Stop()
 	}
-	a.bgWG.Wait()
+	if a.trashSched != nil {
+		a.trashSched.Stop()
+	}
+	// 先停止同步：配对等操作会一直等待对方，只有引擎停止才会返回。
+	a.closeSync()
+	a.waitBackground()
+	a.finishBatch3Close()
 
 	for _, off := range cleanups {
 		if off != nil {
@@ -589,15 +822,37 @@ func (a *amberApp) Close() {
 			off()
 		}
 	}
+	for _, off := range viewerCleanups {
+		if off != nil {
+			off()
+		}
+	}
+	for _, off := range workshopCleanups {
+		if off != nil {
+			off()
+		}
+	}
 
 	if a.captureOverlayCtrl != nil {
 		a.captureOverlayCtrl.Close()
 	}
+	if a.scrollOverlayCtrl != nil {
+		a.scrollOverlayCtrl.Close()
+	}
 	if a.countdownCtrl != nil {
 		a.countdownCtrl.Close()
 	}
+	if a.queueCapsuleCtrl != nil {
+		a.queueCapsuleCtrl.Destroy()
+	}
 	if a.pinMgr != nil {
 		a.pinMgr.CloseAll()
+	}
+	if workshopWin != nil {
+		workshopWin.Destroy()
+	}
+	if viewerWin != nil {
+		viewerWin.Destroy()
 	}
 	if editorWin != nil {
 		editorWin.Destroy()
@@ -631,12 +886,31 @@ func (a *amberApp) Close() {
 func (a *amberApp) buildUIActions() amberui.Actions {
 	return amberui.Actions{
 		OnPaste: func(item domain.ClipItem, plainText bool) {
-			res, err := a.paster.PasteItem(a.ctx, item, clip.PasteOptions{
+			// 动态模板包含占位符变量时优先弹出填参预览窗，完成求值后再直贴或复制。
+			if !a.requirePrivateUnlocked(item) {
+				return
+			}
+			if item.ContentType == domain.ContentTypeTemplate && len(textlab.ParseTemplate(item.ContentText).Fields) > 0 {
+				// 经由界面状态打开才会登记模板所属条目，私密分组锁定时据此关闭填参窗并清除明文。
+				a.state.OpenTemplateModalForItem(item, textlab.TemplateEvalContext{})
+				return
+			}
+			opts := clip.PasteOptions{
 				ForcePlainText: plainText,
 				BeforePaste:    a.hidePanelWindow,
-			})
+			}
+			if item.IsEncrypted {
+				// 粘贴前会隐藏主面板，「隐藏即锁」的分组随即锁定，因此必须先取得图片明文。
+				png, ok := a.preparePrivatePaste(item)
+				if !ok {
+					return
+				}
+				defer vault.ZeroBytes(png)
+				opts.ImagePNGOverride = png
+			}
+			res, err := a.paster.PasteItem(a.ctx, item, opts)
 			if err != nil {
-				a.state.ShowToast("粘贴失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppPasteFailed, err))
 				return
 			}
 			a.state.ClearRevealedSecrets()
@@ -651,7 +925,7 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 				BeforePaste: a.hidePanelWindow,
 			})
 			if err != nil {
-				a.state.ShowToast("图片本体转换失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppImageConvertFailed, err))
 				return
 			}
 			a.state.ShowToast(res.Message)
@@ -662,110 +936,99 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		OnRevealInFinder: func(item domain.ClipItem) {
 			filePath := firstLinePath(item.ContentText)
 			if err := a.paster.RevealInFinder(a.ctx, filePath); err != nil {
-				a.state.ShowToast("无法在访达中定位：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppRevealFailed, err))
 				return
 			}
-			a.state.ShowToast("已在访达中显示")
+			a.state.ShowToast(locales.AppRevealed())
 		},
 		OnOpenURL: func(item domain.ClipItem) {
 			if err := a.paster.OpenLink(a.ctx, item.ContentText); err != nil {
-				a.state.ShowToast("打开链接失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppOpenLinkFailed, err))
 				return
 			}
-			a.state.ShowToast("已在默认浏览器打开链接")
+			a.state.ShowToast(locales.AppLinkOpened())
 		},
 		OnCopyCleanURL: func(item domain.ClipItem) {
 			res, err := a.paster.CopyCleanURL(a.ctx, item.ContentText)
 			if err != nil {
-				a.state.ShowToast("复制纯净链接失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppCopyCleanLinkFailed, err))
 				return
 			}
 			if res.RemovedTrackers > 0 {
-				a.state.ShowToast(fmt.Sprintf("已复制纯净链接，移除 %d 个追踪参数", res.RemovedTrackers))
+				a.state.ShowToast(locales.AppCleanLinkCopiedRemoved(res.RemovedTrackers))
 			} else {
-				a.state.ShowToast("已复制纯净链接")
+				a.state.ShowToast(locales.AppCleanLinkCopied())
 			}
 		},
 		OnCopyPath: func(item domain.ClipItem) {
 			filePath := firstLinePath(item.ContentText)
 			if _, err := a.paster.CopyAbsolutePath(a.ctx, filePath); err != nil {
-				a.state.ShowToast("复制路径失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppCopyPathFailed, err))
 				return
 			}
-			a.state.ShowToast("已复制绝对路径")
+			a.state.ShowToast(locales.AppPathCopied())
 		},
 		OnCopyColor: func(_ domain.ClipItem, format string, value string) {
 			if strings.TrimSpace(value) == "" {
 				return
 			}
 			if err := a.writeTextWithSelfWrite(value, true); err != nil {
-				a.state.ShowToast("复制色值失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppCopyColorFailed, err))
 				return
 			}
-			a.state.ShowToast(fmt.Sprintf("已复制 %s 色值：%s", format, value))
+			a.state.ShowToast(locales.AppColorCopied(format, value))
 		},
-		OnEditSave: func(item domain.ClipItem, newTitle, newContent string) {
-			updated := item
-			updated.Title = newTitle
-			updated.ContentText = newContent
-			updated.CharCount = len([]rune(newContent))
-			updated.ByteSize = int64(len(newContent))
-			if err := a.store.Clips().Update(a.ctx, &updated); err != nil {
-				a.state.ShowToast("保存修改失败：" + err.Error())
-				return
-			}
-			a.reloadItems(a.state.CurrentSearchQuery())
-		},
+		OnEditSave:       a.saveQuickLookEdit,
+		OnLoadLatestItem: a.loadLatestItem,
 		OnDelete: func(item domain.ClipItem) {
 			if err := a.store.Clips().SoftDelete(a.ctx, []int64{item.ID}, a.clock()); err != nil {
-				a.state.ShowToast("删除记录失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppDeleteItemFailed, err))
 				return
 			}
 			a.state.CloseQuickLook()
 			a.reloadAllData()
-			a.state.ShowToast("已移入 24 小时回收站")
+			a.state.ShowToast(locales.AppMovedToTrash())
 		},
 		OnTogglePin: func(item domain.ClipItem) {
 			nextPinned := !item.IsPinned
 			if err := a.store.Clips().SetPinned(a.ctx, item.ID, nextPinned); err != nil {
-				a.state.ShowToast("更新置顶状态失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppKeepAtTopFailed, err))
 				return
 			}
-			a.reloadItems(a.state.CurrentSearchQuery())
+			a.refreshItems()
 			if nextPinned {
-				a.state.ShowToast("已置顶，免受自动清理")
+				a.state.ShowToast(locales.AppKeptAtTop())
 			} else {
-				a.state.ShowToast("已取消置顶")
+				a.state.ShowToast(locales.AppNoLongerAtTop())
 			}
 		},
-		OnToggleSafeBlur: func(enabled bool) {
-			a.mu.Lock()
-			tray := a.trayMgr
-			panel := a.panelCtrl
-			a.mu.Unlock()
-			if tray != nil && tray.SafeBlurEnabled() != enabled {
-				tray.SetSafeBlur(enabled)
-			}
-			if panel != nil {
-				panel.SetContentProtection(enabled)
-			}
+		// 手动值落库时 handleSettingsChanged 已同步守卫、托盘与全部窗口，这里再按守卫的合成结果确认一次。
+		OnToggleSafeBlur: func(_ bool) {
+			a.applyContentProtection(a.effectiveSafeBlur())
 		},
+		OnLoadNearbyContext: a.loadNearbyContext,
+		OnCopyItem:          a.copyItem,
+		OnChangeLanguage:    a.changeLanguage,
+		Sync:                a.syncSettingsActions(),
+		StorageMigration:    a.storageMigrationActions(),
 		OnLocateInHistory: func(item domain.ClipItem) {
 			idx, err := a.store.Clips().LocateHistoryIndex(a.ctx, item.ID)
 			if err != nil {
-				a.reloadItems(a.state.CurrentSearchQuery())
-				a.state.ShowToast("未能在完整历史中定位该条目")
+				a.refreshItems()
+				if item.IsEncrypted {
+					a.state.ShowToast(locales.AppPrivateNotInHistory())
+					return
+				}
+				a.state.ShowToast(locales.AppLocateFailed())
 				return
 			}
 			pageSize := domain.DefaultSearchPageSize
-			offset := (idx / pageSize) * pageSize
-			a.state.PageOffset.Set(offset)
-			a.reloadItems(a.state.CurrentSearchQuery())
-			localIdx := idx - offset
-			if localIdx >= 0 && localIdx < len(a.state.Items.Peek()) {
-				a.state.SelectedIndex.Set(localIdx)
+			a.state.PageOffset.Set((idx / pageSize) * pageSize)
+			a.refreshItems()
+			if idx >= 0 && idx < len(a.state.Items.Peek()) {
+				a.state.SelectedIndex.Set(idx)
 			}
-			a.state.ShowToast(fmt.Sprintf("已定位至完整历史第 %d 条", idx+1))
+			a.state.ShowToast(locales.AppLocated(idx + 1))
 		},
 		OnResetCenter: func() {
 			a.mu.Lock()
@@ -798,12 +1061,12 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		},
 		OnOpenAccessibilitySettings: func() {
 			if err := a.bridge.OpenAccessibilitySettings(); err != nil {
-				a.state.ShowToast("打开辅助功能设置失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppOpenAccessibilityFailed, err))
 			}
 		},
 		OnOpenScreenRecordingSettings: func() {
 			if err := a.bridge.OpenScreenRecordingSettings(); err != nil {
-				a.state.ShowToast("打开屏幕录制设置失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppOpenScreenRecordingFailed, err))
 			}
 		},
 		OnCheckAccessibility: func() bool {
@@ -824,6 +1087,107 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		OnReload: func(query domain.SearchQuery) {
 			a.reloadItems(query)
 		},
+		OnOpenImageViewer: func(items []domain.ClipItem, initialIndex int) {
+			a.openImageViewer(items, initialIndex)
+		},
+		OnMergePaste: func(items []domain.ClipItem) {
+			a.handleMergePaste(items)
+		},
+		OnAddToQueue: func(items []domain.ClipItem) {
+			a.handleEnqueueItems(items)
+		},
+		OnBatchDelete: func(items []domain.ClipItem) {
+			a.handleBatchDelete(items)
+		},
+		OnBuildCollagePreview: func(items []domain.ClipItem, cfg domain.CollageSettings) (*ui.Bitmap, error) {
+			return a.buildCollagePreview(items, cfg)
+		},
+		OnStitchCollage: func(items []domain.ClipItem, req domain.CollageRequest, openEditor bool) {
+			a.handleStitchCollage(items, req, openEditor)
+		},
+		OnOpenTrash: func() {
+			a.refreshTrashData()
+		},
+		OnRestoreTrashItem: func(item domain.ClipItem) {
+			a.handleRestoreTrashItem(item)
+		},
+		OnHardDeleteTrashItem: func(item domain.ClipItem) {
+			a.handleHardDeleteTrashItem(item)
+		},
+		OnRestoreAllTrash: func() {
+			a.handleRestoreAllTrash()
+		},
+		OnEmptyTrash: func() {
+			a.handleEmptyTrash()
+		},
+		OnEmptyTrashFromSettings: func() {
+			a.handleEmptyTrash()
+		},
+		OnClearUnpinnedHistory: func() {
+			a.handleClearUnpinnedHistory()
+		},
+		OnOpenTextWorkshop: func() {
+			a.openTextWorkshopForSelected()
+		},
+		OnOpenTextWorkshopItem: func(item domain.ClipItem) {
+			a.openTextWorkshopWindow(item)
+		},
+		OnStripZeroWidth: func(item domain.ClipItem, cleaned string) {
+			a.handleStripZeroWidth(item, cleaned)
+		},
+		OnToggleQueueCapsule: func() {
+			a.toggleQueueCapsuleWindow()
+		},
+		OnEnqueueItem: func(item domain.ClipItem) {
+			a.handleEnqueueItems([]domain.ClipItem{item})
+		},
+		OnEnqueueSplitText: func(text string, delimiter domain.QueueSplitDelimiter) {
+			a.handleEnqueueSplitText(text, delimiter)
+		},
+		OnPasteNextQueue: func() {
+			a.handlePasteNextQueue()
+		},
+		OnOpenTemplateModal: func(item domain.ClipItem) {
+			a.openTemplateModalForItem(item)
+		},
+		OnPasteRenderedTemplate: func(item domain.ClipItem, rendered string) {
+			a.handlePasteRenderedTemplate(item, rendered, false)
+		},
+		OnCopyRenderedTemplate: func(item domain.ClipItem, rendered string) {
+			a.handlePasteRenderedTemplate(item, rendered, true)
+		},
+		PinboardEditor: amberui.PinboardEditorActions{
+			OnPreviewChange:      a.scheduleRulePreview,
+			OnSave:               a.handlePinboardSave,
+			OnDeletePinboardOnly: a.deletePinboardKeepItems,
+			OnDeleteWithItems:    a.deletePinboardWithItems,
+			OnCancel:             a.cancelRulePreview,
+		},
+		Vault: amberui.VaultModalActions{
+			OnCreateVault:      a.handleCreateVault,
+			OnCopyRecoveryKey:  a.handleCopyRecoveryKey,
+			OnRecoveryKeySaved: a.handleRecoveryKeySaved,
+			OnUnlock:           a.handleVaultUnlock,
+			OnRecoverWithKey:   a.handleVaultRecover,
+			OnChangePassphrase: a.handleVaultChangePassphrase,
+			OnLockNow:          a.handleVaultLockNow,
+			OnAutoLockChange:   func(int) { a.applyVaultAutoLock() },
+			OnClose:            a.handleVaultModalClosed,
+		},
+		Batch3: amberui.Batch3SettingsActions{
+			// 自动模糊开关、名单与引擎选择已经写入偏好设置，由 handleSettingsChanged 统一生效。
+			OnOpenVaultModal:   a.openVaultManager,
+			OnLockVaultNow:     a.lockAllVaults,
+			OnSetVaultAutoLock: func(int) { a.applyVaultAutoLock() },
+			OnDownloadModel:    a.startModelDownload,
+			OnCancelDownload:   func(string) { a.cancelModelDownload() },
+			OnDeleteModel:      a.deleteOCRModel,
+		},
+		OnEditPinboard:           a.editPinboard,
+		OnLockedPinboardSelected: func(board domain.Pinboard) { a.openVaultUnlock(board, nil) },
+		OnAssignPinboard:         a.handleAssignPinboard,
+		OnLoadEncryptedMedia:     a.loadEncryptedMedia,
+		OnPrivateActivity:        func(id int64) { a.vaultSvc.TouchActivity(id) },
 		// PanelState.UpdateSettings 已直接通过 SettingsService.Update 持久化并触发 Subscribe 副作用，
 		// 此处避免二次执行 mutate 造成布尔开关反转。
 		OnUpdateSettings: nil,
@@ -845,7 +1209,7 @@ func (a *amberApp) handleScreenRecordingDenied() {
 	}
 	a.postToUI(func() {
 		a.state.ShowPermissionGuide(amberui.PermissionGuideScreenRecording)
-		a.state.ShowToast("请先授予「屏幕录制」权限以启用截图、取色与离线 OCR")
+		a.state.ShowToast(locales.AppNeedScreenRecording())
 	})
 }
 
@@ -865,17 +1229,17 @@ func (a *amberApp) startRegionCapture(req domain.CaptureRequest) {
 		if errors.Is(err, maccapture.ErrPermissionDenied) {
 			return
 		}
-		a.showPanelWithToast("启动区域截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppStartCaptureFailed, err))
 		return
 	}
 
 	notice := ""
 	if req.AutoRunOCR {
-		notice = "框选区域后自动执行离线 OCR 识别"
+		notice = locales.AppOCRAfterSelect()
 	}
 	if err := a.openCaptureOverlayForSession(sess, req, notice); err != nil {
 		sess.Close()
-		a.showPanelWithToast("打开截图遮罩窗失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppOpenOverlayFailed, err))
 	}
 }
 
@@ -891,6 +1255,17 @@ func (a *amberApp) openCaptureOverlayForSession(sess *capture.Session, req domai
 	if sess == nil {
 		return fmt.Errorf("%w: capture session is nil", domain.ErrInvalidArgument)
 	}
+
+	// 根据持久化设置初始化默认窗口透明阴影捕获模式与本地截图美化偏好。
+	initWindowMode := domain.WindowCaptureModeRect
+	if a.settingsSvc.DefaultWindowShadowCapture() {
+		initWindowMode = domain.WindowCaptureModeWindowShadow
+	}
+	sess.SetWindowMode(initWindowMode)
+	initBeautify := a.settingsSvc.BeautifySettings()
+	sess.SetBeautifySettings(initBeautify)
+
+	var overlayState *amberui.CaptureOverlayState
 
 	handleCopy := func(s *capture.Session) {
 		a.commitOverlayCopy(s)
@@ -914,18 +1289,43 @@ func (a *amberApp) openCaptureOverlayForSession(sess *capture.Session, req domai
 		OnCancel: func(_ *capture.Session) {
 			a.closeCaptureOverlay()
 		},
+		OnAutoRedact: func(s *capture.Session) {
+			a.runAutoRedactAsync(s, overlayState)
+		},
+		OnToggleWindowShadow: func(s *capture.Session, mode domain.WindowCaptureMode) {
+			if s == nil {
+				return
+			}
+			if s.WindowMode() != mode {
+				if next, toggled := s.ToggleWindowShadowMode(); toggled {
+					if overlayState != nil {
+						overlayState.WindowCaptureMode.Set(next)
+					}
+					return
+				}
+				s.SetWindowMode(mode)
+			}
+		},
+		OnBeautifyChange: func(cfg domain.BeautifySettings) {
+			a.handleOverlayBeautifyChange(sess, cfg)
+		},
+		OnSwitchToScrollCapture: func(s *capture.Session) {
+			a.switchCaptureOverlayToScroll(s)
+		},
 	}
 	// 截图并直接离线 OCR（⌘⇧T）模式下，按 Enter/⌘C 也直接触发离线识别。
 	if req.AutoRunOCR {
 		actions.OnCopy = handleOCR
 	}
 
-	overlayState := amberui.NewCaptureOverlayState(sess, a.secondaryTheme, amberui.CaptureModeRegionOverlay, actions)
+	overlayState = amberui.NewCaptureOverlayState(sess, a.secondaryTheme, amberui.CaptureModeRegionOverlay, actions)
+	overlayState.WindowCaptureMode.Set(initWindowMode)
+	overlayState.SetBeautifySettings(initBeautify)
 	if strings.TrimSpace(initialNotice) != "" {
 		overlayState.StatusToast.Set(initialNotice)
 	}
 
-	content := buildCaptureOverlayContent(overlayState, req.AutoRunOCR)
+	content := a.buildCaptureOverlayContent(overlayState, req.AutoRunOCR)
 	if err := a.captureOverlayCtrl.OpenForDisplay(sess.Display(), content); err != nil {
 		return err
 	}
@@ -949,9 +1349,10 @@ func (a *amberApp) commitOverlayCopy(sess *capture.Session) {
 	if !hasSel {
 		return
 	}
+	a.ensureWindowShadowReady(sess)
 	img, err := sess.CompositeSelection(a.textRasterizer)
 	if err != nil {
-		a.showPanelWithToast("合成截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppComposeCaptureFailed, err))
 		a.closeCaptureOverlay()
 		return
 	}
@@ -960,16 +1361,16 @@ func (a *amberApp) commitOverlayCopy(sess *capture.Session) {
 
 	res, err := a.captureSvc.CommitToClipboard(a.ctx, img, sel, displayID, capture.CommitSaveOptions{})
 	if err != nil {
-		a.showPanelWithToast("复制截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppCopyCaptureFailed, err))
 		return
 	}
 
 	a.postToUI(func() {
 		a.reloadAllData()
 		if res.SavedPath != "" {
-			a.state.ShowToast(fmt.Sprintf("已复制截图并自动保存至 %s", filepath.Base(res.SavedPath)))
+			a.state.ShowToast(locales.AppCaptureCopiedSaved(filepath.Base(res.SavedPath)))
 		} else {
-			a.state.ShowToast("已复制截图并存入统一历史")
+			a.state.ShowToast(locales.AppCaptureCopied())
 		}
 	})
 }
@@ -987,9 +1388,10 @@ func (a *amberApp) commitOverlaySave(sess *capture.Session) {
 	if _, hasSel := sess.Selection(); !hasSel {
 		return
 	}
+	a.ensureWindowShadowReady(sess)
 	img, err := sess.CompositeSelection(a.textRasterizer)
 	if err != nil {
-		a.showPanelWithToast("合成截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppComposeCaptureFailed, err))
 		a.closeCaptureOverlay()
 		return
 	}
@@ -1001,17 +1403,17 @@ func (a *amberApp) commitOverlaySave(sess *capture.Session) {
 		if saveErr != nil {
 			if errors.Is(saveErr, capture.ErrSaveCanceled) {
 				a.postToUI(func() {
-					a.state.ShowToast("已取消保存截图")
+					a.state.ShowToast(locales.AppSaveCaptureCanceled())
 				})
 				return
 			}
 			a.postToUI(func() {
-				a.state.ShowToast("保存截图失败：" + saveErr.Error())
+				a.state.ShowToast(failureText(locales.AppSaveCaptureFailed, saveErr))
 			})
 			return
 		}
 		a.postToUI(func() {
-			a.state.ShowToast("截图已保存：" + filepath.Base(savedPath))
+			a.state.ShowToast(locales.AppCaptureSaved(filepath.Base(savedPath)))
 		})
 	}
 
@@ -1036,15 +1438,16 @@ func (a *amberApp) commitOverlayPin(sess *capture.Session) {
 	if !hasSel {
 		return
 	}
+	a.ensureWindowShadowReady(sess)
 	img, err := sess.CompositeSelection(a.textRasterizer)
 	if err != nil {
-		a.showPanelWithToast("合成贴图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppComposePinFailed, err))
 		a.closeCaptureOverlay()
 		return
 	}
 	pngBytes, err := capture.EncodeImage(img, domain.ImageFormatPNG)
 	if err != nil {
-		a.showPanelWithToast("编码贴图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppEncodePinFailed, err))
 		a.closeCaptureOverlay()
 		return
 	}
@@ -1053,16 +1456,16 @@ func (a *amberApp) commitOverlayPin(sess *capture.Session) {
 	b := img.Bounds()
 	selCopy := sel
 	_, err = a.pinMgr.PinImage(a.ctx, pngBytes, domain.PinWindowOptions{
-		Title:            fmt.Sprintf("贴图 %d×%d", b.Dx(), b.Dy()),
+		Title:            locales.AppPinTitle(pixelSize(b.Dx(), b.Dy())),
 		InitialBounds:    &selCopy,
 		ShowAcrossSpaces: a.settingsSvc.Current().PinAcrossSpaces,
 	})
 	if err != nil {
-		a.showPanelWithToast("创建桌面贴图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppCreatePinFailed, err))
 		return
 	}
 	a.postToUI(func() {
-		a.state.ShowToast("已将截图贴到桌面")
+		a.state.ShowToast(locales.AppCapturePinned())
 	})
 }
 
@@ -1080,9 +1483,10 @@ func (a *amberApp) commitOverlayOCR(sess *capture.Session) {
 	if !hasSel {
 		return
 	}
+	a.ensureWindowShadowReady(sess)
 	img, err := sess.CompositeSelection(a.textRasterizer)
 	if err != nil {
-		a.showPanelWithToast("合成 OCR 截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppComposeOCRCaptureFailed, err))
 		a.closeCaptureOverlay()
 		return
 	}
@@ -1091,7 +1495,7 @@ func (a *amberApp) commitOverlayOCR(sess *capture.Session) {
 
 	committed, err := a.captureSvc.CommitToClipboard(a.ctx, img, sel, displayID, capture.CommitSaveOptions{})
 	if err != nil {
-		a.showPanelWithToast("保存 OCR 截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppSaveOCRCaptureFailed, err))
 		return
 	}
 	a.postToUI(func() {
@@ -1112,7 +1516,7 @@ func (a *amberApp) commitOverlayPickColor(sample capture.MagnifierSample, exitAf
 	item, err := a.captureSvc.CommitPickedColor(a.ctx, sample.Formatted)
 	if err != nil {
 		a.postToUI(func() {
-			a.state.ShowToast("像素取色失败：" + err.Error())
+			a.state.ShowToast(failureText(locales.AppPickColorFailed, err))
 		})
 		return
 	}
@@ -1121,7 +1525,7 @@ func (a *amberApp) commitOverlayPickColor(sample capture.MagnifierSample, exitAf
 	}
 	a.postToUI(func() {
 		a.reloadAllData()
-		a.state.ShowToast(fmt.Sprintf("已取色 %s 并存入色值卡片", item.ContentText))
+		a.state.ShowToast(locales.AppColorPicked(item.ContentText))
 	})
 }
 
@@ -1164,7 +1568,7 @@ func (a *amberApp) startDelayedCapture(seconds int) {
 
 	targetDisplay, err := a.resolveCursorDisplay()
 	if err != nil {
-		a.showPanelWithToast("未检测到可用显示器：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppNoDisplay, err))
 		return
 	}
 
@@ -1277,26 +1681,17 @@ func (a *amberApp) startRepeatLastCapture() {
 		if errors.Is(err, maccapture.ErrPermissionDenied) || errors.Is(err, errOverlayHandedOff) {
 			return
 		}
-		a.showPanelWithToast("重复上次截图失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppRepeatCaptureFailed, err))
 		return
 	}
 
 	a.postToUI(func() {
 		a.reloadAllData()
 		if res.SavedPath != "" {
-			a.state.ShowToast(fmt.Sprintf("已重复上次区域截图（%d×%d）并自动保存", res.Width, res.Height))
+			a.state.ShowToast(locales.AppCaptureRepeatedSaved(pixelSize(res.Width, res.Height)))
 		} else {
-			a.state.ShowToast(fmt.Sprintf("已重复上次区域截图（%d×%d）并复制到剪贴板", res.Width, res.Height))
+			a.state.ShowToast(locales.AppCaptureRepeatedCopied(pixelSize(res.Width, res.Height)))
 		}
-	})
-}
-
-/**
- * triggerScrollCapture 响应滚动长截图入口（⌥C / 托盘 / 胶囊条），给出清晰的 P1 阶段启用轻提示。
- */
-func (a *amberApp) triggerScrollCapture() {
-	a.postToUI(func() {
-		a.state.ShowToast("滚动长截图将在 P1 阶段启用，当前可使用区域、延时与重复截图")
 	})
 }
 
@@ -1306,21 +1701,24 @@ func (a *amberApp) triggerScrollCapture() {
  * @param item 需要二次标注的历史图片条目。
  */
 func (a *amberApp) triggerAnnotateClipItem(item domain.ClipItem) {
+	if a.blockPrivateItems(item) {
+		return
+	}
 	imgPath := strings.TrimSpace(item.MediaOriginalPath)
 	if imgPath == "" {
 		imgPath = strings.TrimSpace(item.MediaThumbPath)
 	}
 	if imgPath == "" {
-		a.state.ShowToast("无法打开二次标注：该条目缺少本地图片文件")
+		a.state.ShowToast(locales.AppAnnotateNoFile())
 		return
 	}
 	raw, err := os.ReadFile(imgPath)
 	if err != nil {
-		a.state.ShowToast("读取历史图片失败：" + err.Error())
+		a.state.ShowToast(failureText(locales.AppReadImageFailed, err))
 		return
 	}
 	if err := a.openImageEditor(item, raw, ""); err != nil {
-		a.state.ShowToast("打开图片二次标注画布失败：" + err.Error())
+		a.state.ShowToast(failureText(locales.AppOpenEditorFailed, err))
 	}
 }
 
@@ -1331,11 +1729,23 @@ func (a *amberApp) triggerAnnotateClipItem(item domain.ClipItem) {
  * @param pngData 贴图当前持有的图像字节流。
  */
 func (a *amberApp) openPinSecondaryEditor(info domain.PinWindowInfo, pngData []byte) {
+	if a.blockedByMigration() {
+		return
+	}
 	var originalItem domain.ClipItem
 	if info.ClipItemID > 0 {
 		if fetched, err := a.store.Clips().GetByID(a.ctx, info.ClipItemID); err == nil && fetched != nil {
 			originalItem = *fetched
+			if hash, ok := a.pinBase(info.PinID); ok {
+				originalItem.ContentHash = hash
+			}
 		}
+	}
+
+	if originalItem.IsEncrypted {
+		// 贴图创建后原条目移入了私密分组，编辑结果会以明文另存，因此不再开放编辑。
+		a.showPanelWithToast(locales.AppPrivateItemBlocked())
+		return
 	}
 
 	raw := pngData
@@ -1345,11 +1755,11 @@ func (a *amberApp) openPinSecondaryEditor(info domain.PinWindowInfo, pngData []b
 		}
 	}
 	if len(raw) == 0 {
-		a.showPanelWithToast("仅图片贴图支持进入矢量二次标注画布")
+		a.showPanelWithToast(locales.AppOnlyImagePinsEditable())
 		return
 	}
 	if err := a.openImageEditor(originalItem, raw, info.PinID); err != nil {
-		a.showPanelWithToast("打开贴图二次标注画布失败：" + err.Error())
+		a.showPanelWithToast(failureText(locales.AppOpenPinEditorFailed, err))
 	}
 }
 
@@ -1369,7 +1779,7 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 	w, h := b.Dx(), b.Dy()
 	disp := maccapture.DisplayInfo{
 		DisplayID:     "image-editor",
-		Label:         "图片二次标注",
+		Label:         locales.AppEditorDisplay(),
 		LogicalBounds: maccapture.ScreenRect{X: 0, Y: 0, Width: float64(w), Height: float64(h)},
 		PixelWidth:    w,
 		PixelHeight:   h,
@@ -1383,14 +1793,20 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 			a.closeImageEditorWindow()
 			return
 		}
+		// 画布打开期间原条目可能已移入私密分组，此时无论覆盖还是另存都会留下明文图片。
+		if a.isPrivateItem(originalItem) {
+			a.closeImageEditorWindow()
+			a.showPanelWithToast(locales.AppPrivateItemBlocked())
+			return
+		}
 		img, compErr := s.CompositeSelection(a.textRasterizer)
 		if compErr != nil {
-			a.showPanelWithToast("合成二次标注失败：" + compErr.Error())
+			a.showPanelWithToast(failureText(locales.AppComposeEditFailed, compErr))
 			return
 		}
 		newPNG, encErr := capture.EncodeImage(img, domain.ImageFormatPNG)
 		if encErr != nil {
-			a.showPanelWithToast("编码二次标注图像失败：" + encErr.Error())
+			a.showPanelWithToast(failureText(locales.AppEncodeEditFailed, encErr))
 			return
 		}
 
@@ -1402,36 +1818,54 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 
 		// 若贴图不关联历史卡片且用户选择覆盖，自动转为另存为新历史记录以保留成果。
 		effectiveOverwrite := overwrite && originalItem.ID > 0
-		if _, saveErr := a.captureSvc.CommitEditedClipItem(a.ctx, originalItem, img, effectiveOverwrite); saveErr != nil {
-			a.showPanelWithToast("保存二次标注记录失败：" + saveErr.Error())
+		saved, effectiveOverwrite, conflict, saveErr := a.commitImageEdit(originalItem, img, effectiveOverwrite)
+		if saveErr != nil {
+			a.showPanelWithToast(failureText(locales.AppSaveEditFailed, saveErr))
 			return
+		}
+		if pinID != "" && effectiveOverwrite {
+			a.rememberPinBase(pinID, saved.ContentHash)
 		}
 		a.closeImageEditorWindow()
 
 		a.postToUI(func() {
 			a.reloadAllData()
+			if conflict != "" {
+				a.state.ShowToast(conflict)
+				return
+			}
 			if effectiveOverwrite {
 				if pinID != "" {
-					a.state.ShowToast("已实时更新桌面贴图并覆盖原历史卡片")
+					a.state.ShowToast(locales.AppEditUpdatedPinAndItem())
 				} else {
-					a.state.ShowToast("已保存二次标注并覆盖原卡片")
+					a.state.ShowToast(locales.AppEditReplacedItem())
 				}
 			} else {
 				if pinID != "" {
-					a.state.ShowToast("已实时更新桌面贴图并另存为新历史记录")
+					a.state.ShowToast(locales.AppEditUpdatedPinNewItem())
 				} else {
-					a.state.ShowToast("已另存为新的历史图片记录")
+					a.state.ShowToast(locales.AppEditSavedAsNew())
 				}
 			}
 		})
 	}
 
-	editorState := amberui.NewCaptureOverlayState(sess, a.secondaryTheme, amberui.CaptureModeImageEditor, amberui.CaptureOverlayActions{
+	initBeautify := a.settingsSvc.BeautifySettings()
+	sess.SetBeautifySettings(initBeautify)
+	var editorState *amberui.CaptureOverlayState
+
+	editorState = amberui.NewCaptureOverlayState(sess, a.secondaryTheme, amberui.CaptureModeImageEditor, guardedActions(a, amberui.CaptureOverlayActions{
 		OnOverwriteOriginal: func(s *capture.Session) {
 			saveEdited(s, true)
 		},
 		OnSaveAsNew: func(s *capture.Session) {
 			saveEdited(s, false)
+		},
+		OnAutoRedact: func(s *capture.Session) {
+			a.runAutoRedactAsync(s, editorState)
+		},
+		OnBeautifyChange: func(cfg domain.BeautifySettings) {
+			a.handleOverlayBeautifyChange(sess, cfg)
 		},
 		OnPin: func(s *capture.Session) {
 			if s == nil {
@@ -1440,35 +1874,35 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 			}
 			img, compErr := s.CompositeSelection(a.textRasterizer)
 			if compErr != nil {
-				a.showPanelWithToast("合成贴图失败：" + compErr.Error())
+				a.showPanelWithToast(failureText(locales.AppComposePinFailed, compErr))
 				return
 			}
 			newPNG, encErr := capture.EncodeImage(img, domain.ImageFormatPNG)
 			if encErr != nil {
-				a.showPanelWithToast("编码贴图失败：" + encErr.Error())
+				a.showPanelWithToast(failureText(locales.AppEncodePinFailed, encErr))
 				return
 			}
 			if pinID != "" {
 				if updErr := a.pinMgr.UpdatePinImage(a.ctx, pinID, newPNG); updErr != nil {
-					a.showPanelWithToast("刷新桌面贴图失败：" + updErr.Error())
+					a.showPanelWithToast(failureText(locales.AppRefreshPinFailed, updErr))
 					return
 				}
 			} else {
-				title := strings.TrimSpace(originalItem.Title)
+				title := originalItem.DisplayTitle()
 				if title == "" {
-					title = fmt.Sprintf("贴图 %d×%d", w, h)
+					title = locales.AppPinTitle(pixelSize(w, h))
 				}
 				if _, pinErr := a.pinMgr.PinImage(a.ctx, newPNG, domain.PinWindowOptions{
 					Title:            title,
 					ShowAcrossSpaces: a.settingsSvc.Current().PinAcrossSpaces,
 				}); pinErr != nil {
-					a.showPanelWithToast("创建桌面贴图失败：" + pinErr.Error())
+					a.showPanelWithToast(failureText(locales.AppCreatePinFailed, pinErr))
 					return
 				}
 			}
 			a.closeImageEditorWindow()
 			a.postToUI(func() {
-				a.state.ShowToast("已将二次标注结果贴到桌面")
+				a.state.ShowToast(locales.AppEditPinned())
 			})
 		},
 		OnOCR: func(s *capture.Session) {
@@ -1478,12 +1912,12 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 			}
 			img, compErr := s.CompositeSelection(a.textRasterizer)
 			if compErr != nil {
-				a.showPanelWithToast("合成 OCR 图像失败：" + compErr.Error())
+				a.showPanelWithToast(failureText(locales.AppComposeOCRImageFailed, compErr))
 				return
 			}
 			newPNG, encErr := capture.EncodeImage(img, domain.ImageFormatPNG)
 			if encErr != nil {
-				a.showPanelWithToast("编码 OCR 图像失败：" + encErr.Error())
+				a.showPanelWithToast(failureText(locales.AppEncodeOCRImageFailed, encErr))
 				return
 			}
 			a.closeImageEditorWindow()
@@ -1495,14 +1929,15 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 		OnCancel: func(_ *capture.Session) {
 			a.closeImageEditorWindow()
 		},
-	})
+	}))
+	editorState.SetBeautifySettings(initBeautify)
 
 	a.closeImageEditorWindow()
 
 	winW := clampInt(w+80, 720, 1120)
 	winH := clampInt(h+140, 520, 780)
 	opts := window.NewFloatingSheetOptions(
-		"AmberClipper · 图片二次标注",
+		locales.AppWindowAnnotate(),
 		winW,
 		winH,
 		680,
@@ -1511,7 +1946,7 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 		ui.View(amberui.CaptureOverlayView(editorState)),
 	)
 	win := a.createFloatingWindow(opts)
-	var cleanups []func()
+	cleanups := []func(){a.followWindowTitle(win, locales.AppWindowAnnotate)}
 	if off := win.OnClose(func(_ bool) bool {
 		a.mu.Lock()
 		if a.editorWin == win {
@@ -1529,6 +1964,7 @@ func (a *amberApp) openImageEditor(originalItem domain.ClipItem, imgBytes []byte
 	a.editorWin = win
 	a.editorState = editorState
 	a.editorWinCleanups = cleanups
+	a.editorItemID = originalItem.ID
 	a.mu.Unlock()
 
 	win.Show()
@@ -1567,14 +2003,18 @@ func (a *amberApp) closeImageEditorWindow() {
  * @param item 待贴图的剪贴板历史记录。
  */
 func (a *amberApp) triggerPinClipItem(item domain.ClipItem) {
+	if a.blockPrivateItems(item) {
+		return
+	}
 	info, err := a.pinMgr.PinClipItem(a.ctx, item, domain.PinWindowOptions{
 		ShowAcrossSpaces: a.settingsSvc.Current().PinAcrossSpaces,
 	})
 	if err != nil {
-		a.state.ShowToast("创建桌面贴图失败：" + err.Error())
+		a.state.ShowToast(failureText(locales.AppCreatePinFailed, err))
 		return
 	}
-	a.state.ShowToast(fmt.Sprintf("已创建桌面贴图（%s）", info.PinID))
+	a.rememberPinBase(info.PinID, item.ContentHash)
+	a.state.ShowToast(locales.AppPinCreated(info.PinID))
 }
 
 /**
@@ -1583,18 +2023,22 @@ func (a *amberApp) triggerPinClipItem(item domain.ClipItem) {
  * @param payload 贴图携带的图像 PNG 字节流或文本字节流。
  */
 func (a *amberApp) handlePinCopy(info domain.PinWindowInfo, payload []byte) {
+	if a.blockedByMigration() {
+		return
+	}
 	if info.ContentType == domain.ContentTypeImage && len(payload) > 0 {
 		hash := clip.ComputeContentHash(domain.ContentTypeImage, "", "", payload, nil)
+		defer a.monitor.BeginSelfWrite()()
 		a.monitor.MarkSelfWrite(0, hash)
 		if err := a.bridge.WriteImagePNG(payload); err != nil {
 			a.postToUI(func() {
-				a.state.ShowToast("复制贴图失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppCopyPinFailed, err))
 			})
 			return
 		}
 		a.monitor.MarkSelfWrite(a.bridge.PasteboardChangeCount(), hash)
 		a.postToUI(func() {
-			a.state.ShowToast("已复制贴图到剪贴板")
+			a.state.ShowToast(locales.AppPinCopied())
 		})
 		return
 	}
@@ -1608,12 +2052,12 @@ func (a *amberApp) handlePinCopy(info domain.PinWindowInfo, payload []byte) {
 	if strings.TrimSpace(text) != "" {
 		if err := a.writeTextWithSelfWrite(text, true); err != nil {
 			a.postToUI(func() {
-				a.state.ShowToast("复制贴图文本失败：" + err.Error())
+				a.state.ShowToast(failureText(locales.AppCopyPinTextFailed, err))
 			})
 			return
 		}
 		a.postToUI(func() {
-			a.state.ShowToast("已复制贴图文本到剪贴板")
+			a.state.ShowToast(locales.AppPinTextCopied())
 		})
 	}
 }
@@ -1634,8 +2078,14 @@ func (a *amberApp) triggerOCRClipItem(item domain.ClipItem) {
  * @param imageBytes 可选内存图像字节流（为空时自动从 item.MediaOriginalPath 读取）。
  */
 func (a *amberApp) runOCRAsync(item domain.ClipItem, imageBytes []byte) {
+	if a.blockPrivateItems(item) {
+		return
+	}
 	ocrWin, ocrState := a.ensureOCRWindow()
 	reqGen := a.ocrReqSeq.Add(1)
+	a.mu.Lock()
+	a.ocrItemID = item.ID
+	a.mu.Unlock()
 
 	a.postToUI(func() {
 		ocrState.SetLoading(true)
@@ -1654,17 +2104,28 @@ func (a *amberApp) runOCRAsync(item domain.ClipItem, imageBytes []byte) {
 		if a.ctx.Err() != nil || a.ocrReqSeq.Load() != reqGen {
 			return
 		}
+		fallbackNotice := a.ocrFallbackNotice()
 
 		a.postToUI(func() {
 			if a.ocrReqSeq.Load() != reqGen {
 				return
 			}
+			showFallback := func() {
+				ocrState.SetFallbackNotice(fallbackNotice)
+				if fallbackNotice != "" {
+					a.followText(ocrState.FallbackNotice, a.ocrFallbackNotice)
+				}
+			}
 			if err != nil {
-				ocrState.SetError("离线识别失败：" + err.Error())
-				a.state.ShowToast("离线 OCR 识别失败：" + err.Error())
+				showFallback()
+				ocrState.SetError(locales.AppOCRFailed(errorReason(err)))
+				a.followText(ocrState.ErrorMessage, func() string { return locales.AppOCRFailed(errorReason(err)) })
+				a.state.ShowToast(failureText(locales.AppOCRToastFailed, err))
 				return
 			}
 			ocrState.SetAnalysis(res)
+			// SetAnalysis 会清空旧提示，回退原因须在其后写入。
+			showFallback()
 			if res.UpdatedClipID > 0 {
 				a.reloadAllData()
 				// 若当前空格速览正展示同一条目，同步更新速览快照中的 OCRText。
@@ -1676,13 +2137,15 @@ func (a *amberApp) runOCRAsync(item domain.ClipItem, imageBytes []byte) {
 			}
 			switch {
 			case len(res.QRCodes) > 0 && strings.TrimSpace(res.OCR.FullText) != "":
-				a.state.ShowToast(fmt.Sprintf("离线识别完成：已提取文字与 %d 个二维码", len(res.QRCodes)))
+				a.state.ShowToast(locales.AppOCRDoneTextAndCodes(len(res.QRCodes)))
 			case len(res.QRCodes) > 0:
-				a.state.ShowToast(fmt.Sprintf("离线识别完成：检出 %d 个二维码", len(res.QRCodes)))
+				a.state.ShowToast(locales.AppOCRDoneCodes(len(res.QRCodes)))
+			case strings.TrimSpace(res.OCR.FullText) != "" && item.ID > 0 && res.UpdatedClipID == 0:
+				a.state.ShowToast(locales.AppOCRDoneItemChanged())
 			case strings.TrimSpace(res.OCR.FullText) != "":
-				a.state.ShowToast("离线 OCR 识别完成，已写入全文检索索引")
+				a.state.ShowToast(locales.AppOCRDoneIndexed())
 			default:
-				a.state.ShowToast("离线识别完成，未检出文字或二维码")
+				a.state.ShowToast(locales.AppOCRDoneEmpty())
 			}
 		})
 	})
@@ -1702,19 +2165,19 @@ func (a *amberApp) ensureOCRWindow() (window.NativeWindow, *amberui.OCRWindowSta
 	}
 	a.mu.Unlock()
 
-	ocrState := amberui.NewOCRWindowState(a.secondaryTheme, amberui.OCRWindowActions{
+	ocrState := amberui.NewOCRWindowState(a.secondaryTheme, guardedActions(a, amberui.OCRWindowActions{
 		OnCopyText: func(text string) {
 			if strings.TrimSpace(text) == "" {
 				return
 			}
 			if err := a.writeTextWithSelfWrite(text, true); err != nil {
 				a.postToUI(func() {
-					a.state.ShowToast("复制识别文本失败：" + err.Error())
+					a.state.ShowToast(failureText(locales.AppCopyOCRTextFailed, err))
 				})
 				return
 			}
 			a.postToUI(func() {
-				a.state.ShowToast("已复制识别文本到剪贴板")
+				a.state.ShowToast(locales.AppOCRTextCopied())
 			})
 		},
 		OnSaveAsTextCard: func(text string) {
@@ -1723,27 +2186,27 @@ func (a *amberApp) ensureOCRWindow() (window.NativeWindow, *amberui.OCRWindowSta
 		OnOpenURL: func(rawURL string) {
 			if !ocr.IsSafeHTTPURL(rawURL) {
 				a.postToUI(func() {
-					a.state.ShowToast("已拦截非 http/https 协议链接")
+					a.state.ShowToast(locales.AppNonHTTPBlocked())
 				})
 				return
 			}
 			if err := a.bridge.OpenURL(rawURL); err != nil {
 				a.postToUI(func() {
-					a.state.ShowToast("打开二维码链接失败：" + err.Error())
+					a.state.ShowToast(failureText(locales.AppOpenQRLinkFailed, err))
 				})
 				return
 			}
 			a.postToUI(func() {
-				a.state.ShowToast("已在默认浏览器打开二维码链接")
+				a.state.ShowToast(locales.AppQRLinkOpened())
 			})
 		},
 		OnClose: func() {
 			a.hideOCRWindow()
 		},
-	})
+	}))
 
 	opts := window.NewFloatingSheetOptions(
-		"AmberClipper · 离线文字与二维码识别",
+		locales.AppWindowOCR(),
 		640,
 		560,
 		520,
@@ -1752,7 +2215,7 @@ func (a *amberApp) ensureOCRWindow() (window.NativeWindow, *amberui.OCRWindowSta
 		ui.View(amberui.OCRWindowView(ocrState)),
 	)
 	win := a.createFloatingWindow(opts)
-	var cleanups []func()
+	cleanups := []func(){a.followWindowTitle(win, locales.AppWindowOCR)}
 	if off := win.OnClose(func(quitting bool) bool {
 		if quitting {
 			return false
@@ -1803,7 +2266,7 @@ func (a *amberApp) saveOCRTextAsClipCard(text string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		a.postToUI(func() {
-			a.state.ShowToast("识别文本为空，未创建纯文本卡片")
+			a.state.ShowToast(locales.AppOCRTextEmpty())
 		})
 		return
 	}
@@ -1825,13 +2288,13 @@ func (a *amberApp) saveOCRTextAsClipCard(text string) {
 	}
 	if _, err := a.store.Clips().UpsertByHash(a.ctx, &card); err != nil {
 		a.postToUI(func() {
-			a.state.ShowToast("存为纯文本卡片失败：" + err.Error())
+			a.state.ShowToast(failureText(locales.AppSaveTextCardFailed, err))
 		})
 		return
 	}
 	a.postToUI(func() {
 		a.reloadAllData()
-		a.state.ShowToast("已将识别文本存为纯文本卡片")
+		a.state.ShowToast(locales.AppTextCardSaved())
 	})
 }
 
@@ -1846,10 +2309,10 @@ func (a *amberApp) chooseScreenshotSaveDir() {
 	}
 
 	runPick := func() {
-		chosen, err := picker()
+		chosen, err := a.pickInSettings(picker)
 		if err != nil {
 			a.postToUI(func() {
-				a.state.ShowToast("选择截图保存目录失败：" + err.Error())
+				a.showSettingsFailure(locales.AppChooseCaptureFolderFailed, err)
 			})
 			return
 		}
@@ -1862,13 +2325,13 @@ func (a *amberApp) chooseScreenshotSaveDir() {
 		})
 		if err != nil {
 			a.postToUI(func() {
-				a.state.ShowToast("保存目录配置更新失败：" + err.Error())
+				a.showSettingsFailure(locales.AppUpdateCaptureFolderFailed, err)
 			})
 			return
 		}
 		a.postToUI(func() {
 			a.state.SyncFromSettings(updated)
-			a.state.ShowToast("已更新截图默认保存目录")
+			a.state.ShowToast(locales.AppCaptureFolderUpdated())
 		})
 	}
 
@@ -1883,11 +2346,11 @@ func (a *amberApp) chooseScreenshotSaveDir() {
  * openDataDir 在 macOS 访达中打开当前应用的本地数据目录（包含 SQLite 资料库与媒体缩略图）。
  */
 func (a *amberApp) openDataDir() {
-	if err := a.bridge.RevealInFinder(a.dataDir); err != nil {
-		a.state.ShowToast("打开本地数据目录失败：" + err.Error())
+	if err := a.bridge.RevealInFinder(a.store.BaseDir()); err != nil {
+		a.state.ShowToast(failureText(locales.AppOpenDataFolderFailed, err))
 		return
 	}
-	a.state.ShowToast("已在访达中打开本地数据目录")
+	a.state.ShowToast(locales.AppDataFolderOpened())
 }
 
 // ---------- 事件订阅、数据刷新与辅助方法 ----------
@@ -1909,9 +2372,7 @@ func (a *amberApp) handleClipboardItemCaptured(ev clip.ChangeEvent) {
 		log.Printf("amberclipper: 执行保留策略清理失败: %v", err)
 	}
 
-	a.postToUI(func() {
-		a.reloadAllData()
-	})
+	a.postToUI(a.reloadAfterBackgroundChange)
 }
 
 /**
@@ -1936,10 +2397,9 @@ func (a *amberApp) handleSettingsChanged(cfg domain.AppSettings) {
 		if cfg.EdgeSnapEnabled != prev.EdgeSnapEnabled {
 			panel.SetAutoSnapEnabled(cfg.EdgeSnapEnabled)
 		}
-		if cfg.SafeBlurEnabled != prev.SafeBlurEnabled {
-			panel.SetContentProtection(cfg.SafeBlurEnabled)
-		}
 	}
+	a.applyBatch3Settings(cfg, prev)
+	a.applySyncSettings(cfg, prev)
 
 	if cfg.PinAcrossSpaces != prev.PinAcrossSpaces && a.pinMgr != nil {
 		a.pinMgr.SetAcrossSpaces(cfg.PinAcrossSpaces)
@@ -1982,7 +2442,7 @@ func (a *amberApp) handleSettingsChanged(cfg domain.AppSettings) {
 		if err := setter(cfg.LaunchAtLogin); err != nil {
 			log.Printf("amberclipper: 更新开机自启状态失败: %v", err)
 			a.postToUI(func() {
-				a.state.ShowToast("更新开机自启失败（打包为 .app 应用后可用）")
+				a.state.ShowToast(locales.AppLaunchAtLoginFailed())
 			})
 		}
 	}
@@ -2015,18 +2475,21 @@ func (a *amberApp) handlePanelDockStateChange(snap window.DockSnapshot) {
 		a.state.SetDockEdge(snap.Edge)
 	})
 
-	nextGeom := dockSnapshotToGeometry(snap)
-	cur := a.settingsSvc.Current()
-	if cur.DockEdge == domain.DockEdge(snap.Edge) && cur.WindowGeometry == nextGeom {
-		return
-	}
-	_, err := a.settingsSvc.Update(a.ctx, func(cfg *domain.AppSettings) {
-		cfg.DockEdge = domain.DockEdge(snap.Edge)
-		cfg.WindowGeometry = nextGeom
+	// 迁移期间仍可以移动窗口，位置在结束后补存，此时写库会让界面线程一直等待。
+	a.runOrDefer(func() {
+		nextGeom := dockSnapshotToGeometry(snap)
+		cur := a.settingsSvc.Current()
+		if cur.DockEdge == domain.DockEdge(snap.Edge) && cur.WindowGeometry == nextGeom {
+			return
+		}
+		_, err := a.settingsSvc.Update(a.ctx, func(cfg *domain.AppSettings) {
+			cfg.DockEdge = domain.DockEdge(snap.Edge)
+			cfg.WindowGeometry = nextGeom
+		})
+		if err != nil {
+			log.Printf("amberclipper: 持久化窗口停靠位置失败: %v", err)
+		}
 	})
-	if err != nil {
-		log.Printf("amberclipper: 持久化窗口停靠位置失败: %v", err)
-	}
 }
 
 /**
@@ -2044,28 +2507,60 @@ func (a *amberApp) handlePanelSnapPreview(preview window.SnapPreview) {
 }
 
 /**
- * reloadAllData 在 UI 主线程同步刷新分组列表、高频来源前 6 与当前筛选页历史记录。
+ * reloadAllData 在 UI 主线程同步刷新分组列表、高频来源前 6 与当前已加载的历史记录。
  */
 func (a *amberApp) reloadAllData() {
+	a.reloadPanelMeta()
+	a.refreshItems()
+	a.refreshTrashData()
+}
+
+/**
+ * reloadPanelMeta 刷新分组列表与高频来源统计，不触碰条目列表。
+ */
+func (a *amberApp) reloadPanelMeta() {
 	if boards, err := a.store.Clips().ListPinboards(a.ctx); err == nil {
 		a.state.SetPinboards(boards)
 	}
 	if topApps, err := a.store.Clips().TopSourceApps(a.ctx, 6); err == nil {
 		a.state.SetTopSourceApps(topApps)
 	}
-	a.reloadItems(a.state.CurrentSearchQuery())
+}
+
+/**
+ * refreshItems 重新加载从首条到当前页末尾的全部条目。
+ * 直接沿用带偏移的查询会把当前页再次追加到列表末尾，造成重复卡片。
+ */
+func (a *amberApp) refreshItems() {
+	query := a.state.CurrentSearchQuery()
+	query.Limit = query.Offset + domain.DefaultSearchPageSize
+	query.Offset = 0
+	a.reloadItems(query)
 }
 
 /**
  * reloadItems 按给定查询参数检索统一资料库并刷新主面板条目与分页状态。
  * 支持 120 条分页懒加载：当 Offset > 0 时将下一页追加到已有列表末尾，否则替换首屏数据。
+ * 激活私密分组时改走内存解密检索；其余范围一律排除密文行。
  * @param query 检索与筛选参数。
  */
 func (a *amberApp) reloadItems(query domain.SearchQuery) {
-	res, err := a.store.Clips().Search(a.ctx, query)
-	if err != nil {
-		log.Printf("amberclipper: 检索历史记录失败: %v", err)
-		return
+	var (
+		res domain.SearchResult
+		err error
+	)
+	if query.PinboardID != nil && a.isEncryptedPinboard(*query.PinboardID) {
+		var ok bool
+		if res, ok = a.searchPrivateItems(*query.PinboardID, query); !ok {
+			return
+		}
+	} else {
+		query.ExcludeEncryptedLocked = true
+		if res, err = a.store.Clips().Search(a.ctx, query); err != nil {
+			log.Printf("amberclipper: 检索历史记录失败: %v", err)
+			a.noteLibraryError(err, false)
+			return
+		}
 	}
 	if query.Offset > 0 {
 		existing := a.state.Items.Peek()
@@ -2081,12 +2576,21 @@ func (a *amberApp) reloadItems(query domain.SearchQuery) {
 /**
  * postToUI 将来自后台 goroutine 的状态更新安全投递至 UI 主线程执行，
  * 严格遵守 MyGo 原生 UI 线程安全规范，禁止在后台协程中直接写入 ui.Signal。
+ * 资料库迁移期间回调会积压到结束后执行：它们多半会读写数据库，而冻结的连接会让界面线程一直等待。
  * @param fn 需要在 UI 主线程执行的状态写入回调。
  */
 func (a *amberApp) postToUI(fn func()) {
-	if fn == nil {
+	if fn == nil || a.deferWhileMigrating(fn) {
 		return
 	}
+	// 投递与执行之间迁移可能已经开始，执行时再判断一次。
+	a.dispatchToUI(func() { a.runOrDefer(fn) })
+}
+
+/**
+ * dispatchToUI 立即投递到 UI 主线程，迁移期间不积压。只用于不访问资料库的更新，例如迁移进度与主题。
+ */
+func (a *amberApp) dispatchToUI(fn func()) {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
@@ -2178,15 +2682,19 @@ func (a *amberApp) openPreferencesWindow() {
 	win := a.prefsWin
 	a.mu.Unlock()
 
-	if win != nil {
+	show := func(win window.NativeWindow) {
+		a.dispatchToUI(func() { a.state.SetPreferencesVisible(true) })
 		win.Show()
 		win.Focus()
+	}
+	if win != nil {
+		show(win)
 		return
 	}
 
 	isDark := a.currentTheme().Dark
-	prefsWin := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "AmberClipper · 偏好设置",
+	prefsWin := a.createFloatingWindow(mygo.WindowOptions{
+		Title:         locales.WindowPreferences(),
 		Width:         780,
 		Height:        540,
 		MinWidth:      660,
@@ -2197,21 +2705,22 @@ func (a *amberApp) openPreferencesWindow() {
 		StateKey:      "preferences",
 		Content:       ui.View(amberui.PreferencesView(a.state)),
 	})
-	off := prefsWin.OnClose(func(e *mygo.CloseEvent) {
-		if e.Quitting {
-			return
+	off := prefsWin.OnClose(func(quitting bool) bool {
+		if quitting {
+			return false
 		}
-		e.PreventDefault()
 		prefsWin.Hide()
+		a.dispatchToUI(func() { a.state.SetPreferencesVisible(false) })
+		return true
 	})
 	a.addCleanup(off)
+	a.addCleanup(a.followWindowTitle(prefsWin, locales.WindowPreferences))
 
 	a.mu.Lock()
 	a.prefsWin = prefsWin
 	a.mu.Unlock()
 
-	prefsWin.Show()
-	prefsWin.Focus()
+	show(prefsWin)
 }
 
 /**
@@ -2228,10 +2737,10 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 			res, err := a.paster.PasteLatestPlainText(a.ctx)
 			if err != nil {
 				if errors.Is(err, domain.ErrNotFound) {
-					a.showPanelWithToast("暂无可粘贴的剪贴板历史")
+					a.showPanelWithToast(locales.AppNothingToPaste())
 					return
 				}
-				a.showPanelWithToast("纯文本直贴失败：" + err.Error())
+				a.showPanelWithToast(failureText(locales.AppPastePlainFailed, err))
 				return
 			}
 			if res.DegradedToCopyOnly {
@@ -2253,7 +2762,7 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 			}
 			a.postToUI(func() {
 				a.state.SetDockEdge(window.DockCenter)
-				a.state.ShowToast("已复位主面板居中")
+				a.state.ShowToast(locales.AppPanelCentered())
 			})
 		},
 		window.ActionPinboardPrev: func() {
@@ -2285,6 +2794,9 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 				HideMainPanel: a.settingsSvc.Current().HidePanelOnCapture,
 			})
 		},
+		window.ActionPinToggleClickThrough: func() {
+			a.handleGlobalPinClickThroughToggle()
+		},
 	}
 
 	specs := window.DefaultShortcutSpecs()
@@ -2294,6 +2806,9 @@ func (a *amberApp) registerGlobalShortcuts(mgr *window.ShortcutManager, bindings
 			spec.Accelerator = acc
 		}
 		fn := handlers[spec.Action]
+		if fn != nil {
+			fn = a.unlessMigrating(fn)
+		}
 		st := mgr.Register(spec, fn)
 		if st.Conflict {
 			log.Printf("amberclipper: 全局快捷键 %s (%s) 注册冲突: %s", spec.Action, spec.Accelerator, st.Error)
@@ -2320,6 +2835,8 @@ func (a *amberApp) syncWindowVibrancies(systemDark bool) {
 	prefs := a.prefsWin
 	ocrWin := a.ocrWin
 	editorWin := a.editorWin
+	viewerWin := a.viewerWin
+	workshopWin := a.workshopWin
 	a.mu.Unlock()
 
 	vib := vibrancyForTheme(a.settingsSvc.ResolveTheme(systemDark).Dark)
@@ -2334,6 +2851,15 @@ func (a *amberApp) syncWindowVibrancies(systemDark bool) {
 	}
 	if editorWin != nil {
 		editorWin.SetVibrancy(vib)
+	}
+	if viewerWin != nil {
+		viewerWin.SetVibrancy(vib)
+	}
+	if workshopWin != nil {
+		workshopWin.SetVibrancy(vib)
+	}
+	if a.queueCapsuleCtrl != nil {
+		a.queueCapsuleCtrl.SetVibrancy(vib)
 	}
 }
 
@@ -2353,10 +2879,12 @@ func (a *amberApp) resolveOverlayWindowFactory() window.WindowFactory {
 
 /**
  * createFloatingWindow 使用注入工厂或默认 mygo.NewWindow 创建无边框毛玻璃二级浮窗。
+ * 内容保护统一取创建当时的生效值，会议期间才首次打开的窗口同样受保护。
  * @param opts MyGo 窗口选项。
  * @returns 统一的 window.NativeWindow 接口句柄。
  */
 func (a *amberApp) createFloatingWindow(opts mygo.WindowOptions) window.NativeWindow {
+	opts.ContentProtection = a.effectiveSafeBlur()
 	if factory := a.resolveOverlayWindowFactory(); factory != nil {
 		return factory(opts)
 	}
@@ -2406,6 +2934,7 @@ func (a *amberApp) resolveCursorDisplay() (maccapture.DisplayInfo, error) {
  */
 func (a *amberApp) writeTextWithSelfWrite(text string, plainOnly bool) error {
 	hash := clip.ComputeContentHash(domain.ContentTypeText, text, "", nil, nil)
+	defer a.monitor.BeginSelfWrite()()
 	a.monitor.MarkSelfWrite(0, hash)
 	if err := a.bridge.WriteText(text, "", plainOnly); err != nil {
 		return err
@@ -2452,9 +2981,9 @@ func (a *amberApp) addCleanup(fn func()) {
  */
 func (a *amberApp) defaultOpenDirDialog() (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title:             "选择截图默认保存目录",
+		Title:             locales.DialogCaptureFolderTitle(),
 		DefaultPath:       a.settingsSvc.Current().EffectiveScreenshotSaveDir(),
-		ButtonLabel:       "选择此目录",
+		ButtonLabel:       locales.CommonChooseFolder(),
 		Directory:         true,
 		CreateDirectories: true,
 	})
@@ -2477,19 +3006,19 @@ func (a *amberApp) defaultOpenDirDialog() (string, error) {
  */
 func defaultSaveDialog(_ context.Context, defaultDir, defaultFilename string, format domain.ImageFormat) (string, error) {
 	ext := "png"
-	filterName := "PNG 图片"
+	filterName := locales.DialogPNGImage()
 	if format == domain.ImageFormatJPG {
 		ext = "jpg"
-		filterName = "JPEG 图片"
+		filterName = locales.DialogJPEGImage()
 	}
 	defaultPath := defaultFilename
 	if strings.TrimSpace(defaultDir) != "" {
 		defaultPath = filepath.Join(defaultDir, defaultFilename)
 	}
 	chosen, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Title:             "保存截图",
+		Title:             locales.DialogSaveCaptureTitle(),
 		DefaultPath:       defaultPath,
-		ButtonLabel:       "保存",
+		ButtonLabel:       locales.CommonSave(),
 		CreateDirectories: true,
 		Filters: []mygo.FileFilter{
 			{Name: filterName, Extensions: []string{ext}},
@@ -2502,24 +3031,34 @@ func defaultSaveDialog(_ context.Context, defaultDir, defaultFilename string, fo
 }
 
 /**
- * buildCaptureOverlayContent 构造区域截图遮罩视图内容；
- * 当 autoRunOCR 为 true（⌘⇧T）时，通过 ui.Watch 监听选区锁定瞬间自动触发离线 Vision OCR 识别。
+ * buildCaptureOverlayContent 构造区域截图遮罩视图内容：
+ * 1. 当 autoRunOCR 为 true（⌘⇧T）时，在选区锁定瞬间自动触发离线 Vision OCR 识别；
+ * 2. 当窗口吸附态选中 WindowCaptureModeWindowShadow 进入编辑态时，后台调用独立窗口透明阴影捕获。
  * @param st 截图标注遮罩状态模型。
  * @param autoRunOCR 是否在选区确定后自动执行离线 OCR。
  * @returns MyGo 视图内容对象。
  */
-func buildCaptureOverlayContent(st *amberui.CaptureOverlayState, autoRunOCR bool) mygo.Content {
-	if !autoRunOCR {
-		return ui.View(amberui.CaptureOverlayView(st))
-	}
+func (a *amberApp) buildCaptureOverlayContent(st *amberui.CaptureOverlayState, autoRunOCR bool) mygo.Content {
 	return ui.View(func() {
 		amberui.CaptureOverlayView(st)()
-		triggered := false
+		ocrTriggered := false
+		shadowTriggered := false
 		ui.Watch(func() capture.SessionPhase {
 			return st.Phase.Get()
 		}, func(_, next capture.SessionPhase) {
-			if !triggered && next == capture.PhaseEditing && st.HasSelection.Peek() {
-				triggered = true
+			if next != capture.PhaseEditing || !st.HasSelection.Peek() {
+				return
+			}
+			if !shadowTriggered && st.Session != nil &&
+				st.Session.WindowMode() == domain.WindowCaptureModeWindowShadow &&
+				!st.Session.HasWindowShadowCapture() {
+				if hovered, ok := st.Session.HoveredWindow(); ok && hovered.WindowID != 0 {
+					shadowTriggered = true
+					a.captureWindowShadowAsync(st.Session, st, hovered.WindowID)
+				}
+			}
+			if autoRunOCR && !ocrTriggered {
+				ocrTriggered = true
 				st.TriggerOCR()
 			}
 		})
@@ -2537,7 +3076,7 @@ func decodeImageToNRGBA(data []byte) (*image.NRGBA, error) {
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("amberclipper: 解码图片失败: %w", err)
+		return nil, fmt.Errorf("amberclipper: 解码图片失败: %w: %w", errImageUnreadable, err)
 	}
 	b := decoded.Bounds()
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
@@ -2737,13 +3276,13 @@ func shortcutsEqual(a, b map[domain.ShortcutAction]string) bool {
 func snapPreviewMessage(edge window.DockEdge) string {
 	switch edge {
 	case window.DockLeft:
-		return "松手吸附至左侧竖向抽屉"
+		return locales.AppSnapLeft()
 	case window.DockRight:
-		return "松手吸附至右侧竖向抽屉"
+		return locales.AppSnapRight()
 	case window.DockTop:
-		return "松手吸附至顶部横向画廊"
+		return locales.AppSnapTop()
 	case window.DockBottom:
-		return "松手吸附至底部横向画廊"
+		return locales.AppSnapBottom()
 	default:
 		return ""
 	}
@@ -2823,12 +3362,18 @@ func (a *mygoFloatingWindow) SetMaximumSize(w, h int)     { a.w.SetMaximumSize(w
 func (a *mygoFloatingWindow) SetOpacity(v float64)        { a.w.SetOpacity(v) }
 func (a *mygoFloatingWindow) SetContentProtection(v bool) { a.w.SetContentProtection(v) }
 func (a *mygoFloatingWindow) SetAlwaysOnTop(v bool)       { a.w.SetAlwaysOnTop(v) }
-func (a *mygoFloatingWindow) SetVibrancy(v mygo.Vibrancy) { a.w.SetVibrancy(v) }
-func (a *mygoFloatingWindow) OnMove(fn func()) func()     { return a.w.OnMove(fn) }
-func (a *mygoFloatingWindow) OnResize(fn func()) func()   { return a.w.OnResize(fn) }
-func (a *mygoFloatingWindow) OnBlur(fn func()) func()     { return a.w.OnBlur(fn) }
-func (a *mygoFloatingWindow) Update(fn func())            { a.w.Update(fn) }
-func (a *mygoFloatingWindow) Destroy()                    { a.w.Destroy() }
+func (a *mygoFloatingWindow) SetVibrancy(v mygo.Vibrancy) {
+	a.w.SetVibrancy(v)
+}
+func (a *mygoFloatingWindow) SetInputRegion(rects []mygo.Rectangle) {
+	a.w.SetInputRegion(rects)
+}
+func (a *mygoFloatingWindow) OnMove(fn func()) func()   { return a.w.OnMove(fn) }
+func (a *mygoFloatingWindow) OnResize(fn func()) func() { return a.w.OnResize(fn) }
+func (a *mygoFloatingWindow) OnBlur(fn func()) func()   { return a.w.OnBlur(fn) }
+func (a *mygoFloatingWindow) Update(fn func())          { a.w.Update(fn) }
+func (a *mygoFloatingWindow) SetTitle(title string)     { a.w.SetTitle(title) }
+func (a *mygoFloatingWindow) Destroy()                  { a.w.Destroy() }
 func (a *mygoFloatingWindow) OnClose(fn func(bool) bool) func() {
 	return a.w.OnClose(func(e *mygo.CloseEvent) {
 		if fn != nil && fn(e.Quitting) {
@@ -2841,23 +3386,45 @@ func (a *mygoFloatingWindow) OnClose(fn func(bool) bool) func() {
  * main 为 AmberClipper 进程入口，负责构建应用实例并交由 MyGo 原生事件循环托管生命周期。
  */
 func main() {
-	application, err := newAmberApp(amberAppOptions{})
-	if err != nil {
+	instance := claimSingleInstance(mygo.App)
+	if instance == nil {
+		return
+	}
+	opts := amberAppOptions{}
+	useSystemLanguage(&opts)
+	application, err := newAmberApp(opts)
+	var problem *dataDirProblem
+	if err != nil && !errors.As(err, &problem) {
 		log.Fatalf("AmberClipper 启动失败: %v", err)
 	}
 
 	// 菜单栏常驻应用在所有窗口关闭或隐藏后继续在后台驻留。
 	window.ConfigureMenuBarApp()
 	mygo.App.OnWindowAllClosed(func() {})
-	mygo.App.OnQuit(func() {
-		application.Close()
-	})
+	closeApplication := func() {
+		if application != nil {
+			application.Close()
+		}
+	}
+	mygo.App.OnQuit(closeApplication)
 	mygo.App.WhenReady(func() {
+		if application == nil {
+			// 资料库位置不可用，系统对话框要等事件循环就绪才能显示，因此在这里询问并重新构建。
+			if application, err = launchAmberApp(opts, askDataDirProblem); err != nil {
+				if !errors.Is(err, errLaunchDeclined) {
+					log.Printf("amberclipper: 启动失败: %v", err)
+					mygo.Dialog.Error(locales.DialogLaunchFailed(), locales.DialogLaunchFailedDetail())
+				}
+				mygo.App.Quit()
+				return
+			}
+		}
 		application.startRuntime()
+		instance.started(application)
 	})
 
 	if err := mygo.App.Run(); err != nil {
-		application.Close()
+		closeApplication()
 		log.Fatal(err)
 	}
 }

@@ -57,7 +57,11 @@ func TestAllThemesContrastCompliance(t *testing.T) {
 			{name: "CardDefault", bg: th.CardDefault.Over(th.PanelGlass.Over(th.Background))},
 			{name: "CardHover", bg: th.CardHover.Over(th.PanelGlass.Over(th.Background))},
 			{name: "FocusedCardBg", bg: th.FocusedCardBg.Over(th.PanelGlass.Over(th.Background))},
+			{name: "MultiSelectBg", bg: th.MultiSelectBg.Over(th.CardDefault).Over(th.PanelGlass.Over(th.Background))},
+			{name: "MultiSelectBg 直接叠加底色", bg: th.MultiSelectBg.Over(th.CardDefault).Over(th.Background)},
 			{name: "InsetBg", bg: th.InsetBg.Over(th.CardDefault.Over(th.PanelGlass.Over(th.Background)))},
+			{name: "DiffAddBg", bg: th.DiffAddBg.Over(th.InsetBg.Over(th.CardDefault.Over(th.PanelGlass.Over(th.Background))))},
+			{name: "DiffDelBg", bg: th.DiffDelBg.Over(th.InsetBg.Over(th.CardDefault.Over(th.PanelGlass.Over(th.Background))))},
 		}
 
 		foregrounds := []struct {
@@ -152,5 +156,55 @@ func TestThemeOpacityAndUIThemeConversion(t *testing.T) {
 	}
 	if WarmJadeAmber.Typography.NativeSansStack == "" || WarmJadeAmber.Typography.NativeMonoStack == "" {
 		t.Error("原生无衬线与等宽字体栈常量不能为空")
+	}
+}
+
+/**
+ * TestBeautifyPresets 验证 4 套本地截图美化预设的完整性、查找回退逻辑与预设标签文字 WCAG AA 对比度合规性。
+ */
+func TestBeautifyPresets(t *testing.T) {
+	presets := AllBeautifyPresets()
+	if len(presets) != 4 {
+		t.Fatalf("期望内置 4 套美化预设，实际为 %d 套", len(presets))
+	}
+
+	wantIDs := []string{
+		BeautifyPresetWarmAmber,
+		BeautifyPresetIceMist,
+		BeautifyPresetSmokedSlate,
+		BeautifyPresetPurePaper,
+	}
+	for i, wantID := range wantIDs {
+		p := presets[i]
+		if p.ID != wantID {
+			t.Errorf("第 %d 套美化预设 ID 为 %q，期望 %q", i, p.ID, wantID)
+		}
+		if p.Name == "" {
+			t.Errorf("美化预设 %q 名称不能为空", p.ID)
+		}
+		if p.ShadowColor.A <= 0 || p.ShadowColor.A > 0.5 {
+			t.Errorf("美化预设 %q 阴影透明度 %.2f 超出自然柔和区间 (0, 0.5]", p.ID, p.ShadowColor.A)
+		}
+
+		if got, ok := BeautifyPresetByID("  " + wantID + " "); !ok || got.ID != wantID {
+			t.Errorf("BeautifyPresetByID(%q) 查找失败: got=%+v ok=%v", wantID, got, ok)
+		}
+
+		// 校验预设文字色在起点色与终点色上均满足 WCAG AA >= 4.5:1。
+		if rStart := ContrastRatio(p.LabelColor, p.StartColor); rStart < MinContrastAA {
+			t.Errorf("美化预设 %s 的文字色 %s 在起点色 %s 上对比度 %.2f:1 低于 %.1f:1",
+				p.ID, p.LabelColor.Hex(), p.StartColor.Hex(), rStart, MinContrastAA)
+		}
+		if rEnd := ContrastRatio(p.LabelColor, p.EndColor); rEnd < MinContrastAA {
+			t.Errorf("美化预设 %s 的文字色 %s 在终点色 %s 上对比度 %.2f:1 低于 %.1f:1",
+				p.ID, p.LabelColor.Hex(), p.EndColor.Hex(), rEnd, MinContrastAA)
+		}
+	}
+
+	if _, ok := BeautifyPresetByID("nonexistent"); ok {
+		t.Error("未知预设 ID 不应命中 BeautifyPresetByID")
+	}
+	if fallback := ResolveBeautifyPreset("unknown"); fallback.ID != BeautifyPresetWarmAmber {
+		t.Errorf("未知预设应回退至 %q，实际为 %q", BeautifyPresetWarmAmber, fallback.ID)
 	}
 }

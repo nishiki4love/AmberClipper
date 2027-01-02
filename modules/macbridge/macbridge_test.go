@@ -3,9 +3,11 @@ package macbridge
 import (
 	"bytes"
 	"errors"
+	"math"
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -326,5 +328,211 @@ func TestNativeBridgeReadOnlyCalls(t *testing.T) {
 	}
 	if err := bridge.WriteFileURLs([]string{"", "   "}); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("空路径 WriteFileURLs 应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+
+	// 验证 SimulateScrollWheel 的权限或非法坐标拦截路径，不向宿主投递真实滚轮事件。
+	if !ax1 {
+		if err := bridge.SimulateScrollWheel(100, 100, -120); !errors.Is(err, ErrAccessibilityDenied) {
+			t.Fatalf("未授权时 SimulateScrollWheel 应返回 ErrAccessibilityDenied，实际为 %v", err)
+		}
+		if err := bridge.SimulateKey("tab"); !errors.Is(err, ErrAccessibilityDenied) {
+			t.Fatalf("未授权时 SimulateKey 应返回 ErrAccessibilityDenied，实际为 %v", err)
+		}
+	} else {
+		if err := bridge.SimulateScrollWheel(math.NaN(), 100, -120); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("NaN 坐标 SimulateScrollWheel 应返回 ErrInvalidArgument，实际为 %v", err)
+		}
+		if err := bridge.SimulateScrollWheel(100, 100, 0); err != nil {
+			t.Fatalf("零增量 SimulateScrollWheel 应安全无操作返回 nil，实际为 %v", err)
+		}
+		if err := bridge.SimulateKey("unsupported_key"); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("非法按键 SimulateKey 应返回 ErrInvalidArgument，实际为 %v", err)
+		}
+	}
+
+	// 验证 RunningApps 低功耗只读枚举与 WatchWorkspaceApps 注册后立即释放。
+	apps, err := bridge.RunningApps()
+	if err != nil {
+		t.Fatalf("RunningApps 返回错误: %v", err)
+	}
+	if len(apps) == 0 {
+		t.Fatalf("macOS 宿主 RunningApps 不应为空")
+	}
+	watcher := bridge.WatchWorkspaceApps(func() {})
+	if watcher == nil {
+		t.Fatalf("WatchWorkspaceApps 返回空句柄")
+	}
+	if err := watcher.Close(); err != nil {
+		t.Fatalf("WatchWorkspaceApps Close 返回错误: %v", err)
+	}
+}
+
+/**
+ * TestFakeBridgeRunningAppsAndWatcher 验证 FakeBridge 的运行应用深拷贝与工作区应用启停监听/释放行为。
+ */
+func TestFakeBridgeRunningAppsAndWatcher(t *testing.T) {
+	fake := NewFakeBridge()
+	fake.SetRunningApps([]AppInfo{
+		{Name: "Finder", BundleID: "com.apple.finder"},
+		{Name: "zoom.us", BundleID: "us.zoom.xos"},
+	})
+
+	apps, err := fake.RunningApps()
+	if err != nil || len(apps) != 2 || apps[1].BundleID != "us.zoom.xos" {
+		t.Fatalf("RunningApps 返回异常: apps=%+v err=%v", apps, err)
+	}
+	apps[0].BundleID = "mutated"
+	apps2, _ := fake.RunningApps()
+	if apps2[0].BundleID == "mutated" {
+		t.Fatalf("RunningApps 未做深拷贝隔离")
+	}
+
+	var hits atomic.Int32
+	closer := fake.WatchWorkspaceApps(func() {
+		hits.Add(1)
+	})
+	if closer == nil || fake.WorkspaceWatcherCount() != 1 {
+		t.Fatalf("WatchWorkspaceApps 注册异常: count=%d", fake.WorkspaceWatcherCount())
+	}
+
+	fake.EmitWorkspaceChange()
+	fake.EmitWorkspaceChange()
+	if hits.Load() != 2 {
+		t.Fatalf("EmitWorkspaceChange 期望触发 2 次，实际 %d", hits.Load())
+	}
+
+	if err := closer.Close(); err != nil {
+		t.Fatalf("watcher.Close 失败: %v", err)
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("重复 watcher.Close 应幂等返回 nil: %v", err)
+	}
+	if fake.WorkspaceWatcherCount() != 0 {
+		t.Fatalf("Close 后监听句柄应归零，实际 %d", fake.WorkspaceWatcherCount())
+	}
+	fake.EmitWorkspaceChange()
+	if hits.Load() != 2 {
+		t.Fatalf("Close 后不应继续收到应用启停通知")
+	}
+}
+
+/**
+ * TestFakeBridgeSimulateKey 验证 FakeBridge 的模拟单键权限校验、合法/非法键名拦截、回调钩子与历史重置。
+ */
+func TestFakeBridgeSimulateKey(t *testing.T) {
+	fake := NewFakeBridge()
+
+	var hookKeys []string
+	fake.SetOnSimulateKey(func(key string) {
+		hookKeys = append(hookKeys, key)
+	})
+
+	// 未授权时返回 ErrAccessibilityDenied 且不触发钩子。
+	if err := fake.SimulateKey("tab"); !errors.Is(err, ErrAccessibilityDenied) {
+		t.Fatalf("未授权 SimulateKey 应返回 ErrAccessibilityDenied，实际为 %v", err)
+	}
+	if len(hookKeys) != 0 || fake.SimulateKeyCount() != 0 {
+		t.Fatalf("未授权时不应触发按键钩子或递增计数")
+	}
+
+	fake.SetAccessibility(true)
+
+	// 非法按键名应返回 ErrInvalidArgument。
+	for _, bad := range []string{"", "   ", "space", "escape", "a"} {
+		if err := fake.SimulateKey(bad); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("非法按键 %q 应返回 ErrInvalidArgument，实际为 %v", bad, err)
+		}
+	}
+
+	// 合法按键名（含大小写与 enter 别名）正常投递并记录归一化值。
+	if err := fake.SimulateKey("Tab"); err != nil {
+		t.Fatalf("SimulateKey(Tab) 失败: %v", err)
+	}
+	if err := fake.SimulateKey("return"); err != nil {
+		t.Fatalf("SimulateKey(return) 失败: %v", err)
+	}
+	if err := fake.SimulateKey("ENTER"); err != nil {
+		t.Fatalf("SimulateKey(ENTER) 失败: %v", err)
+	}
+
+	wantKeys := []string{"tab", "return", "return"}
+	if !slices.Equal(fake.SimulatedKeys(), wantKeys) || !slices.Equal(hookKeys, wantKeys) || fake.SimulateKeyCount() != 3 {
+		t.Fatalf("SimulateKey 记录异常: keys=%v hooks=%v count=%d", fake.SimulatedKeys(), hookKeys, fake.SimulateKeyCount())
+	}
+
+	// 错误注入与恢复。
+	injected := errors.New("key post failed")
+	fake.SetError("SimulateKey", injected)
+	if err := fake.SimulateKey("tab"); !errors.Is(err, injected) {
+		t.Fatalf("SimulateKey 错误注入未生效: %v", err)
+	}
+	fake.SetError("SimulateKey", nil)
+
+	fake.ResetCalls()
+	if fake.SimulateKeyCount() != 0 || len(fake.SimulatedKeys()) != 0 {
+		t.Fatalf("ResetCalls 后按键统计与列表应清零")
+	}
+}
+
+/**
+ * TestFakeBridgeSimulateScrollWheel 验证 FakeBridge 的模拟滚轮权限拦截、参数校验、回调钩子与并发计数。
+ */
+func TestFakeBridgeSimulateScrollWheel(t *testing.T) {
+	fake := NewFakeBridge()
+
+	// 未授权时返回 ErrAccessibilityDenied 且不触发钩子。
+	hookCalled := false
+	fake.SetOnScrollWheel(func(_, _ float64, _ int32) {
+		hookCalled = true
+	})
+	if err := fake.SimulateScrollWheel(320, 480, -120); !errors.Is(err, ErrAccessibilityDenied) {
+		t.Fatalf("未授权 SimulateScrollWheel 应返回 ErrAccessibilityDenied，实际为 %v", err)
+	}
+	if hookCalled || fake.SimulateScrollWheelCount() != 0 {
+		t.Fatalf("未授权时不应触发滚轮回调或递增成功计数")
+	}
+
+	// 授权后校验非法坐标拦截。
+	fake.SetAccessibility(true)
+	if err := fake.SimulateScrollWheel(math.NaN(), 200, -60); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("NaN 坐标应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+	if err := fake.SimulateScrollWheel(200, math.Inf(1), -60); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("无穷坐标应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+
+	// 正常投递应记录精确参数并触发 OnScrollWheel 回调。
+	var gotX, gotY float64
+	var gotDelta int32
+	fake.SetOnScrollWheel(func(x, y float64, deltaYPixels int32) {
+		gotX, gotY, gotDelta = x, y, deltaYPixels
+	})
+	if err := fake.SimulateScrollWheel(640.5, 360.25, -180); err != nil {
+		t.Fatalf("授权后 SimulateScrollWheel 失败: %v", err)
+	}
+	if gotX != 640.5 || gotY != 360.25 || gotDelta != -180 {
+		t.Fatalf("OnScrollWheel 参数不匹配: got=(%.2f, %.2f, %d)", gotX, gotY, gotDelta)
+	}
+	if fake.SimulateScrollWheelCount() != 1 || fake.CallCount("SimulateScrollWheel") != 4 {
+		t.Fatalf("滚轮计数异常: success=%d total=%d", fake.SimulateScrollWheelCount(), fake.CallCount("SimulateScrollWheel"))
+	}
+
+	calls := fake.Calls()
+	last := calls[len(calls)-1]
+	if last.Method != "SimulateScrollWheel" || last.X != 640.5 || last.Y != 360.25 || last.DeltaYPixels != -180 || last.Err != nil {
+		t.Fatalf("滚轮调用记录异常: %+v", last)
+	}
+
+	// 错误注入验证。
+	injected := errors.New("scroll failed")
+	fake.SetError("SimulateScrollWheel", injected)
+	if err := fake.SimulateScrollWheel(100, 100, -40); !errors.Is(err, injected) {
+		t.Fatalf("注入错误未生效: %v", err)
+	}
+	fake.SetError("SimulateScrollWheel", nil)
+
+	fake.ResetCalls()
+	if fake.SimulateScrollWheelCount() != 0 {
+		t.Fatalf("ResetCalls 后 SimulateScrollWheelCount 应归零")
 	}
 }

@@ -3,6 +3,13 @@
   "identifier": "com.example.amberclipper",
   "version": "0.1.0",
   "out": "build",
+  "i18n": { "dir": "locales", "source": "zh-Hans" },
+  "macos": {
+    "infoPlist": {
+      "CFBundleDevelopmentRegion": "en",
+      "NSLocalNetworkUsageDescription": "Used only after you turn on local network sync, to find your other devices on the same network and send data to them directly, encrypted, without any server."
+    }
+  },
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
 }

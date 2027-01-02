@@ -6,7 +6,11 @@
  */
 package macbridge
 
-import "github.com/egoist/mygo/native"
+import (
+	"io"
+
+	"github.com/egoist/mygo/native"
+)
 
 /**
  * macOS 剪贴板标准隐私与临时标记类型常量（遵循 nspasteboard.org 约定）。
@@ -124,6 +128,21 @@ type Bridge interface {
 	FrontmostApp() (AppInfo, error)
 
 	/**
+	 * RunningApps 枚举当前系统中全部正在运行的应用（调用 NSWorkspace.shared.runningApplications）。
+	 * 低功耗零子进程，供屏幕共享自动模糊检测会议与录屏进程。
+	 * @returns 当前运行应用的名称与 Bundle ID 列表。
+	 */
+	RunningApps() ([]AppInfo, error)
+
+	/**
+	 * WatchWorkspaceApps 订阅 macOS 应用启动与退出通知（NSWorkspace.didLaunchApplicationNotification / didTerminateApplicationNotification）。
+	 * 零轮询、空闲 0% CPU；当系统中有应用启停时触发 onChange 通知回调，调用返回的 io.Closer 即可停止监听并释放观察者。
+	 * @param onChange 应用启停瞬间触发的异步通知回调。
+	 * @returns 用于解除监听的 io.Closer 句柄。
+	 */
+	WatchWorkspaceApps(onChange func()) io.Closer
+
+	/**
 	 * CheckAccessibility 静默检测当前进程是否已获授辅助功能权限，不触发系统权限弹窗。
 	 * @returns 已授权返回 true，否则返回 false。
 	 */
@@ -149,6 +168,26 @@ type Bridge interface {
 	 * @returns 权限缺失或事件投递失败时返回错误。
 	 */
 	SimulatePaste() error
+
+	/**
+	 * SimulateKey 通过 CoreGraphics 向当前焦点应用发送受支持的单键按下与抬起事件，
+	 * 用于顺序粘贴队列出队后的自动附加按键（支持 "tab" 键码 48 与 "return"/"enter" 键码 36）。
+	 * 未授予辅助功能权限时静默返回 ErrAccessibilityDenied，传入不支持的按键名返回 ErrInvalidArgument。
+	 * @param key 目标按键名称（大小写不敏感，支持 "tab"、"return"、"enter"）。
+	 * @returns 权限缺失、按键非法或事件投递失败时返回错误。
+	 */
+	SimulateKey(key string) error
+
+	/**
+	 * SimulateScrollWheel 通过 CoreGraphics 在指定全局逻辑坐标处投递像素单位滚轮事件，
+	 * 用于滚动长截图驱动目标滚动区域平滑滚动。
+	 * 未授予辅助功能权限时静默返回 ErrAccessibilityDenied，不主动触发系统弹窗。
+	 * @param x 滚动目标点在主屏左上角逻辑坐标系中的水平位置（pt）。
+	 * @param y 滚动目标点在主屏左上角逻辑坐标系中的垂直位置（pt）。
+	 * @param deltaYPixels 垂直滚动像素增量（负值向下滚动查看更多内容，正值向上回滚）。
+	 * @returns 权限缺失、坐标非法或事件投递失败时返回错误。
+	 */
+	SimulateScrollWheel(x, y float64, deltaYPixels int32) error
 
 	/**
 	 * RevealInFinder 在访达中打开并高亮选中指定的文件或文件夹。

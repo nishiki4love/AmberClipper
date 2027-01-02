@@ -6,7 +6,11 @@
  */
 package window
 
-import "github.com/egoist/mygo"
+import (
+	"github.com/egoist/mygo"
+
+	"github.com/nishiki4love/AmberClipper/locales"
+)
 
 /**
  * 二级毛玻璃浮窗默认视觉与尺寸常量（对齐 DESIGN.md 第 4.3 与 6.1 节 rounded-xl: 20px）。
@@ -22,6 +26,22 @@ const (
 	DefaultFloatingSheetVibrancy = mygo.VibrancyPopover
 	/** 默认二级浮窗标题。 */
 	DefaultFloatingSheetTitle = "AmberClipper"
+	/** 独立无边框看图预览窗默认宽度（DIP）。 */
+	DefaultImageViewerWidth = 860
+	/** 独立无边框看图预览窗默认高度（DIP）。 */
+	DefaultImageViewerHeight = 620
+	/** 独立无边框看图预览窗最小宽度（DIP）。 */
+	DefaultImageViewerMinWidth = 600
+	/** 独立无边框看图预览窗最小高度（DIP）。 */
+	DefaultImageViewerMinHeight = 440
+	/** ⌘T 双栏文本工坊窗口默认宽度（DIP）。 */
+	DefaultTextWorkshopWidth = 880
+	/** ⌘T 双栏文本工坊窗口默认高度（DIP）。 */
+	DefaultTextWorkshopHeight = 580
+	/** ⌘T 双栏文本工坊窗口最小宽度（DIP）。 */
+	DefaultTextWorkshopMinWidth = 720
+	/** ⌘T 双栏文本工坊窗口最小高度（DIP）。 */
+	DefaultTextWorkshopMinHeight = 480
 )
 
 /**
@@ -84,4 +104,58 @@ func NewFloatingSheetOptions(
 		FullScreen:        false,
 		Content:           content,
 	}
+}
+
+/**
+ * NewImageViewerOptions 构造独立无边框毛玻璃看图预览窗的 MyGo 窗口选项。
+ * 复用二级毛玻璃浮窗 20px 圆角与置顶无边框规范，并提供适合看图、缩放与二次标注的默认与最小尺寸保护。
+ * @param {string} title 窗口标题（留空默认使用「图片预览」）。
+ * @param {mygo.Vibrancy} vibrancy 原生毛玻璃材质枚举。
+ * @param {mygo.Content} content 看图窗原生 UI 视图内容。
+ * @returns {mygo.WindowOptions} 构建独立看图预览窗所需的完整 MyGo 参数。
+ */
+func NewImageViewerOptions(
+	title string,
+	vibrancy mygo.Vibrancy,
+	content mygo.Content,
+) mygo.WindowOptions {
+	if title == "" {
+		title = locales.ToolsWindowViewer()
+	}
+	return NewFloatingSheetOptions(
+		title,
+		DefaultImageViewerWidth,
+		DefaultImageViewerHeight,
+		DefaultImageViewerMinWidth,
+		DefaultImageViewerMinHeight,
+		vibrancy,
+		content,
+	)
+}
+
+/**
+ * NewTextWorkshopOptions 构造 ⌘T 双栏无边框毛玻璃文本工坊独立窗口的 MyGo 窗口选项。
+ * 默认尺寸 880×580、最小尺寸 720×480、20px 圆角与原生毛玻璃材质，对齐 DESIGN.md 第 6.1 节规范。
+ * @param {string} title 窗口标题（留空默认使用「AmberClipper 文本工坊」）。
+ * @param {mygo.Vibrancy} vibrancy 原生毛玻璃材质枚举。
+ * @param {mygo.Content} content 文本工坊原生 UI 视图内容。
+ * @returns {mygo.WindowOptions} 构建文本工坊独立窗口所需的完整 MyGo 参数。
+ */
+func NewTextWorkshopOptions(
+	title string,
+	vibrancy mygo.Vibrancy,
+	content mygo.Content,
+) mygo.WindowOptions {
+	if title == "" {
+		title = locales.ToolsWindowWorkshop()
+	}
+	return NewFloatingSheetOptions(
+		title,
+		DefaultTextWorkshopWidth,
+		DefaultTextWorkshopHeight,
+		DefaultTextWorkshopMinWidth,
+		DefaultTextWorkshopMinHeight,
+		vibrancy,
+		content,
+	)
 }

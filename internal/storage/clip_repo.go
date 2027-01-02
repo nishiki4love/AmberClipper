@@ -1,11 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,9 @@ type ClipRepository struct {
 	db    *sql.DB
 	media *MediaStore
 	nowFn func() time.Time
+
+	/** janitor 负责失去引用的媒体文件，见 residueJanitor。 */
+	janitor *residueJanitor
 }
 
 /**
@@ -37,6 +41,8 @@ func NewClipRepository(db *sql.DB, media *MediaStore) *ClipRepository {
 		db:    db,
 		media: media,
 		nowFn: time.Now,
+
+		janitor: newResidueJanitor(db, media),
 	}
 }
 
@@ -48,6 +54,7 @@ func (r *ClipRepository) Create(ctx context.Context, item *domain.ClipItem) erro
 		return err
 	}
 
+	savedMedia := []string{item.MediaOriginalPath, item.MediaThumbPath}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("storage: begin create tx: %w", err)
@@ -59,6 +66,7 @@ func (r *ClipRepository) Create(ctx context.Context, item *domain.ClipItem) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("storage: commit create tx: %w", err)
 	}
+	r.janitor.unlease(savedMedia...)
 	return nil
 }
 
@@ -69,24 +77,35 @@ func (r *ClipRepository) CreateBatch(ctx context.Context, items []*domain.ClipIt
 	if len(items) == 0 {
 		return nil
 	}
+	savedMedia := make([][2]string, 0, len(items))
 	for _, item := range items {
 		if err := r.validateNewItem(item); err != nil {
 			return err
 		}
+		savedMedia = append(savedMedia, [2]string{item.MediaOriginalPath, item.MediaThumbPath})
 	}
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("storage: begin batch create tx: %w", err)
 	}
+	insert, err := prepareClipInsert(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	defer insert.close()
 	for _, item := range items {
-		if err := r.insertClipTx(ctx, tx, item); err != nil {
+		if err := r.insertClipWith(ctx, tx, insert, item); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("storage: commit batch create tx: %w", err)
+	}
+	for _, m := range savedMedia {
+		r.janitor.unlease(m[0], m[1])
 	}
 	return nil
 }
@@ -111,11 +130,49 @@ func (r *ClipRepository) GetByID(ctx context.Context, id int64) (*domain.ClipIte
 
 /**
  * Update 全量更新已有记录的可变字段并同步重建其 FTS5 全文索引行。
+ * 密文行只允许改动置顶、来源、时间等元数据；正文、密文载荷、媒体、哈希与分组必须与库内一致，
+ * 否则返回 domain.ErrEncryptedItemImmutable。明文行也不能借此标记为加密或移入私密分组。
+ * 图片换成新文件后，不再被任何条目引用的旧文件会随之删除；删除失败不影响本次更新，下次启动会补清。
  */
 func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) error {
 	if item == nil || item.ID <= 0 {
 		return fmt.Errorf("%w: invalid clip item id", domain.ErrInvalidArgument)
 	}
+	return r.updateInTx(ctx, func(*sql.Tx) (*domain.ClipItem, error) { return item, nil })
+}
+
+/**
+ * UpdateIfMatch 在同一事务内核对基线并写入，契约见 domain.ClipRepository。
+ */
+func (r *ClipRepository) UpdateIfMatch(
+	ctx context.Context, id int64, match func(current domain.ClipItem) bool, edit func(item *domain.ClipItem),
+) (*domain.ClipItem, error) {
+	var written *domain.ClipItem
+	err := r.updateInTx(ctx, func(tx *sql.Tx) (*domain.ClipItem, error) {
+		item, err := scanClipItem(tx.QueryRowContext(ctx, selectClipColumns+` FROM clip_items WHERE id = ?`, id))
+		switch {
+		case errors.Is(err, sql.ErrNoRows) || err == nil && item.DeletedAt != nil:
+			return nil, domain.ErrNotFound
+		case err != nil:
+			return nil, fmt.Errorf("storage: load clip %d for conditional update: %w", id, err)
+		case item.IsEncrypted:
+			return nil, domain.ErrEncryptedItemImmutable
+		case !match(item):
+			return nil, domain.ErrItemChanged
+		}
+		edit(&item)
+		item.ID = id
+		written = &item
+		return written, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return written, nil
+}
+
+/** validateClipUpdate 检查更新内容并补齐默认值。 */
+func (r *ClipRepository) validateClipUpdate(item *domain.ClipItem) error {
 	if !item.ContentType.Valid() {
 		return fmt.Errorf("%w: invalid content type %q", domain.ErrInvalidArgument, item.ContentType)
 	}
@@ -131,10 +188,32 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 	if item.LastCopiedAt.IsZero() {
 		item.LastCopiedAt = r.nowFn().UTC()
 	}
+	return nil
+}
 
+/** updateInTx 写入 load 在事务内给出的行。load 返回错误时放弃整个事务。 */
+func (r *ClipRepository) updateInTx(ctx context.Context, load func(tx *sql.Tx) (*domain.ClipItem, error)) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("storage: begin update tx: %w", err)
+	}
+	item, err := load(tx)
+	if err == nil {
+		err = r.validateClipUpdate(item)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	savedMedia := []string{item.MediaOriginalPath, item.MediaThumbPath}
+	r.media.adopt(&item.MediaOriginalPath, &item.MediaThumbPath)
+	existing, err := guardClipUpdateTx(ctx, tx, item)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if item.ContextApp == "" && item.ContextBundleID == "" {
+		item.ContextApp, item.ContextBundleID = existing.ContextApp, existing.ContextBundleID
 	}
 
 	res, err := tx.ExecContext(ctx, `
@@ -147,6 +226,8 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 			source_app = ?,
 			source_bundle_id = ?,
 			source_type = ?,
+			context_app = ?,
+			context_bundle_id = ?,
 			media_original_path = ?,
 			media_thumb_path = ?,
 			image_width = ?,
@@ -157,6 +238,9 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 			is_pinned = ?,
 			pinboard_id = ?,
 			is_secret = ?,
+			is_encrypted = ?,
+			encrypted_payload = ?,
+			media_encrypted = ?,
 			expires_at = ?,
 			deleted_at = ?,
 			last_copied_at = ?
@@ -170,6 +254,8 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 		item.SourceApp,
 		item.SourceBundleID,
 		string(item.SourceType),
+		item.ContextApp,
+		item.ContextBundleID,
 		item.MediaOriginalPath,
 		item.MediaThumbPath,
 		item.ImageWidth,
@@ -180,6 +266,9 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 		boolToInt(item.IsPinned),
 		nullableInt64(item.PinboardID),
 		boolToInt(item.IsSecret),
+		boolToInt(item.IsEncrypted),
+		nullableBytes(item.EncryptedPayload),
+		boolToInt(item.MediaEncrypted),
 		nullableTimeNano(item.ExpiresAt),
 		nullableTimeNano(item.DeletedAt),
 		item.LastCopiedAt.UTC().UnixNano(),
@@ -199,14 +288,47 @@ func (r *ClipRepository) Update(ctx context.Context, item *domain.ClipItem) erro
 		return domain.ErrNotFound
 	}
 
-	if err := upsertFTSTx(ctx, tx, item.ID, item.Title, item.ContentText, item.OCRText, item.SourceApp); err != nil {
-		_ = tx.Rollback()
-		return err
+	if item.IsEncrypted {
+		if err := deleteFTSTx(ctx, tx, item.ID); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	} else {
+		if err := upsertFTSTx(ctx, tx, item.ID, item.Title, item.ContentText, item.OCRText, item.SourceApp); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	var replaced []string
+	if existing.MediaOriginalPath != item.MediaOriginalPath || existing.MediaThumbPath != item.MediaThumbPath {
+		replaced, err = releaseMediaTx(ctx, tx, []string{existing.MediaOriginalPath, existing.MediaThumbPath})
+		if err != nil {
+			_ = tx.Rollback()
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("storage: commit update tx: %w", err)
 	}
+	r.janitor.unlease(savedMedia...)
+	r.dropReplacedMedia(ctx, replaced, item.MediaOriginalPath, item.MediaThumbPath)
 	return nil
+}
+
+/**
+ * dropReplacedMedia 在新文件确实落盘之后删除被替换的旧文件。
+ * 任一步失败都保留旧文件与登记，由下次启动补清，绝不冒两份都丢的风险。
+ */
+func (r *ClipRepository) dropReplacedMedia(ctx context.Context, replaced []string, current ...string) {
+	if len(replaced) == 0 {
+		return
+	}
+	for _, p := range uniquePaths(current) {
+		if syncPath(p) != nil || syncPath(filepath.Dir(p)) != nil {
+			return
+		}
+	}
+	_, _ = r.janitor.settle(context.WithoutCancel(ctx), replaced, true)
 }
 
 /**
@@ -223,16 +345,21 @@ func (r *ClipRepository) UpdateTitle(ctx context.Context, id int64, title string
 	}
 
 	var contentText, ocrText, sourceApp string
+	var isEncrypted int
 	err = tx.QueryRowContext(ctx,
-		`SELECT content_text, ocr_text, source_app FROM clip_items WHERE id = ?`,
+		`SELECT content_text, ocr_text, source_app, is_encrypted FROM clip_items WHERE id = ?`,
 		id,
-	).Scan(&contentText, &ocrText, &sourceApp)
+	).Scan(&contentText, &ocrText, &sourceApp, &isEncrypted)
 	if err != nil {
 		_ = tx.Rollback()
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
 		return fmt.Errorf("storage: load clip for title update: %w", err)
+	}
+	if isEncrypted != 0 {
+		_ = tx.Rollback()
+		return domain.ErrEncryptedItemImmutable
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE clip_items SET title = ? WHERE id = ?`, title, id); err != nil {
@@ -253,6 +380,21 @@ func (r *ClipRepository) UpdateTitle(ctx context.Context, id int64, title string
  * UpdateOCRText 回写图片记录的离线 OCR 识别文本并同步刷新 FTS5 全文索引，支持以文搜图。
  */
 func (r *ClipRepository) UpdateOCRText(ctx context.Context, id int64, ocrText string) error {
+	return r.updateOCRText(ctx, id, "", ocrText)
+}
+
+/**
+ * UpdateOCRTextIfHash 仅在条目内容仍是 contentHash 时回写识别文本，否则返回 domain.ErrNotFound。
+ * 识别耗时较长，期间图片可能已被打码覆盖，此时回写旧结果会让被遮住的文字重新可见、可搜。
+ */
+func (r *ClipRepository) UpdateOCRTextIfHash(ctx context.Context, id int64, contentHash, ocrText string) error {
+	if strings.TrimSpace(contentHash) == "" {
+		return fmt.Errorf("%w: empty content hash", domain.ErrInvalidArgument)
+	}
+	return r.updateOCRText(ctx, id, contentHash, ocrText)
+}
+
+func (r *ClipRepository) updateOCRText(ctx context.Context, id int64, wantHash, ocrText string) error {
 	if id <= 0 {
 		return domain.ErrNotFound
 	}
@@ -262,17 +404,26 @@ func (r *ClipRepository) UpdateOCRText(ctx context.Context, id int64, ocrText st
 		return fmt.Errorf("storage: begin update ocr tx: %w", err)
 	}
 
-	var title, contentText, sourceApp string
+	var title, contentText, sourceApp, hash string
+	var isEncrypted int
 	err = tx.QueryRowContext(ctx,
-		`SELECT title, content_text, source_app FROM clip_items WHERE id = ?`,
+		`SELECT title, content_text, source_app, content_hash, is_encrypted FROM clip_items WHERE id = ?`,
 		id,
-	).Scan(&title, &contentText, &sourceApp)
+	).Scan(&title, &contentText, &sourceApp, &hash, &isEncrypted)
 	if err != nil {
 		_ = tx.Rollback()
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
 		return fmt.Errorf("storage: load clip for ocr update: %w", err)
+	}
+	if isEncrypted != 0 {
+		_ = tx.Rollback()
+		return domain.ErrEncryptedItemImmutable
+	}
+	if wantHash != "" && hash != wantHash {
+		_ = tx.Rollback()
+		return domain.ErrNotFound
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE clip_items SET ocr_text = ? WHERE id = ?`, ocrText, id); err != nil {
@@ -311,43 +462,57 @@ func (r *ClipRepository) SetPinned(ctx context.Context, id int64, pinned bool) e
 }
 
 /**
- * AssignPinboard 将指定记录归类到目标分组，传入 nil 表示移出当前分组。
+ * AssignPinboard 将指定记录归类到目标普通分组，传入 nil 表示移出当前分组。
+ * 密文行绑定所属分组的密钥，单独改动分组会让它永久无法解密；明文行直接进入私密分组会让明文留在磁盘。
+ * 两种情况都返回 domain.ErrEncryptedItemImmutable，应改用 VaultService 的加密与移出接口。
  */
 func (r *ClipRepository) AssignPinboard(ctx context.Context, id int64, pinboardID *int64) error {
 	if id <= 0 {
 		return domain.ErrNotFound
 	}
-	if pinboardID != nil {
-		var exists int
-		if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinboards WHERE id = ?`, *pinboardID).Scan(&exists); err != nil {
-			return fmt.Errorf("storage: check pinboard %d: %w", *pinboardID, err)
-		}
-		if exists == 0 {
-			return domain.ErrNotFound
-		}
-	}
-
-	res, err := r.db.ExecContext(ctx, `UPDATE clip_items SET pinboard_id = ? WHERE id = ?`, nullableInt64(pinboardID), id)
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("storage: assign pinboard: %w", err)
+		return fmt.Errorf("storage: begin assign pinboard tx: %w", err)
 	}
-	affected, err := res.RowsAffected()
+	defer func() { _ = tx.Rollback() }()
+
+	encrypted, currentBoard, err := clipEncryptionStateTx(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	if affected == 0 {
-		return domain.ErrNotFound
+	if encrypted {
+		if sameOptionalID(currentBoard, pinboardID) {
+			return nil
+		}
+		return domain.ErrEncryptedItemImmutable
+	}
+	if pinboardID != nil {
+		boardEncrypted, err := pinboardEncryptedTx(ctx, tx, *pinboardID)
+		if err != nil {
+			return err
+		}
+		if boardEncrypted {
+			return domain.ErrEncryptedItemImmutable
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE clip_items SET pinboard_id = ? WHERE id = ?`, nullableInt64(pinboardID), id); err != nil {
+		return fmt.Errorf("storage: assign pinboard: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("storage: commit assign pinboard tx: %w", err)
 	}
 	return nil
 }
 
 /**
- * LatestByCopiedAt 按最近复制时间降序返回最新一条未删除记录（忽略置顶排序）。
+ * LatestByCopiedAt 按最近复制时间降序返回最新一条未删除的明文记录（忽略置顶排序）。
+ * 密文行没有可粘贴的正文，跳过后直贴取到的是最近一条可用内容。
  * 实现该可选方法后，全局无面板纯文本直贴（⌘⌥⇧V）可直接走索引 O(1) 命中。
  */
 func (r *ClipRepository) LatestByCopiedAt(ctx context.Context) (*domain.ClipItem, error) {
 	row := r.db.QueryRowContext(ctx,
-		selectClipColumns+` FROM clip_items WHERE deleted_at IS NULL ORDER BY last_copied_at DESC, id DESC LIMIT 1`,
+		selectClipColumns+` FROM clip_items WHERE deleted_at IS NULL AND is_encrypted = 0 ORDER BY last_copied_at DESC, id DESC LIMIT 1`,
 	)
 	item, err := scanClipItem(row)
 	if err != nil {
@@ -360,7 +525,10 @@ func (r *ClipRepository) LatestByCopiedAt(ctx context.Context) (*domain.ClipItem
 }
 
 /**
- * FindByHash 按内容哈希查找最新一条未删除的已有记录，不存在时返回 domain.ErrNotFound。
+ * FindByHash 按内容哈希查找最新一条未删除的已有明文记录，不存在时返回 domain.ErrNotFound。
+ * 密文行永不命中：命中会把刚复制的内容静默并入锁定分组，还会把密文媒体路径交给明文条目。
+ * 采集方会直接沿用命中图片的媒体路径写入新条目，因此返回前同样占用这些文件，规则与 MediaStore.SaveImage 一致；
+ * 文件已经不在磁盘上时视为未命中，让调用方重新落盘。
  */
 func (r *ClipRepository) FindByHash(ctx context.Context, contentHash string) (*domain.ClipItem, error) {
 	trimmed := strings.TrimSpace(contentHash)
@@ -368,7 +536,7 @@ func (r *ClipRepository) FindByHash(ctx context.Context, contentHash string) (*d
 		return nil, fmt.Errorf("%w: empty content hash", domain.ErrInvalidArgument)
 	}
 	row := r.db.QueryRowContext(ctx,
-		selectClipColumns+` FROM clip_items WHERE content_hash = ? AND deleted_at IS NULL ORDER BY last_copied_at DESC, id DESC LIMIT 1`,
+		selectClipByHash,
 		trimmed,
 	)
 	item, err := scanClipItem(row)
@@ -377,6 +545,13 @@ func (r *ClipRepository) FindByHash(ctx context.Context, contentHash string) (*d
 			return nil, domain.ErrNotFound
 		}
 		return nil, fmt.Errorf("storage: find clip by hash: %w", err)
+	}
+	if item.MediaOriginalPath != "" {
+		r.janitor.lease(item.MediaOriginalPath, item.MediaThumbPath)
+		if !fileExistsNonEmpty(item.MediaOriginalPath) {
+			r.janitor.unlease(item.MediaOriginalPath, item.MediaThumbPath)
+			return nil, domain.ErrNotFound
+		}
 	}
 	return &item, nil
 }
@@ -391,13 +566,27 @@ func (r *ClipRepository) UpsertByHash(ctx context.Context, item *domain.ClipItem
 		return false, err
 	}
 
+	savedMedia := []string{item.MediaOriginalPath, item.MediaThumbPath}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("storage: begin upsert tx: %w", err)
 	}
+	r.media.adopt(&item.MediaOriginalPath, &item.MediaThumbPath)
+
+	// 自动归类依赖缓存，分组刚改成私密时可能仍指向旧目标。此处只放弃归类，不丢弃刚复制的内容。
+	if item.PinboardID != nil {
+		boardEncrypted, lookupErr := pinboardEncryptedTx(ctx, tx, *item.PinboardID)
+		if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
+			_ = tx.Rollback()
+			return false, lookupErr
+		}
+		if boardEncrypted {
+			item.PinboardID = nil
+		}
+	}
 
 	row := tx.QueryRowContext(ctx,
-		selectClipColumns+` FROM clip_items WHERE content_hash = ? AND deleted_at IS NULL ORDER BY last_copied_at DESC, id DESC LIMIT 1`,
+		selectClipByHash,
 		item.ContentHash,
 	)
 	existing, err := scanClipItem(row)
@@ -414,6 +603,7 @@ func (r *ClipRepository) UpsertByHash(ctx context.Context, item *domain.ClipItem
 		if err := tx.Commit(); err != nil {
 			return false, fmt.Errorf("storage: commit upsert insert tx: %w", err)
 		}
+		r.janitor.unlease(savedMedia...)
 		return false, nil
 	}
 
@@ -425,6 +615,8 @@ func (r *ClipRepository) UpsertByHash(ctx context.Context, item *domain.ClipItem
 			source_app = ?,
 			source_bundle_id = ?,
 			source_type = ?,
+			context_app = ?,
+			context_bundle_id = ?,
 			media_original_path = ?,
 			media_thumb_path = ?,
 			image_width = ?,
@@ -443,6 +635,8 @@ func (r *ClipRepository) UpsertByHash(ctx context.Context, item *domain.ClipItem
 		merged.SourceApp,
 		merged.SourceBundleID,
 		string(merged.SourceType),
+		merged.ContextApp,
+		merged.ContextBundleID,
 		merged.MediaOriginalPath,
 		merged.MediaThumbPath,
 		merged.ImageWidth,
@@ -460,13 +654,17 @@ func (r *ClipRepository) UpsertByHash(ctx context.Context, item *domain.ClipItem
 		return false, fmt.Errorf("storage: update deduplicated clip %d: %w", merged.ID, err)
 	}
 
-	if err := upsertFTSTx(ctx, tx, merged.ID, merged.Title, merged.ContentText, merged.OCRText, merged.SourceApp); err != nil {
-		_ = tx.Rollback()
-		return false, err
+	// 重复复制通常只刷新时间，索引内容不变时不重写：secure-delete 下改写一行索引要数毫秒。
+	if merged.Title != existing.Title || merged.OCRText != existing.OCRText || merged.SourceApp != existing.SourceApp {
+		if err := upsertFTSTx(ctx, tx, merged.ID, merged.Title, merged.ContentText, merged.OCRText, merged.SourceApp); err != nil {
+			_ = tx.Rollback()
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("storage: commit upsert update tx: %w", err)
 	}
+	r.janitor.unlease(savedMedia...)
 
 	*item = merged
 	return true, nil
@@ -510,8 +708,13 @@ func (r *ClipRepository) Search(ctx context.Context, query domain.SearchQuery) (
 		}
 	}
 
-	if !query.IncludeDeleted {
+	if query.OnlyDeleted {
+		conditions = append(conditions, "c.deleted_at IS NOT NULL")
+	} else if !query.IncludeDeleted {
 		conditions = append(conditions, "c.deleted_at IS NULL")
+	}
+	if query.ExcludeEncryptedLocked {
+		conditions = append(conditions, "c.is_encrypted = 0")
 	}
 
 	if len(query.ContentTypes) > 0 {
@@ -547,17 +750,28 @@ func (r *ClipRepository) Search(ctx context.Context, query domain.SearchQuery) (
 	}
 
 	/**
-	 * 采用延迟物化 CTE：先仅收集轻量排序键 (id, is_pinned, last_copied_at) 完成单次 FTS5 匹配、
-	 * 总数统计与 Top-K 分页裁剪，最后仅对当前页的至多 limit 条记录回表读取全部 23 列，
-	 * 显著降低高命中查询的内存拷贝与排序开销。
+	 * 采用延迟物化 CTE：先仅收集轻量排序键完成单次 FTS5 匹配、总数统计与 Top-K 分页裁剪，
+	 * 最后仅对当前页的至多 limit 条记录回表读取全部 23 列，显著降低高命中查询的内存拷贝与排序开销。
+	 * 当 query.OnlyDeleted 为 true 时，走 idx_clip_items_trash 按 deleted_at DESC, id DESC 排序。
 	 */
-	listSQL := "WITH matched AS MATERIALIZED (" +
-		"SELECT c.id, c.is_pinned, c.last_copied_at " + fromClause.String() + whereSQL +
-		") " +
-		selectClipColumnsAliased + ", (SELECT COUNT(*) FROM matched) AS total_count " +
-		"FROM (SELECT id, is_pinned, last_copied_at FROM matched ORDER BY is_pinned DESC, last_copied_at DESC, id DESC LIMIT ? OFFSET ?) p " +
-		"INNER JOIN clip_items c ON c.id = p.id " +
-		"ORDER BY p.is_pinned DESC, p.last_copied_at DESC, p.id DESC"
+	var listSQL string
+	if query.OnlyDeleted {
+		listSQL = "WITH matched AS MATERIALIZED (" +
+			"SELECT c.id, c.deleted_at " + fromClause.String() + whereSQL +
+			") " +
+			selectClipColumnsAliased + ", (SELECT COUNT(*) FROM matched) AS total_count " +
+			"FROM (SELECT id, deleted_at FROM matched ORDER BY deleted_at DESC, id DESC LIMIT ? OFFSET ?) p " +
+			"INNER JOIN clip_items c ON c.id = p.id " +
+			"ORDER BY p.deleted_at DESC, p.id DESC"
+	} else {
+		listSQL = "WITH matched AS MATERIALIZED (" +
+			"SELECT c.id, c.is_pinned, c.last_copied_at " + fromClause.String() + whereSQL +
+			") " +
+			selectClipColumnsAliased + ", (SELECT COUNT(*) FROM matched) AS total_count " +
+			"FROM (SELECT id, is_pinned, last_copied_at FROM matched ORDER BY is_pinned DESC, last_copied_at DESC, id DESC LIMIT ? OFFSET ?) p " +
+			"INNER JOIN clip_items c ON c.id = p.id " +
+			"ORDER BY p.is_pinned DESC, p.last_copied_at DESC, p.id DESC"
+	}
 	listArgs := append(append([]any{}, args...), limit, offset)
 
 	rows, err := r.db.QueryContext(ctx, listSQL, listArgs...)
@@ -606,8 +820,9 @@ func (r *ClipRepository) LocateHistoryIndex(ctx context.Context, id int64) (int,
 	var isPinned int
 	var lastCopiedAt int64
 	var deletedAt sql.NullInt64
+	// 全部历史不展示密文行，定位与排位都要使用同一口径，否则页码会偏移。
 	err := r.db.QueryRowContext(ctx,
-		`SELECT is_pinned, last_copied_at, deleted_at FROM clip_items WHERE id = ?`,
+		`SELECT is_pinned, last_copied_at, deleted_at FROM clip_items WHERE id = ? AND is_encrypted = 0`,
 		id,
 	).Scan(&isPinned, &lastCopiedAt, &deletedAt)
 	if err != nil {
@@ -623,7 +838,7 @@ func (r *ClipRepository) LocateHistoryIndex(ctx context.Context, id int64) (int,
 	var pos int
 	err = r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM clip_items
-		WHERE deleted_at IS NULL
+		WHERE deleted_at IS NULL AND is_encrypted = 0
 		  AND (
 		      is_pinned > ?
 		      OR (is_pinned = ? AND last_copied_at > ?)
@@ -647,29 +862,33 @@ func (r *ClipRepository) SoftDelete(ctx context.Context, ids []int64, deletedAt 
 	if deletedAt.IsZero() {
 		deletedAt = r.nowFn().UTC()
 	}
-	deletedNano := deletedAt.UTC().UnixNano()
 
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("storage: begin soft delete tx: %w", err)
 	}
-	for _, chunk := range chunkInt64s(uniqueIDs, sqliteBatchChunkSize) {
-		args := make([]any, 0, len(chunk)+1)
-		args = append(args, deletedNano)
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		stmt := fmt.Sprintf(
-			`UPDATE clip_items SET deleted_at = ? WHERE id IN (%s) AND deleted_at IS NULL`,
-			makePlaceholders(len(chunk)),
-		)
-		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("storage: soft delete clips: %w", err)
-		}
+	if err := softDeleteIDsTx(ctx, tx, uniqueIDs, deletedAt); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("storage: commit soft delete tx: %w", err)
+	}
+	return nil
+}
+
+/**
+ * softDeleteIDsTx 在调用方事务内把仍可见的记录标记为已删除。
+ */
+func softDeleteIDsTx(ctx context.Context, tx *sql.Tx, ids []int64, deletedAt time.Time) error {
+	for _, chunk := range chunkInt64s(ids, sqliteBatchChunkSize) {
+		args := append([]any{deletedAt.UTC().UnixNano()}, int64SliceToArgs(chunk)...)
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`UPDATE clip_items SET deleted_at = ? WHERE id IN (%s) AND deleted_at IS NULL`,
+			makePlaceholders(len(chunk)),
+		), args...); err != nil {
+			return fmt.Errorf("storage: soft delete clips: %w", err)
+		}
 	}
 	return nil
 }
@@ -706,9 +925,10 @@ func (r *ClipRepository) Restore(ctx context.Context, ids []int64) error {
 
 /**
  * HardDelete 在事务内彻底删除目标数据库记录与 FTS 索引，并同步物理清理已无任何记录引用的磁盘原图与缩略图。
+ * 这是用户的主动删除，仍然可见的条目会留下墓碑，让其他设备一并删除。
  */
 func (r *ClipRepository) HardDelete(ctx context.Context, ids []int64) (domain.CleanupResult, error) {
-	return r.hardDeleteIDs(ctx, dedupePositiveIDs(ids))
+	return r.hardDeleteIDs(ctx, dedupePositiveIDs(ids), true)
 }
 
 /**
@@ -741,7 +961,19 @@ func (r *ClipRepository) EmptyTrash(ctx context.Context) (domain.CleanupResult, 
 	if err != nil {
 		return domain.CleanupResult{}, fmt.Errorf("storage: list trash ids: %w", err)
 	}
-	return r.hardDeleteIDs(ctx, ids)
+	return r.hardDeleteIDs(ctx, ids, false)
+}
+
+/**
+ * CountTrash 统计当前位于本地 24 小时回收站中的软删除记录总数。
+ * 该查询直接命中 idx_clip_items_trash 部分索引，开销极低。
+ */
+func (r *ClipRepository) CountTrash(ctx context.Context) (int64, error) {
+	var count int64
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM clip_items WHERE deleted_at IS NOT NULL`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("storage: count trash clips: %w", err)
+	}
+	return count, nil
 }
 
 /**
@@ -759,7 +991,7 @@ func (r *ClipRepository) PurgeExpiredSecrets(ctx context.Context, now time.Time)
 	if err != nil {
 		return domain.CleanupResult{}, fmt.Errorf("storage: query expired secrets: %w", err)
 	}
-	return r.hardDeleteIDs(ctx, ids)
+	return r.hardDeleteIDs(ctx, ids, false)
 }
 
 /**
@@ -776,7 +1008,7 @@ func (r *ClipRepository) PurgeExpiredTrash(ctx context.Context, cutoff time.Time
 	if err != nil {
 		return domain.CleanupResult{}, fmt.Errorf("storage: query expired trash: %w", err)
 	}
-	return r.hardDeleteIDs(ctx, ids)
+	return r.hardDeleteIDs(ctx, ids, false)
 }
 
 /**
@@ -846,7 +1078,7 @@ func (r *ClipRepository) EnforceRetention(
 		}
 	}
 
-	return r.hardDeleteIDs(ctx, orderedIDs)
+	return r.hardDeleteIDs(ctx, orderedIDs, false)
 }
 
 /**
@@ -854,7 +1086,7 @@ func (r *ClipRepository) EnforceRetention(
  */
 func (r *ClipRepository) ListPinboards(ctx context.Context) ([]domain.Pinboard, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, name, color_token, sort_order, is_system, smart_rule_json, is_encrypted, created_at, updated_at
+		SELECT id, name, color_token, sort_order, is_system, smart_rule_json, smart_rule_version, auto_apply_enabled, is_encrypted, vault_id, created_at, updated_at
 		FROM pinboards
 		ORDER BY sort_order ASC, id ASC
 	`)
@@ -885,7 +1117,7 @@ func (r *ClipRepository) GetPinboard(ctx context.Context, id int64) (*domain.Pin
 		return nil, domain.ErrNotFound
 	}
 	row := r.db.QueryRowContext(ctx, `
-		SELECT id, name, color_token, sort_order, is_system, smart_rule_json, is_encrypted, created_at, updated_at
+		SELECT id, name, color_token, sort_order, is_system, smart_rule_json, smart_rule_version, auto_apply_enabled, is_encrypted, vault_id, created_at, updated_at
 		FROM pinboards
 		WHERE id = ?
 	`, id)
@@ -927,15 +1159,18 @@ func (r *ClipRepository) CreatePinboard(ctx context.Context, board *domain.Pinbo
 	}
 
 	res, err := r.db.ExecContext(ctx, `
-		INSERT INTO pinboards (name, color_token, sort_order, is_system, smart_rule_json, is_encrypted, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO pinboards (name, color_token, sort_order, is_system, smart_rule_json, smart_rule_version, auto_apply_enabled, is_encrypted, vault_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		board.Name,
 		board.ColorToken,
 		board.SortOrder,
 		boolToInt(board.IsSystem),
 		board.SmartRuleJSON,
+		board.SmartRuleVersion,
+		boolToInt(board.AutoApplyEnabled),
 		boolToInt(board.IsEncrypted),
+		nullableInt64(board.VaultID),
 		board.CreatedAt.UTC().UnixNano(),
 		board.UpdatedAt.UTC().UnixNano(),
 	)
@@ -963,13 +1198,30 @@ func (r *ClipRepository) UpdatePinboard(ctx context.Context, board *domain.Pinbo
 	}
 	board.UpdatedAt = r.nowFn().UTC()
 
+	// 已绑定加密库的分组以 encrypted_vaults 为准。界面持有的旧快照改名时不得顺带解除加密标记或恢复自动归类。
+	var vaultID int64
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM encrypted_vaults WHERE pinboard_id = ?`, board.ID).Scan(&vaultID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("storage: check pinboard %d vault: %w", board.ID, err)
+	}
+	if err == nil {
+		board.IsEncrypted = true
+		board.VaultID = &vaultID
+		board.AutoApplyEnabled = false
+		board.SmartRuleJSON = ""
+		board.SmartRuleVersion = 0
+	}
+
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE pinboards SET
 			name = ?,
 			color_token = ?,
 			sort_order = ?,
 			smart_rule_json = ?,
+			smart_rule_version = ?,
+			auto_apply_enabled = ?,
 			is_encrypted = ?,
+			vault_id = ?,
 			updated_at = ?
 		WHERE id = ?
 	`,
@@ -977,7 +1229,10 @@ func (r *ClipRepository) UpdatePinboard(ctx context.Context, board *domain.Pinbo
 		board.ColorToken,
 		board.SortOrder,
 		board.SmartRuleJSON,
+		board.SmartRuleVersion,
+		boolToInt(board.AutoApplyEnabled),
 		boolToInt(board.IsEncrypted),
+		nullableInt64(board.VaultID),
 		board.UpdatedAt.UTC().UnixNano(),
 		board.ID,
 	)
@@ -997,6 +1252,8 @@ func (r *ClipRepository) UpdatePinboard(ctx context.Context, board *domain.Pinbo
 /**
  * DeletePinboard 删除非系统分组；
  * 当 deleteItems 为 true 时将组内正常记录移入回收站并解除分组关联，否则仅解除关联保留历史记录。
+ * encrypted_vaults 会随分组级联删除，密文条目此后再也无法解密：deleteItems 为 true 时连同 .enc 文件永久删除，
+ * 为 false 且仍有密文条目（含回收站）时返回 domain.ErrVaultNotEmpty，调用方应先执行 VaultService.ReleaseVault。
  * 尝试删除内置系统分组时返回 domain.ErrSystemPinboardProtected。
  */
 func (r *ClipRepository) DeletePinboard(ctx context.Context, id int64, deleteItems bool, deletedAt time.Time) error {
@@ -1026,6 +1283,21 @@ func (r *ClipRepository) DeletePinboard(ctx context.Context, id int64, deleteIte
 		return domain.ErrSystemPinboardProtected
 	}
 
+	encryptedIDs, err := queryIDsTx(ctx, tx, `SELECT id FROM clip_items WHERE pinboard_id = ? AND is_encrypted = 1`, id)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("storage: list encrypted items of pinboard %d: %w", id, err)
+	}
+	if len(encryptedIDs) > 0 && !deleteItems {
+		_ = tx.Rollback()
+		return domain.ErrVaultNotEmpty
+	}
+	_, encryptedMedia, err := hardDeleteIDsTx(ctx, tx, encryptedIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+
 	if deleteItems {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE clip_items
@@ -1048,11 +1320,13 @@ func (r *ClipRepository) DeletePinboard(ctx context.Context, id int64, deleteIte
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("storage: commit delete pinboard tx: %w", err)
 	}
-	return nil
+	_, err = r.janitor.settle(context.WithoutCancel(ctx), encryptedMedia, false)
+	return err
 }
 
 /**
  * TopSourceApps 按未删除记录出现频次降序返回前 limit（默认 6）个高频来源应用统计。
+ * 密文行不计入，否则在锁定状态下也能从来源筛选看出私密分组里有哪些应用的内容。
  */
 func (r *ClipRepository) TopSourceApps(ctx context.Context, limit int) ([]domain.SourceAppStat, error) {
 	if limit <= 0 {
@@ -1061,7 +1335,7 @@ func (r *ClipRepository) TopSourceApps(ctx context.Context, limit int) ([]domain
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT source_app, source_bundle_id, COUNT(*) AS cnt
 		FROM clip_items
-		WHERE deleted_at IS NULL
+		WHERE deleted_at IS NULL AND is_encrypted = 0
 		  AND (source_app != '' OR source_bundle_id != '')
 		GROUP BY source_app, source_bundle_id
 		ORDER BY cnt DESC, MAX(last_copied_at) DESC, source_app ASC
@@ -1118,23 +1392,91 @@ func (r *ClipRepository) validateNewItem(item *domain.ClipItem) error {
 	if item.ByteSize == 0 && item.ContentText != "" {
 		item.ByteSize = int64(len(item.ContentText))
 	}
+	normalizeContext(item)
 	return nil
 }
+
+/**
+ * normalizeContext 在入库时补齐条目产生时所在的应用。剪贴板条目的来源应用就是当时的前台应用，
+ * 截图则由采集方在遮罩弹出之前单独记录。敏感凭证与密文行不参与关联，也不保留该信息。
+ */
+func normalizeContext(item *domain.ClipItem) {
+	if item.IsSecret || item.IsEncrypted {
+		item.ContextApp, item.ContextBundleID = "", ""
+		return
+	}
+	item.ContextApp, item.ContextBundleID = item.EffectiveContext()
+}
+
+const insertClipSQL = `
+		INSERT INTO clip_items (
+			content_type, title, content_text, rich_html, content_hash,
+			source_app, source_bundle_id, source_type, context_app, context_bundle_id,
+			media_original_path, media_thumb_path, image_width, image_height,
+			byte_size, char_count, ocr_text,
+			is_pinned, pinboard_id, is_secret,
+			is_encrypted, encrypted_payload, media_encrypted,
+			expires_at, deleted_at, created_at, last_copied_at,
+			sync_uuid, sync_version, sync_updated_at, sync_origin_device, sync_dirty
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ` + sqlDeviceID + `, ?)`
 
 /**
  * insertClipTx 在给定事务内向 clip_items 与 clip_items_fts 原子写入记录并回填 item.ID。
  */
 func (r *ClipRepository) insertClipTx(ctx context.Context, tx *sql.Tx, item *domain.ClipItem) error {
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO clip_items (
-			content_type, title, content_text, rich_html, content_hash,
-			source_app, source_bundle_id, source_type,
-			media_original_path, media_thumb_path, image_width, image_height,
-			byte_size, char_count, ocr_text,
-			is_pinned, pinboard_id, is_secret,
-			expires_at, deleted_at, created_at, last_copied_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
+	insert, err := prepareClipInsert(ctx, tx)
+	if err != nil {
+		return err
+	}
+	defer insert.close()
+	return r.insertClipWith(ctx, tx, insert, item)
+}
+
+/**
+ * clipInsert 为一次事务内复用的插入语句。编译 clip_items 的插入要一并解析表上的触发器，批量写入时逐条编译代价很高。
+ */
+type clipInsert struct {
+	clip, fts *sql.Stmt
+}
+
+func prepareClipInsert(ctx context.Context, tx *sql.Tx) (clipInsert, error) {
+	clip, err := tx.PrepareContext(ctx, insertClipSQL)
+	if err != nil {
+		return clipInsert{}, fmt.Errorf("storage: prepare clip insert: %w", err)
+	}
+	fts, err := tx.PrepareContext(ctx, insertFTSSQL)
+	if err != nil {
+		_ = clip.Close()
+		return clipInsert{}, fmt.Errorf("storage: prepare fts insert: %w", err)
+	}
+	return clipInsert{clip: clip, fts: fts}, nil
+}
+
+func (i clipInsert) close() {
+	_ = i.clip.Close()
+	_ = i.fts.Close()
+}
+
+/**
+ * insertClipWith 使用已编译的语句写入单条记录。
+ */
+func (r *ClipRepository) insertClipWith(ctx context.Context, tx *sql.Tx, insert clipInsert, item *domain.ClipItem) error {
+	if item.IsEncrypted {
+		item.Title = ""
+		item.ContentText = ""
+		item.RichHTML = ""
+		item.OCRText = ""
+	} else if err := rejectEncryptedBoardTx(ctx, tx, item.PinboardID); err != nil {
+		return err
+	}
+	r.media.adopt(&item.MediaOriginalPath, &item.MediaThumbPath)
+	// 主要写入路径直接给出同步元数据，省去新增触发器的一次回写；绕过仓储的插入仍由触发器补齐，两处规则必须一致。
+	uuid, err := newSyncUUID()
+	if err != nil {
+		return err
+	}
+	syncable := boolToInt(item.DeletedAt == nil && !item.IsSecret && !item.IsEncrypted)
+	res, err := insert.clip.ExecContext(ctx,
 		string(item.ContentType),
 		item.Title,
 		item.ContentText,
@@ -1143,6 +1485,8 @@ func (r *ClipRepository) insertClipTx(ctx context.Context, tx *sql.Tx, item *dom
 		item.SourceApp,
 		item.SourceBundleID,
 		string(item.SourceType),
+		item.ContextApp,
+		item.ContextBundleID,
 		item.MediaOriginalPath,
 		item.MediaThumbPath,
 		item.ImageWidth,
@@ -1153,10 +1497,14 @@ func (r *ClipRepository) insertClipTx(ctx context.Context, tx *sql.Tx, item *dom
 		boolToInt(item.IsPinned),
 		nullableInt64(item.PinboardID),
 		boolToInt(item.IsSecret),
+		boolToInt(item.IsEncrypted),
+		nullableBytes(item.EncryptedPayload),
+		boolToInt(item.MediaEncrypted),
 		nullableTimeNano(item.ExpiresAt),
 		nullableTimeNano(item.DeletedAt),
 		item.CreatedAt.UTC().UnixNano(),
 		item.LastCopiedAt.UTC().UnixNano(),
+		uuid, syncable, r.nowFn().UTC().UnixNano(), syncable,
 	)
 	if err != nil {
 		return fmt.Errorf("storage: insert clip item: %w", err)
@@ -1167,14 +1515,22 @@ func (r *ClipRepository) insertClipTx(ctx context.Context, tx *sql.Tx, item *dom
 	}
 	item.ID = id
 
-	return upsertFTSTx(ctx, tx, item.ID, item.Title, item.ContentText, item.OCRText, item.SourceApp)
+	if item.IsEncrypted {
+		return deleteFTSTx(ctx, tx, item.ID)
+	}
+	// 主键自增且不复用，新行不可能已有索引，省去先删后插。
+	if _, err := insert.fts.ExecContext(ctx, ftsArgs(item.ID, item.Title, item.ContentText, item.OCRText, item.SourceApp)...); err != nil {
+		return fmt.Errorf("storage: insert fts row %d: %w", item.ID, err)
+	}
+	return nil
 }
 
 /**
  * hardDeleteIDs 在事务内彻底删除指定 ID 集合的数据库记录与 FTS 索引，
  * 计算零引用孤立媒体路径并在事务提交后立即物理删除对应磁盘文件。
+ * @param byUser 为 true 时先把仍可见的条目标记为已删除，由触发器写入墓碑；保留策略与到期销毁只影响本机，传 false。
  */
-func (r *ClipRepository) hardDeleteIDs(ctx context.Context, ids []int64) (domain.CleanupResult, error) {
+func (r *ClipRepository) hardDeleteIDs(ctx context.Context, ids []int64, byUser bool) (domain.CleanupResult, error) {
 	result := domain.CleanupResult{
 		DeletedIDs:        []int64{},
 		RemovedMediaPaths: []string{},
@@ -1188,88 +1544,27 @@ func (r *ClipRepository) hardDeleteIDs(ctx context.Context, ids []int64) (domain
 	if err != nil {
 		return result, fmt.Errorf("storage: begin hard delete tx: %w", err)
 	}
-
-	deletedIDs := make([]int64, 0, len(ids))
-	candidateMedia := make([]string, 0, len(ids)*2)
-	mediaSeen := make(map[string]struct{}, len(ids)*2)
-
-	for _, chunk := range chunkInt64s(ids, sqliteBatchChunkSize) {
-		args := int64SliceToArgs(chunk)
-		querySQL := fmt.Sprintf(
-			`SELECT id, media_original_path, media_thumb_path FROM clip_items WHERE id IN (%s)`,
-			makePlaceholders(len(chunk)),
-		)
-		rows, err := tx.QueryContext(ctx, querySQL, args...)
-		if err != nil {
-			_ = tx.Rollback()
-			return result, fmt.Errorf("storage: inspect clips for hard delete: %w", err)
-		}
-		for rows.Next() {
-			var id int64
-			var origPath, thumbPath string
-			if err := rows.Scan(&id, &origPath, &thumbPath); err != nil {
-				rows.Close()
-				_ = tx.Rollback()
-				return result, fmt.Errorf("storage: scan clip for hard delete: %w", err)
-			}
-			deletedIDs = append(deletedIDs, id)
-			for _, p := range []string{origPath, thumbPath} {
-				p = strings.TrimSpace(p)
-				if p == "" {
-					continue
-				}
-				if _, ok := mediaSeen[p]; !ok {
-					mediaSeen[p] = struct{}{}
-					candidateMedia = append(candidateMedia, p)
-				}
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			_ = tx.Rollback()
-			return result, fmt.Errorf("storage: iterate clips for hard delete: %w", err)
-		}
-		rows.Close()
+	if byUser {
+		err = softDeleteIDsTx(ctx, tx, ids, r.nowFn().UTC())
 	}
-
+	var deletedIDs []int64
+	var unreferencedMedia []string
+	if err == nil {
+		deletedIDs, unreferencedMedia, err = hardDeleteIDsTx(ctx, tx, ids)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return result, err
+	}
 	if len(deletedIDs) == 0 {
 		_ = tx.Rollback()
 		return result, nil
 	}
-
-	for _, chunk := range chunkInt64s(deletedIDs, sqliteBatchChunkSize) {
-		args := int64SliceToArgs(chunk)
-		placeholders := makePlaceholders(len(chunk))
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM clip_items_fts WHERE rowid IN (%s)`, placeholders), args...); err != nil {
-			_ = tx.Rollback()
-			return result, fmt.Errorf("storage: delete fts rows: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM clip_items WHERE id IN (%s)`, placeholders), args...); err != nil {
-			_ = tx.Rollback()
-			return result, fmt.Errorf("storage: delete clip rows: %w", err)
-		}
-	}
-
-	unreferencedMedia := make([]string, 0, len(candidateMedia))
-	for _, mediaPath := range candidateMedia {
-		var refCount int
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM clip_items WHERE media_original_path = ? OR media_thumb_path = ?`,
-			mediaPath, mediaPath,
-		).Scan(&refCount); err != nil {
-			_ = tx.Rollback()
-			return result, fmt.Errorf("storage: check remaining media references: %w", err)
-		}
-		if refCount == 0 {
-			unreferencedMedia = append(unreferencedMedia, mediaPath)
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("storage: commit hard delete tx: %w", err)
 	}
 
-	removedPaths, removeErr := r.removeMediaFiles(unreferencedMedia)
+	removedPaths, removeErr := r.janitor.settle(context.WithoutCancel(ctx), unreferencedMedia, false)
 	result.DeletedIDs = deletedIDs
 	result.RemovedMediaPaths = removedPaths
 	result.Count = len(deletedIDs)
@@ -1277,30 +1572,188 @@ func (r *ClipRepository) hardDeleteIDs(ctx context.Context, ids []int64) (domain
 }
 
 /**
- * removeMediaFiles 物理删除已确认零引用的磁盘原图与缩略图文件。
+ * hardDeleteIDsTx 在调用方事务内删除记录与 FTS 行，返回实际删除的主键与已无条目引用的媒体路径。
+ * 媒体路径已在同一事务内登记，调用方须在提交后交给 residueJanitor.settle 删除，回滚不会留下指向空文件的记录。
  */
-func (r *ClipRepository) removeMediaFiles(paths []string) ([]string, error) {
-	if len(paths) == 0 {
-		return []string{}, nil
+func hardDeleteIDsTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]int64, []string, error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
 	}
-	if r.media != nil {
-		return r.media.DeleteFiles(paths)
+	deletedIDs := make([]int64, 0, len(ids))
+	candidateMedia := make([]string, 0, len(ids)*2)
+
+	// 冲突副本由触发器随条目删除，它们的图片要在此之前记下。冲突表通常为空，此时不增加开销。
+	conflictMedia, err := conflictMediaTx(ctx, tx, ids)
+	if err != nil {
+		return nil, nil, err
 	}
-	removed := make([]string, 0, len(paths))
-	var firstErr error
-	for _, p := range paths {
-		if err := os.Remove(p); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if firstErr == nil {
-				firstErr = fmt.Errorf("storage: remove file %s: %w", p, err)
-			}
-			continue
+	candidateMedia = append(candidateMedia, conflictMedia...)
+
+	for _, chunk := range chunkInt64s(ids, sqliteBatchChunkSize) {
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf(
+			`SELECT id, media_original_path, media_thumb_path FROM clip_items WHERE id IN (%s)`,
+			makePlaceholders(len(chunk)),
+		), int64SliceToArgs(chunk)...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("storage: inspect clips for hard delete: %w", err)
 		}
-		removed = append(removed, p)
+		for rows.Next() {
+			var id int64
+			var origPath, thumbPath string
+			if err := rows.Scan(&id, &origPath, &thumbPath); err != nil {
+				rows.Close()
+				return nil, nil, fmt.Errorf("storage: scan clip for hard delete: %w", err)
+			}
+			deletedIDs = append(deletedIDs, id)
+			candidateMedia = append(candidateMedia, origPath, thumbPath)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("storage: iterate clips for hard delete: %w", err)
+		}
+		rows.Close()
 	}
-	return removed, firstErr
+
+	for _, chunk := range chunkInt64s(deletedIDs, sqliteBatchChunkSize) {
+		args := int64SliceToArgs(chunk)
+		placeholders := makePlaceholders(len(chunk))
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM clip_items_fts WHERE rowid IN (%s)`, placeholders), args...); err != nil {
+			return nil, nil, fmt.Errorf("storage: delete fts rows: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM clip_items WHERE id IN (%s)`, placeholders), args...); err != nil {
+			return nil, nil, fmt.Errorf("storage: delete clip rows: %w", err)
+		}
+	}
+
+	unreferenced, err := releaseMediaTx(ctx, tx, candidateMedia)
+	if err != nil {
+		return nil, nil, err
+	}
+	return deletedIDs, unreferenced, nil
+}
+
+/**
+ * conflictMediaTx 返回给定条目的全部冲突副本所引用的媒体路径。
+ */
+func conflictMediaTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]string, error) {
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sync_conflicts)`).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("storage: inspect sync conflicts: %w", err)
+	}
+	if exists == 0 {
+		return nil, nil
+	}
+	var out []string
+	for _, chunk := range chunkInt64s(ids, sqliteBatchChunkSize) {
+		paths, err := queryStrings(ctx, tx, fmt.Sprintf(`
+			WITH doomed AS (SELECT sync_uuid, content_hash FROM clip_items WHERE id IN (%s)),
+			hit AS (
+				SELECT media_original_path, media_thumb_path FROM sync_conflicts
+				WHERE sync_uuid IN (SELECT sync_uuid FROM doomed) OR content_hash IN (SELECT content_hash FROM doomed)
+			)
+			SELECT media_original_path FROM hit UNION SELECT media_thumb_path FROM hit`,
+			makePlaceholders(len(chunk)),
+		), int64SliceToArgs(chunk)...)
+		if err != nil {
+			return nil, fmt.Errorf("storage: list conflict media: %w", err)
+		}
+		out = append(out, paths...)
+	}
+	return out, nil
+}
+
+/**
+ * clipEncryptionStateTx 返回条目是否为密文行及其当前分组，不存在时返回 domain.ErrNotFound。
+ */
+func clipEncryptionStateTx(ctx context.Context, tx *sql.Tx, id int64) (bool, *int64, error) {
+	var encrypted int
+	var board sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT is_encrypted, pinboard_id FROM clip_items WHERE id = ?`, id).Scan(&encrypted, &board)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil, domain.ErrNotFound
+		}
+		return false, nil, fmt.Errorf("storage: inspect clip %d encryption: %w", id, err)
+	}
+	if !board.Valid {
+		return encrypted != 0, nil, nil
+	}
+	v := board.Int64
+	return encrypted != 0, &v, nil
+}
+
+/**
+ * pinboardEncryptedTx 判断分组是否为私密分组，不存在时返回 domain.ErrNotFound。
+ */
+func pinboardEncryptedTx(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
+	var encrypted int
+	if err := tx.QueryRowContext(ctx, `SELECT is_encrypted FROM pinboards WHERE id = ?`, id).Scan(&encrypted); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, domain.ErrNotFound
+		}
+		return false, fmt.Errorf("storage: check pinboard %d: %w", id, err)
+	}
+	return encrypted != 0, nil
+}
+
+/**
+ * rejectEncryptedBoardTx 在明文行准备写入私密分组时返回 domain.ErrEncryptedItemImmutable。
+ * 分组不存在时放行，由外键约束给出原有错误。
+ */
+func rejectEncryptedBoardTx(ctx context.Context, tx *sql.Tx, pinboardID *int64) error {
+	if pinboardID == nil {
+		return nil
+	}
+	encrypted, err := pinboardEncryptedTx(ctx, tx, *pinboardID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if encrypted {
+		return domain.ErrEncryptedItemImmutable
+	}
+	return nil
+}
+
+/**
+ * guardClipUpdateTx 校验 Update 不会破坏密文行或绕过加密流程，并返回更新前的行。
+ */
+func guardClipUpdateTx(ctx context.Context, tx *sql.Tx, item *domain.ClipItem) (domain.ClipItem, error) {
+	row := tx.QueryRowContext(ctx, selectClipColumns+` FROM clip_items WHERE id = ?`, item.ID)
+	existing, err := scanClipItem(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return existing, domain.ErrNotFound
+		}
+		return existing, fmt.Errorf("storage: load clip %d for update: %w", item.ID, err)
+	}
+	if !existing.IsEncrypted {
+		if item.IsEncrypted || item.MediaEncrypted || len(item.EncryptedPayload) > 0 {
+			return existing, domain.ErrEncryptedItemImmutable
+		}
+		return existing, rejectEncryptedBoardTx(ctx, tx, item.PinboardID)
+	}
+	unchanged := item.IsEncrypted &&
+		item.Title == "" && item.ContentText == "" && item.RichHTML == "" && item.OCRText == "" &&
+		bytes.Equal(item.EncryptedPayload, existing.EncryptedPayload) &&
+		item.ContentHash == existing.ContentHash &&
+		item.MediaEncrypted == existing.MediaEncrypted &&
+		item.MediaOriginalPath == existing.MediaOriginalPath &&
+		item.MediaThumbPath == existing.MediaThumbPath &&
+		sameOptionalID(item.PinboardID, existing.PinboardID)
+	if !unchanged {
+		return existing, domain.ErrEncryptedItemImmutable
+	}
+	return existing, nil
+}
+
+/**
+ * sameOptionalID 比较两个可空主键是否指向同一目标。
+ */
+func sameOptionalID(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 /**
@@ -1311,8 +1764,25 @@ func (r *ClipRepository) queryIDs(ctx context.Context, sqlStr string, args ...an
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return collectIDs(rows)
+}
 
+/**
+ * queryIDsTx 在调用方事务内执行单列整数主键查询。
+ */
+func queryIDsTx(ctx context.Context, tx *sql.Tx, sqlStr string, args ...any) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collectIDs(rows)
+}
+
+/**
+ * collectIDs 读取并关闭单列整数结果集。
+ */
+func collectIDs(rows *sql.Rows) ([]int64, error) {
+	defer rows.Close()
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var id int64
@@ -1325,23 +1795,35 @@ func (r *ClipRepository) queryIDs(ctx context.Context, sqlStr string, args ...an
 }
 
 /**
- * upsertFTSTx 在事务内同步更新指定主键对应的 FTS5 分词检索行。
+ * deleteFTSTx 在事务内彻底删除指定主键对应的 FTS5 索引行，用于加密记录与物理删除隔离。
  */
-func upsertFTSTx(ctx context.Context, tx *sql.Tx, id int64, title, contentText, ocrText, sourceApp string) error {
+func deleteFTSTx(ctx context.Context, tx *sql.Tx, id int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM clip_items_fts WHERE rowid = ?`, id); err != nil {
 		return fmt.Errorf("storage: clear fts row %d: %w", id, err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO clip_items_fts (rowid, title, content_text, ocr_text, source_app) VALUES (?, ?, ?, ?, ?)`,
-		id,
-		TokenizeForFTS(title),
-		TokenizeForFTS(contentText),
-		TokenizeForFTS(ocrText),
-		TokenizeForFTS(sourceApp),
-	); err != nil {
+	return nil
+}
+
+/**
+ * upsertFTSTx 在事务内同步更新指定主键对应的 FTS5 分词检索行。
+ */
+func upsertFTSTx(ctx context.Context, tx *sql.Tx, id int64, title, contentText, ocrText, sourceApp string) error {
+	if err := deleteFTSTx(ctx, tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, insertFTSSQL, ftsArgs(id, title, contentText, ocrText, sourceApp)...); err != nil {
 		return fmt.Errorf("storage: insert fts row %d: %w", id, err)
 	}
 	return nil
+}
+
+const insertFTSSQL = `INSERT INTO clip_items_fts (rowid, title, content_text, ocr_text, source_app) VALUES (?, ?, ?, ?, ?)`
+
+/**
+ * ftsArgs 返回 insertFTSSQL 的参数，各列写入分词后的文本。
+ */
+func ftsArgs(id int64, title, contentText, ocrText, sourceApp string) []any {
+	return []any{id, TokenizeForFTS(title), TokenizeForFTS(contentText), TokenizeForFTS(ocrText), TokenizeForFTS(sourceApp)}
 }
 
 /**
@@ -1373,6 +1855,9 @@ func mergeDeduplicatedClip(existing domain.ClipItem, incoming domain.ClipItem, n
 	if incoming.SourceType.Valid() {
 		merged.SourceType = incoming.SourceType
 	}
+	if incoming.ContextApp != "" || incoming.ContextBundleID != "" {
+		merged.ContextApp, merged.ContextBundleID = incoming.ContextApp, incoming.ContextBundleID
+	}
 	if merged.MediaOriginalPath == "" && incoming.MediaOriginalPath != "" {
 		merged.MediaOriginalPath = incoming.MediaOriginalPath
 	}
@@ -1397,6 +1882,7 @@ func mergeDeduplicatedClip(existing domain.ClipItem, incoming domain.ClipItem, n
 	}
 	if incoming.IsSecret {
 		merged.IsSecret = true
+		merged.ContextApp, merged.ContextBundleID = "", ""
 	}
 	if incoming.ExpiresAt != nil {
 		exp := incoming.ExpiresAt.UTC()
@@ -1408,19 +1894,29 @@ func mergeDeduplicatedClip(existing domain.ClipItem, incoming domain.ClipItem, n
 const selectClipColumns = `
 SELECT
 	id, content_type, title, content_text, rich_html, content_hash,
-	source_app, source_bundle_id, source_type,
+	source_app, source_bundle_id, source_type, context_app, context_bundle_id,
 	media_original_path, media_thumb_path, image_width, image_height,
 	byte_size, char_count, ocr_text,
 	is_pinned, pinboard_id, is_secret,
+	is_encrypted, encrypted_payload, media_encrypted,
 	expires_at, deleted_at, created_at, last_copied_at`
+
+/**
+ * selectClipByHash 按内容哈希取最近一条可见的明文记录。必须指定哈希索引：规划器会选择能满足排序的时间线索引，
+ * 再逐行比对哈希，万条历史时每次复制都接近全表扫描。
+ */
+const selectClipByHash = selectClipColumns + ` FROM clip_items INDEXED BY idx_clip_items_hash
+	WHERE content_hash = ? AND deleted_at IS NULL AND is_encrypted = 0
+	ORDER BY last_copied_at DESC, id DESC LIMIT 1`
 
 const selectClipColumnsAliased = `
 SELECT
 	c.id, c.content_type, c.title, c.content_text, c.rich_html, c.content_hash,
-	c.source_app, c.source_bundle_id, c.source_type,
+	c.source_app, c.source_bundle_id, c.source_type, c.context_app, c.context_bundle_id,
 	c.media_original_path, c.media_thumb_path, c.image_width, c.image_height,
 	c.byte_size, c.char_count, c.ocr_text,
 	c.is_pinned, c.pinboard_id, c.is_secret,
+	c.is_encrypted, c.encrypted_payload, c.media_encrypted,
 	c.expires_at, c.deleted_at, c.created_at, c.last_copied_at`
 
 /**
@@ -1436,7 +1932,8 @@ type rowScanner interface {
 func scanClipItem(scanner rowScanner) (domain.ClipItem, error) {
 	var item domain.ClipItem
 	var contentType, sourceType string
-	var isPinned, isSecret int
+	var isPinned, isSecret, isEncrypted, mediaEncrypted int
+	var encryptedPayload []byte
 	var pinboardID, expiresAt, deletedAt sql.NullInt64
 	var createdAt, lastCopiedAt int64
 
@@ -1450,6 +1947,8 @@ func scanClipItem(scanner rowScanner) (domain.ClipItem, error) {
 		&item.SourceApp,
 		&item.SourceBundleID,
 		&sourceType,
+		&item.ContextApp,
+		&item.ContextBundleID,
 		&item.MediaOriginalPath,
 		&item.MediaThumbPath,
 		&item.ImageWidth,
@@ -1460,6 +1959,9 @@ func scanClipItem(scanner rowScanner) (domain.ClipItem, error) {
 		&isPinned,
 		&pinboardID,
 		&isSecret,
+		&isEncrypted,
+		&encryptedPayload,
+		&mediaEncrypted,
 		&expiresAt,
 		&deletedAt,
 		&createdAt,
@@ -1473,6 +1975,11 @@ func scanClipItem(scanner rowScanner) (domain.ClipItem, error) {
 	item.SourceType = domain.SourceType(sourceType)
 	item.IsPinned = isPinned != 0
 	item.IsSecret = isSecret != 0
+	item.IsEncrypted = isEncrypted != 0
+	item.MediaEncrypted = mediaEncrypted != 0
+	if len(encryptedPayload) > 0 {
+		item.EncryptedPayload = append([]byte(nil), encryptedPayload...)
+	}
 	if pinboardID.Valid {
 		v := pinboardID.Int64
 		item.PinboardID = &v
@@ -1496,7 +2003,8 @@ func scanClipItem(scanner rowScanner) (domain.ClipItem, error) {
 func scanClipItemWithTotal(scanner rowScanner) (domain.ClipItem, int, error) {
 	var item domain.ClipItem
 	var contentType, sourceType string
-	var isPinned, isSecret int
+	var isPinned, isSecret, isEncrypted, mediaEncrypted int
+	var encryptedPayload []byte
 	var pinboardID, expiresAt, deletedAt sql.NullInt64
 	var createdAt, lastCopiedAt int64
 	var total int
@@ -1511,6 +2019,8 @@ func scanClipItemWithTotal(scanner rowScanner) (domain.ClipItem, int, error) {
 		&item.SourceApp,
 		&item.SourceBundleID,
 		&sourceType,
+		&item.ContextApp,
+		&item.ContextBundleID,
 		&item.MediaOriginalPath,
 		&item.MediaThumbPath,
 		&item.ImageWidth,
@@ -1521,6 +2031,9 @@ func scanClipItemWithTotal(scanner rowScanner) (domain.ClipItem, int, error) {
 		&isPinned,
 		&pinboardID,
 		&isSecret,
+		&isEncrypted,
+		&encryptedPayload,
+		&mediaEncrypted,
 		&expiresAt,
 		&deletedAt,
 		&createdAt,
@@ -1535,6 +2048,11 @@ func scanClipItemWithTotal(scanner rowScanner) (domain.ClipItem, int, error) {
 	item.SourceType = domain.SourceType(sourceType)
 	item.IsPinned = isPinned != 0
 	item.IsSecret = isSecret != 0
+	item.IsEncrypted = isEncrypted != 0
+	item.MediaEncrypted = mediaEncrypted != 0
+	if len(encryptedPayload) > 0 {
+		item.EncryptedPayload = append([]byte(nil), encryptedPayload...)
+	}
 	if pinboardID.Valid {
 		v := pinboardID.Int64
 		item.PinboardID = &v
@@ -1557,7 +2075,8 @@ func scanClipItemWithTotal(scanner rowScanner) (domain.ClipItem, int, error) {
  */
 func scanPinboard(scanner rowScanner) (domain.Pinboard, error) {
 	var board domain.Pinboard
-	var isSystem, isEncrypted int
+	var isSystem, autoApplyEnabled, isEncrypted int
+	var vaultID sql.NullInt64
 	var createdAt, updatedAt int64
 
 	err := scanner.Scan(
@@ -1567,7 +2086,10 @@ func scanPinboard(scanner rowScanner) (domain.Pinboard, error) {
 		&board.SortOrder,
 		&isSystem,
 		&board.SmartRuleJSON,
+		&board.SmartRuleVersion,
+		&autoApplyEnabled,
 		&isEncrypted,
+		&vaultID,
 		&createdAt,
 		&updatedAt,
 	)
@@ -1575,7 +2097,12 @@ func scanPinboard(scanner rowScanner) (domain.Pinboard, error) {
 		return domain.Pinboard{}, err
 	}
 	board.IsSystem = isSystem != 0
+	board.AutoApplyEnabled = autoApplyEnabled != 0
 	board.IsEncrypted = isEncrypted != 0
+	if vaultID.Valid {
+		v := vaultID.Int64
+		board.VaultID = &v
+	}
 	board.CreatedAt = time.Unix(0, createdAt).UTC()
 	board.UpdatedAt = time.Unix(0, updatedAt).UTC()
 	return board, nil
@@ -1639,6 +2166,16 @@ func nullableTimeNano(t *time.Time) any {
 		return nil
 	}
 	return t.UTC().UnixNano()
+}
+
+/**
+ * nullableBytes 将可选字节切片转换为 SQL BLOB 参数值（空切片存为 NULL）。
+ */
+func nullableBytes(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
 }
 
 /**

@@ -1,0 +1,5756 @@
+{
+  "@@locale": "zh-Hans",
+  "appAllRestored": "已恢复回收站全部 {count, number, ::group-off} 条记录",
+  "@appAllRestored": {
+    "description": "恢复整个回收站后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appAlreadyGrouped": "条目已在该分组中",
+  "appAnnotateNoFile": "无法打开二次标注：该条目缺少本地图片文件",
+  "appAutoLockNotUpdated": "部分私密分组的自动锁定时间未更新",
+  "appBackfillPartial": "部分历史未处理",
+  "@appBackfillPartial": {
+    "description": "附加说明，以 · 与前文分隔。"
+  },
+  "appBatchDeleteFailed": "批量删除失败：{reason}",
+  "@appBatchDeleteFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appBatchDeleted": "已将 {count, number, ::group-off} 条记录移入 24 小时回收站",
+  "@appBatchDeleted": {
+    "description": "批量删除后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appCaptureCopied": "已复制截图并存入统一历史",
+  "appCaptureCopiedSaved": "已复制截图并自动保存至 {file}",
+  "@appCaptureCopiedSaved": {
+    "description": "复制截图并自动落盘后的提示，file 为文件名。",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "capture.png"
+      }
+    }
+  },
+  "appCaptureFolderUpdated": "已更新截图默认保存目录",
+  "appCapturePinned": "已将截图贴到桌面",
+  "appCaptureRepeatedCopied": "已重复上次区域截图（{size}）并复制到剪贴板",
+  "@appCaptureRepeatedCopied": {
+    "description": "重复上次区域截图后的提示，size 为像素尺寸。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "640×480"
+      }
+    }
+  },
+  "appCaptureRepeatedSaved": "已重复上次区域截图（{size}）并自动保存",
+  "@appCaptureRepeatedSaved": {
+    "description": "重复上次区域截图后的提示，size 为像素尺寸。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "640×480"
+      }
+    }
+  },
+  "appCaptureSaved": "截图已保存：{file}",
+  "@appCaptureSaved": {
+    "description": "另存截图后的提示，file 为文件名。",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "capture.png"
+      }
+    }
+  },
+  "appChooseCaptureFolderFailed": "选择截图保存目录失败：{reason}",
+  "@appChooseCaptureFolderFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCleanLinkCopied": "已复制纯净链接",
+  "appCleanLinkCopiedRemoved": "已复制纯净链接，移除 {count, number, ::group-off} 个追踪参数",
+  "@appCleanLinkCopiedRemoved": {
+    "description": "复制去除追踪参数的链接后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appClearHistoryFailed": "清空未置顶历史失败：{reason}",
+  "@appClearHistoryFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appClickThroughOff": "已解除 {count, number, ::group-off} 个桌面贴图的鼠标穿透模式",
+  "@appClickThroughOff": {
+    "description": "解除贴图鼠标穿透后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appClickThroughOn": "已切换桌面贴图为鼠标穿透对照模式",
+  "appCollageCopied": "已合成 {count, number, ::group-off} 张拼图（{size}）并复制到剪贴板",
+  "@appCollageCopied": {
+    "description": "拼图完成后的提示，count 为所用图片数，size 为像素尺寸。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "size": {
+        "type": "String",
+        "example": "1280×960"
+      }
+    }
+  },
+  "appCollageEditing": "已合成 {count, number, ::group-off} 张拼图并进入标注",
+  "@appCollageEditing": {
+    "description": "拼图完成后的提示，count 为所用图片数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appCollageEditorFailed": "拼图已入史，但打开标注失败：{reason}",
+  "@appCollageEditorFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCollageFailed": "拼图合成失败：{reason}",
+  "@appCollageFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCollageNeedsTwo": "请至少选择 2 张图片后再执行拼图",
+  "appColorCopied": "已复制 {format} 色值：{value}",
+  "@appColorCopied": {
+    "description": "复制色值后的提示。",
+    "placeholders": {
+      "format": {
+        "type": "String",
+        "example": "HEX"
+      },
+      "value": {
+        "type": "String",
+        "example": "#FF8800"
+      }
+    }
+  },
+  "appColorPicked": "已取色 {color} 并存入色值卡片",
+  "@appColorPicked": {
+    "description": "屏幕取色后的提示。",
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "#FF8800"
+      }
+    }
+  },
+  "appComposeCaptureFailed": "合成截图失败：{reason}",
+  "@appComposeCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appComposeEditFailed": "合成二次标注失败：{reason}",
+  "@appComposeEditFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appComposeOCRCaptureFailed": "合成 OCR 截图失败：{reason}",
+  "@appComposeOCRCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appComposeOCRImageFailed": "合成 OCR 图像失败：{reason}",
+  "@appComposeOCRImageFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appComposePinFailed": "合成贴图失败：{reason}",
+  "@appComposePinFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopiesMissed": "断开期间有 {count, number, ::group-off} 次复制没有保存",
+  "@appCopiesMissed": {
+    "description": "接在“资料库已重新连接”之后，以 · 分隔。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appCopyCaptureFailed": "复制截图失败：{reason}",
+  "@appCopyCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyCleanLinkFailed": "复制纯净链接失败：{reason}",
+  "@appCopyCleanLinkFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyCleanedFailed": "复制清洗结果失败：{reason}",
+  "@appCopyCleanedFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyColorFailed": "复制色值失败：{reason}",
+  "@appCopyColorFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyItemFailed": "复制失败，内容可能已被移动或删除",
+  "appCopyOCRTextFailed": "复制识别文本失败：{reason}",
+  "@appCopyOCRTextFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyPathFailed": "复制路径失败：{reason}",
+  "@appCopyPathFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyPinFailed": "复制贴图失败：{reason}",
+  "@appCopyPinFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyPinSelectionFailed": "复制贴图文字失败：{reason}",
+  "@appCopyPinSelectionFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyPinTextFailed": "复制贴图文本失败：{reason}",
+  "@appCopyPinTextFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCopyRecoveryKeyFailed": "复制失败，请手动抄录恢复密钥",
+  "appCopyWorkshopFailed": "复制文本工坊结果失败：{reason}",
+  "@appCopyWorkshopFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appCreatePinFailed": "创建桌面贴图失败：{reason}",
+  "@appCreatePinFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appDataFolderOpened": "已在访达中打开本地数据目录",
+  "appDecodeImageFailed": "解码图片失败：{reason}",
+  "@appDecodeImageFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appDefaultLocationOccupied": "默认位置还保留着移走之前的资料库 · 请先在「保留的旧资料库」中处理，再恢复默认位置",
+  "appDeleteGroupFailed": "删除分组失败，记录与分组均已保留",
+  "appDeleteItemFailed": "删除记录失败：{reason}",
+  "@appDeleteItemFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appDeleteModelFailed": "删除模型失败，请稍后重试",
+  "appDequeueUndone": "已撤销出队并恢复至队首：{title}",
+  "@appDequeueUndone": {
+    "description": "撤销出队后的提示，title 为条目摘要。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "appEditEncryptedSaved": "已加密保存修改",
+  "appEditItemSealed": "该条目已移入私密分组，修改未保存",
+  "appEditNotSaved": "修改未保存 · {reason}",
+  "@appEditNotSaved": {
+    "description": "保存私密条目失败的提示，reason 为一句完整说明。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "操作失败，请稍后重试"
+      }
+    }
+  },
+  "appEditPinned": "已将二次标注结果贴到桌面",
+  "appEditReplacedItem": "已保存二次标注并覆盖原卡片",
+  "appEditSaveFailed": "保存没有成功，你的内容仍在编辑框里，请稍后重试",
+  "appEditSavedAsNew": "已另存为新的历史图片记录",
+  "appEditUpdatedPinAndItem": "已实时更新桌面贴图并覆盖原历史卡片",
+  "appEditUpdatedPinNewItem": "已实时更新桌面贴图并另存为新历史记录",
+  "appEditorDisplay": "图片二次标注",
+  "@appEditorDisplay": {
+    "description": "图片标注画布的名称，代替显示器名。"
+  },
+  "appEmptyTrashFailed": "清空回收站失败：{reason}",
+  "@appEmptyTrashFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appEncodeEditFailed": "编码二次标注图像失败：{reason}",
+  "@appEncodeEditFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appEncodeOCRImageFailed": "编码 OCR 图像失败：{reason}",
+  "@appEncodeOCRImageFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appEncodePinFailed": "编码贴图失败：{reason}",
+  "@appEncodePinFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appEnqueueFailed": "加入顺序队列失败：{reason}",
+  "@appEnqueueFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appEnqueueNothing": "敏感凭证或空内容不可加入顺序队列",
+  "appEnqueued": "已加入顺序粘贴队列（新增 {count, number, ::group-off} 项）",
+  "@appEnqueued": {
+    "description": "加入顺序队列后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appEraseItemFailed": "彻底删除失败：{reason}",
+  "@appEraseItemFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appFinishScrollFailed": "完成滚动长截图失败：{reason}",
+  "@appFinishScrollFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appGroupBackfilled": "已新建「{name}」 · 归入 {count, number, ::group-off} 条历史",
+  "@appGroupBackfilled": {
+    "description": "新建智能分组并归入已有历史后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appGroupChangedElsewhere": "编辑期间该分组已在其他设备上修改，再次点击保存会以这里的内容为准",
+  "appGroupCreated": "已新建分组「{name}」",
+  "@appGroupCreated": {
+    "description": "新建分组后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appGroupDeletedBeforeSave": "该分组已被删除，无法保存",
+  "appGroupDeletedKept": "已删除分组「{name}」 · 历史已保留",
+  "@appGroupDeletedKept": {
+    "description": "删除分组并保留记录后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appGroupDeletedTrashed": "已删除分组「{name}」 · 记录已移入回收站",
+  "@appGroupDeletedTrashed": {
+    "description": "删除分组及其记录后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appGroupGone": "该分组已不存在",
+  "appGroupRuleInvalid": "规则未通过校验，请检查条件取值、正则长度与条件数量",
+  "appGroupRuleUnreadable": "该分组的规则无法读取，已保留原规则",
+  "appGroupSaved": "已保存分组「{name}」",
+  "@appGroupSaved": {
+    "description": "保存分组后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appGroupedElsewhereKept": "已在其他分组的记录保持原位",
+  "@appGroupedElsewhereKept": {
+    "description": "附加说明，以 · 与前文分隔。"
+  },
+  "appHistoryCleared": "已将 {count, number, ::group-off} 条未置顶记录移入 24 小时回收站",
+  "@appHistoryCleared": {
+    "description": "清空未置顶历史后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appImageChangedSavedNew": "原图已有新版本 · 已另存为新的图片记录",
+  "appImageConvertFailed": "图片本体转换失败：{reason}",
+  "@appImageConvertFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appImageDeletedSavedNew": "原记录已被删除 · 已另存为新的图片记录",
+  "appItemErased": "已彻底物理删除记录与关联媒体",
+  "appItemGrouped": "已归入「{name}」",
+  "@appItemGrouped": {
+    "description": "单个条目归组后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appItemRestored": "已从回收站恢复记录",
+  "appItemUngrouped": "已移出分组",
+  "appItemsGrouped": "已将 {count, number, ::group-off} 条归入「{name}」",
+  "@appItemsGrouped": {
+    "description": "批量归组后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "name": {
+        "type": "String",
+        "example": "工作"
+      }
+    }
+  },
+  "appItemsMissing": "{count, number, ::group-off} 条已不存在",
+  "@appItemsMissing": {
+    "description": "归组结果的附加说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appItemsUngrouped": "已将 {count, number, ::group-off} 条移出分组",
+  "@appItemsUngrouped": {
+    "description": "批量移出分组后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appKeepAtTopFailed": "更新置顶状态失败：{reason}",
+  "@appKeepAtTopFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appKeptAtTop": "已置顶，免受自动清理",
+  "appKeptBoth": "原记录已有新版本 · 你的修改已另存为新记录",
+  "appKeptDeleted": "原记录已被删除 · 你的修改已另存为新记录",
+  "appLanguageNotSaved": "语言设置没有保存，请稍后重试",
+  "appLaunchAtLoginFailed": "更新开机自启失败（打包为 .app 应用后可用）",
+  "appLibraryReconnected": "资料库已重新连接",
+  "appLinkOpened": "已在默认浏览器打开链接",
+  "appLocateFailed": "未能在完整历史中定位该条目",
+  "appLocated": "已定位至完整历史第 {position, number, ::group-off} 条",
+  "@appLocated": {
+    "description": "在完整历史中定位条目后的提示，position 从 1 开始。",
+    "placeholders": {
+      "position": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "appMergePasteFailed": "合并粘贴失败：{reason}",
+  "@appMergePasteFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appMerged": "已合并 {count, number, ::group-off} 条文本 · {result}",
+  "@appMerged": {
+    "description": "合并粘贴后的提示，result 为粘贴结果，例如“已直接粘贴”。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "result": {
+        "type": "String",
+        "example": "已直接粘贴"
+      }
+    }
+  },
+  "appMigrationBusy": "资料库正在移动，完成后即可继续使用",
+  "appModelCanceled": "已取消模型下载",
+  "appModelChecksumFailed": "文件校验未通过，已丢弃本次下载",
+  "appModelDeleted": "已删除本地增强模型",
+  "appModelDownloadFailed": "下载失败，请检查网络后重试",
+  "appModelDownloading": "模型正在下载，请先取消",
+  "appModelFileInvalid": "模型文件校验或下载未通过，请重新下载",
+  "appModelReady": "增强模型已通过校验，可以使用",
+  "appModelSourceMissing": "发布源未配置",
+  "@appModelSourceMissing": {
+    "description": "设置中模型卡片的校验值一栏。"
+  },
+  "appModelSourceUnavailable": "增强模型的发布源尚未配置，暂时无法下载",
+  "appModelStillEnding": "上一次模型下载尚未结束，请稍候",
+  "appMoveCleanupPending": "原位置的收尾清理尚未完成，下次启动会继续",
+  "appMoveCopyOffline": "上次没有完成的移动在外置磁盘上留有副本，重新连接该磁盘并重启后会自动清理",
+  "appMoveCopyRemains": "目标位置残留的副本会在磁盘重新连接并重启后清理",
+  "@appMoveCopyRemains": {
+    "description": "附加说明，以 · 与前文分隔。"
+  },
+  "appMoveDamagedImages": "{count, number, ::group-off} 张图片的内容已损坏，已原样保留",
+  "@appMoveDamagedImages": {
+    "description": "资料库移动完成后的附加说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appMoveFailed": "移动没有完成，请稍后重试",
+  "appMoveInvalidTarget": "该目录不能使用，请选择当前资料库之外的文件夹",
+  "appMoveMissingImages": "{count, number, ::group-off} 张图片在移动之前就已经丢失",
+  "@appMoveMissingImages": {
+    "description": "资料库移动完成后的附加说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appMoveNeedsSpace": "目标磁盘空间不足，需要 {required}，可用 {available}",
+  "@appMoveNeedsSpace": {
+    "description": "磁盘空间不足的说明，两个参数为带单位的大小。",
+    "placeholders": {
+      "required": {
+        "type": "String",
+        "example": "3.0 GB"
+      },
+      "available": {
+        "type": "String",
+        "example": "500 MB"
+      }
+    }
+  },
+  "appMoveNetworkDrive": "不支持网络磁盘，资料库在网络磁盘上可能损坏",
+  "appMoveNoSpace": "目标磁盘空间不足，请清理后重试",
+  "appMoveNotWritable": "没有该目录的写入权限，请选择其他目录",
+  "appMoveReadOnly": "该磁盘是只读的，请选择其他位置",
+  "appMoveRecovered": "之前一次移动的收尾已经补做完成，留下的旧数据可在「保留的旧资料库」中处理",
+  "appMoveRunning": "上一次移动尚未结束，请稍候",
+  "appMoveSkipped": "{count, number, ::group-off} 个无法读取或不是普通文件的项目留在原位置",
+  "@appMoveSkipped": {
+    "description": "资料库移动完成后的附加说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appMoveSourceDamaged": "当前资料库没有通过完整性检查，为避免丢失数据没有移动",
+  "appMoveSourceUnreadable": "无法读取当前资料库，请确认所在磁盘已经连接",
+  "appMoveTargetConflict": "该目录里有同名文件，请选择一个空目录",
+  "appMoveTargetHasLibrary": "该目录里已经有一份资料库，请先移除旧数据或选择其他目录",
+  "appMoveTargetKept": "上次没有完成的移动在目标位置留有一份使用过的资料库，已原样保留，需要时请在访达中处理",
+  "appMoveVerifyFailed": "复制后的文件与原文件不一致，请检查目标磁盘",
+  "appMovedToTrash": "已移入 24 小时回收站",
+  "appNeedScreenRecording": "请先授予「屏幕录制」权限以启用截图、取色与离线 OCR",
+  "appNoDisplay": "未检测到可用显示器：{reason}",
+  "@appNoDisplay": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appNoImagesToPreview": "当前列表暂无可预览的图片记录",
+  "appNoLongerAtTop": "已取消置顶",
+  "appNoPins": "当前没有活跃的桌面贴图",
+  "appNonHTTPBlocked": "已拦截非 http/https 协议链接",
+  "appNotFinished": "没有完成，请稍后重试",
+  "appNothingToMerge": "选中条目不含可合并的文本内容",
+  "appNothingToPaste": "暂无可粘贴的剪贴板历史",
+  "appNothingToUndo": "暂无可撤销的出队记录",
+  "appOCRAfterSelect": "框选区域后自动执行离线 OCR 识别",
+  "appOCRDoneCodes": "离线识别完成：检出 {count, number, ::group-off} 个二维码",
+  "@appOCRDoneCodes": {
+    "description": "离线识别完成的提示，没有文字。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appOCRDoneEmpty": "离线识别完成，未检出文字或二维码",
+  "appOCRDoneIndexed": "离线 OCR 识别完成，已写入全文检索索引",
+  "appOCRDoneItemChanged": "离线 OCR 识别完成，识别期间原记录已改动，文字未写入历史",
+  "appOCRDoneTextAndCodes": "离线识别完成：已提取文字与 {count, number, ::group-off} 个二维码",
+  "@appOCRDoneTextAndCodes": {
+    "description": "离线识别完成的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appOCRFailed": "离线识别失败：{reason}",
+  "@appOCRFailed": {
+    "description": "识别窗口中的失败说明，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOCRTextCopied": "已复制识别文本到剪贴板",
+  "appOCRTextEmpty": "识别文本为空，未创建纯文本卡片",
+  "appOCRToastFailed": "离线 OCR 识别失败：{reason}",
+  "@appOCRToastFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOldLibraryCleanupOffline": "其中可能仍有后来移入私密分组的内容，重新连接后会自动清理",
+  "@appOldLibraryCleanupOffline": {
+    "description": "旧资料库列表中的说明。"
+  },
+  "appOldLibraryFilesLeft": "有 {count, number, ::group-off} 个文件没能删除，请确认磁盘可以写入后重试",
+  "@appOldLibraryFilesLeft": {
+    "description": "移除旧资料库时部分文件删除失败的说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appOldLibraryForgotten": "已不再跟踪该位置 · 那里的文件没有改动",
+  "appOldLibraryInUse": "旧资料库在移走之后又单独使用过，为避免丢失内容没有删除，请在访达中确认后自行处理",
+  "appOldLibraryIndependent": "移走之后又单独使用过，可能有当前资料库没有的内容，请在访达中确认后自行处理",
+  "@appOldLibraryIndependent": {
+    "description": "旧资料库列表中的说明。"
+  },
+  "appOldLibraryMayHoldPrivate": "其中可能仍有后来移入私密分组的内容",
+  "@appOldLibraryMayHoldPrivate": {
+    "description": "旧资料库列表中的说明。"
+  },
+  "appOldLibraryOffline": "旧资料库所在的磁盘没有连接，请重新连接后再试",
+  "appOldLibraryPartlyRemoved": "旧数据没有全部移除，请确认磁盘已连接后重试",
+  "appOldLibraryRemoved": "旧资料库已移除",
+  "appOldLibraryRemovedKept": "旧资料库已移除 · {count, number, ::group-off} 个文件在移动之后有改动，已为你保留",
+  "@appOldLibraryRemovedKept": {
+    "description": "移除旧资料库后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appOldLibraryRemoving": "上次移除没有完成，可以继续",
+  "@appOldLibraryRemoving": {
+    "description": "旧资料库列表中的说明。"
+  },
+  "appOldLibraryUnknown": "没有找到这份旧资料库的登记，它可能已经移除",
+  "appOnlyImagePinsEditable": "仅图片贴图支持进入矢量二次标注画布",
+  "appOpenAccessibilityFailed": "打开辅助功能设置失败：{reason}",
+  "@appOpenAccessibilityFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenDataFolderFailed": "打开本地数据目录失败：{reason}",
+  "@appOpenDataFolderFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenEditorFailed": "打开图片二次标注画布失败：{reason}",
+  "@appOpenEditorFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenFolderPanelFailed": "无法打开目录选择面板",
+  "appOpenLinkFailed": "打开链接失败：{reason}",
+  "@appOpenLinkFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenOverlayFailed": "打开截图遮罩窗失败：{reason}",
+  "@appOpenOverlayFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenPinEditorFailed": "打开贴图二次标注画布失败：{reason}",
+  "@appOpenPinEditorFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenQRLinkFailed": "打开二维码链接失败：{reason}",
+  "@appOpenQRLinkFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenScreenRecordingFailed": "打开屏幕录制设置失败：{reason}",
+  "@appOpenScreenRecordingFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOpenScrollOverlayFailed": "打开滚动长截图叠加窗失败：{reason}",
+  "@appOpenScrollOverlayFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appOutputTextFailed": "输出文本失败：{reason}",
+  "@appOutputTextFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appPanelCentered": "已复位主面板居中",
+  "appPasteFailed": "粘贴失败：{reason}",
+  "@appPasteFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appPastePlainFailed": "纯文本直贴失败：{reason}",
+  "@appPastePlainFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appPathCopied": "已复制绝对路径",
+  "appPickColorFailed": "像素取色失败：{reason}",
+  "@appPickColorFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appPinCopied": "已复制贴图到剪贴板",
+  "appPinCreated": "已创建桌面贴图（{id}）",
+  "@appPinCreated": {
+    "description": "创建贴图后的提示，id 为贴图编号。",
+    "placeholders": {
+      "id": {
+        "type": "String",
+        "example": "pin-1"
+      }
+    }
+  },
+  "appPinSelectionCopied": "已复制贴图选中文本",
+  "appPinStillShown": "桌面贴图仍在显示，可手动关闭",
+  "appPinTextCopied": "已复制贴图文本到剪贴板",
+  "appPinTitle": "贴图 {size}",
+  "@appPinTitle": {
+    "description": "贴图窗口的标题，size 为像素尺寸。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "640×480"
+      }
+    }
+  },
+  "appPinsInteractive": "已恢复桌面贴图正常交互",
+  "appPlainCopiesLeft": "历史或回收站中另有 {count, number, ::group-off} 条相同内容仍为明文",
+  "@appPlainCopiesLeft": {
+    "description": "移入私密分组后的附加说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appPrivateGroupErased": "已永久删除私密分组「{name}」及其记录",
+  "@appPrivateGroupErased": {
+    "description": "永久删除私密分组后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "财务"
+      }
+    }
+  },
+  "appPrivateImageUnreadable": "粘贴失败，私密图片无法解密",
+  "appPrivateItemBlocked": "私密条目请先移出私密分组后再使用该功能",
+  "appPrivateNotInHistory": "私密条目不显示在全部历史中",
+  "appQRLinkOpened": "已在默认浏览器打开二维码链接",
+  "appQueueEmpty": "顺序粘贴队列为空",
+  "appQueueEmptyNow": "顺序粘贴队列当前为空",
+  "appQueueMergeFailed": "队列合并粘贴失败：{reason}",
+  "@appQueueMergeFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appQueueMerged": "队列全部条目已合并输出 · {result}",
+  "@appQueueMerged": {
+    "description": "合并粘贴整个队列后的提示，result 为粘贴结果。",
+    "placeholders": {
+      "result": {
+        "type": "String",
+        "example": "已直接粘贴"
+      }
+    }
+  },
+  "appQueuePasteFailed": "队列出队粘贴失败：{reason}",
+  "@appQueuePasteFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appQueuePastedWithKey": "{result} · 已附加 {key}",
+  "@appQueuePastedWithKey": {
+    "description": "顺序队列粘贴一项后的提示，result 为粘贴结果，key 为随后自动按下的按键名。",
+    "placeholders": {
+      "result": {
+        "type": "String",
+        "example": "已直接粘贴"
+      },
+      "key": {
+        "type": "String",
+        "example": "Tab"
+      }
+    }
+  },
+  "appReadGroupFailed": "读取分组失败，请稍后重试",
+  "appReadImageFailed": "读取历史图片失败：{reason}",
+  "@appReadImageFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appReadImageFileFailed": "读取图片文件失败：{reason}",
+  "@appReadImageFileFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appReadTrashFailed": "读取回收站失败：{reason}",
+  "@appReadTrashFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appReadVaultFailed": "读取私密分组失败，请重新解锁后再试",
+  "appReasonAccessDenied": "没有访问权限",
+  "@appReasonAccessDenied": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonBadImage": "图片无法读取",
+  "@appReasonBadImage": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonBadURL": "链接无效",
+  "@appReasonBadURL": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonCaptureEnded": "截图已经结束",
+  "@appReasonCaptureEnded": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonCaptureRunning": "已有滚动长截图正在进行",
+  "@appReasonCaptureRunning": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonDiskFull": "磁盘空间不足",
+  "@appReasonDiskFull": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonDiskReadOnly": "磁盘是只读的",
+  "@appReasonDiskReadOnly": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonFileGone": "文件已不存在",
+  "@appReasonFileGone": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonGone": "内容已不存在",
+  "@appReasonGone": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonLibraryOffline": "资料库没有连接",
+  "@appReasonLibraryOffline": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonMigrating": "资料库正在移动",
+  "@appReasonMigrating": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonNoDisplay": "没有可用的显示器",
+  "@appReasonNoDisplay": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonNoPermission": "缺少所需的系统权限",
+  "@appReasonNoPermission": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonNoSelection": "没有选区",
+  "@appReasonNoSelection": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonNothingCaptured": "还没有采集到画面",
+  "@appReasonNothingCaptured": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonOpenRefused": "系统无法打开",
+  "@appReasonOpenRefused": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonPasteboard": "无法写入系统剪贴板",
+  "@appReasonPasteboard": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonPrivateItem": "内容位于私密分组中",
+  "@appReasonPrivateItem": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonRecognition": "识别引擎没有返回结果",
+  "@appReasonRecognition": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonScreenGrab": "无法读取屏幕画面",
+  "@appReasonScreenGrab": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonSealed": "图片已移入私密分组，修改没有保存",
+  "@appReasonSealed": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonTimeout": "操作超时",
+  "@appReasonTimeout": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonUnexpected": "出现意外问题，请稍后重试",
+  "@appReasonUnexpected": {
+    "description": "失败原因，接在冒号之后，英文小写开头、不带句号。"
+  },
+  "appReasonUnsupported": "内容不支持此操作",
+  "@appReasonUnsupported": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReasonVaultLocked": "私密分组已锁定",
+  "@appReasonVaultLocked": {
+    "description": "失败原因，接在冒号之后。"
+  },
+  "appReconnectToMove": "重新连接原位置后才能移动",
+  "@appReconnectToMove": {
+    "description": "附加说明，以 · 与前文分隔。"
+  },
+  "appRecoveryKeyCopied": "已复制恢复密钥，不会进入剪贴板历史",
+  "appRefreshPinFailed": "刷新桌面贴图失败：{reason}",
+  "@appRefreshPinFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appRepeatCaptureFailed": "重复上次截图失败：{reason}",
+  "@appRepeatCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appResidueLeft": "磁盘残留清理未完成，退出时会再次清理",
+  "appRestNotMoved": "其余条目未移动",
+  "appRestNotMovedLocked": "私密分组已锁定，其余条目未移动",
+  "appRestoreAllFailed": "恢复全部回收站记录失败：{reason}",
+  "@appRestoreAllFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appRestoreItemFailed": "恢复记录失败：{reason}",
+  "@appRestoreItemFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appRetiredLibraryOffline": "保留的旧资料库没有连接，其中的旧内容尚未清理，可在设置的「资料库位置」中处理",
+  "appRevealFailed": "无法在访达中定位：{reason}",
+  "@appRevealFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appRevealFolderFailed": "无法在访达中显示该目录",
+  "appRevealed": "已在访达中显示",
+  "appSaveCaptureCanceled": "已取消保存截图",
+  "appSaveCaptureFailed": "保存截图失败：{reason}",
+  "@appSaveCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSaveEditFailed": "保存二次标注记录失败：{reason}",
+  "@appSaveEditFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSaveGroupFailed": "保存分组失败，请稍后重试",
+  "appSaveOCRCaptureFailed": "保存 OCR 截图失败：{reason}",
+  "@appSaveOCRCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSaveScrollCanceled": "已取消保存滚动长截图",
+  "appSaveScrollFailed": "保存滚动长截图失败：{reason}",
+  "@appSaveScrollFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSaveTextCardFailed": "存为纯文本卡片失败：{reason}",
+  "@appSaveTextCardFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSaveTransformFailed": "保存变换图片失败：{reason}",
+  "@appSaveTransformFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appScrollDone": "滚动长截图已完成（{size}）并存入统一历史",
+  "@appScrollDone": {
+    "description": "滚动长截图完成后的提示，size 为像素尺寸。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "1280×9600"
+      }
+    }
+  },
+  "appScrollDoneSaved": "滚动长截图已完成（{size}）并保存至 {file}",
+  "@appScrollDoneSaved": {
+    "description": "滚动长截图完成后的提示，size 为像素尺寸，file 为文件名。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "1280×9600"
+      },
+      "file": {
+        "type": "String",
+        "example": "capture.png"
+      }
+    }
+  },
+  "appScrollInterrupted": "滚动长截图采集出错：{reason}",
+  "@appScrollInterrupted": {
+    "description": "滚动长截图进行中的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appScrollSaved": "滚动长截图已保存：{file}",
+  "@appScrollSaved": {
+    "description": "另存滚动长截图后的提示，file 为文件名。",
+    "placeholders": {
+      "file": {
+        "type": "String",
+        "example": "capture.png"
+      }
+    }
+  },
+  "appSecretsKept": "敏感凭证不再定时销毁",
+  "appSecretsPurged": "已自动销毁 {count, number, ::group-off} 条到期敏感凭证",
+  "@appSecretsPurged": {
+    "description": "敏感凭证到期自动销毁后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSecretsWillExpire": "敏感凭证将在 {count, number, ::group-off} 秒后销毁",
+  "@appSecretsWillExpire": {
+    "description": "附加说明：条目离开私密分组后，敏感凭证重新开始计时。count 为秒数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appShadowCaptureLimited": "窗口透明阴影捕获受限，已平滑回退矩形裁切",
+  "appShadowFailed": "窗口阴影捕获失败，已回退矩形裁切",
+  "appShadowLimited": "窗口透明阴影受限，已平滑回退矩形裁切",
+  "appShadowOn": "已启用独立窗口透明阴影捕获",
+  "appSnapBottom": "松手吸附至底部横向画廊",
+  "appSnapLeft": "松手吸附至左侧竖向抽屉",
+  "appSnapRight": "松手吸附至右侧竖向抽屉",
+  "appSnapTop": "松手吸附至顶部横向画廊",
+  "appSplitByComma": "已按逗号拆分并入队 {count, number, ::group-off} 项",
+  "@appSplitByComma": {
+    "description": "拆分文本并加入顺序队列后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSplitByNewline": "已按换行拆分并入队 {count, number, ::group-off} 项",
+  "@appSplitByNewline": {
+    "description": "拆分文本并加入顺序队列后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSplitByTab": "已按 Tab 拆分并入队 {count, number, ::group-off} 项",
+  "@appSplitByTab": {
+    "description": "拆分文本并加入顺序队列后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSplitFailed": "拆分入队失败：{reason}",
+  "@appSplitFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSplitNothing": "未拆出可入队的非空文本片段",
+  "appStartCaptureFailed": "启动区域截图失败：{reason}",
+  "@appStartCaptureFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appStartScrollFailed": "启动滚动长截图失败：{reason}",
+  "@appStartScrollFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appStartScrollGrabFailed": "滚动长截图采集启动失败：{reason}",
+  "@appStartScrollGrabFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appSyncClockWrong": "同步时发现有设备的时钟不准，部分记录暂时没有写入 · 详情见同步设置",
+  "appSyncConflictDeleteFailed": "删除没有完成，请稍后重试",
+  "appSyncConflictDeleted": "已删除冲突副本",
+  "appSyncConflictRestoreFailed": "恢复没有完成，冲突副本仍然保留",
+  "appSyncConflictRestored": "已把冲突副本恢复为历史记录",
+  "appSyncConflicts": "同步时有 {count, number, ::group-off} 条记录在两台设备上都被修改 · 未采用的版本保存在同步设置的冲突副本中",
+  "@appSyncConflicts": {
+    "description": "同步产生冲突后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSyncCredentialsCleared": "已从系统钥匙串清除同步凭证",
+  "appSyncCredentialsNotCleared": "凭证没有全部清除，请确认系统钥匙串可用后重试",
+  "appSyncFailed": "同步没有完成，请检查网络后重试",
+  "appSyncHeld": "同步已暂停，请稍后再试",
+  "appSyncIncomplete": "同步配置不完整，请检查服务器地址",
+  "appSyncInsecureURL": "WebDAV 地址必须使用 https",
+  "appSyncKeychain": "系统钥匙串不可用，同步凭证只在本次运行期间有效",
+  "appSyncLANNotReady": "局域网同步尚未就绪，请稍后重试",
+  "appSyncMissingBatch": "服务器上缺少部分同步数据",
+  "appSyncNoDevice": "没有找到在线的已配对设备",
+  "appSyncOtherServer": "服务器已更换，请重新填写 WebDAV 密码并保存配置",
+  "appSyncPaired": "已与「{name}」配对",
+  "@appSyncPaired": {
+    "description": "局域网配对成功的提示，name 为设备名。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "书房的 Mac"
+      }
+    }
+  },
+  "appSyncPairingBusy": "已有一台设备正在配对，请稍候",
+  "appSyncPairingChanged": "配对码已经更换，刚才的确认没有生效，请重新核对",
+  "appSyncPairingClosed": "配对已超时或被关闭，请重新发起",
+  "appSyncPairingInterrupted": "核对期间连接中断，为避免他人冒充已停止配对，请重新允许配对并再次核对",
+  "appSyncPairingLocked": "配对失败次数过多，请重新允许配对",
+  "appSyncPairingRejected": "配对已被取消，或两端的配对码不一致",
+  "appSyncPairingRevoked": "已撤销配对 · 与其他设备的配对需要分别撤销",
+  "appSyncPassphraseChanged": "同步口令已更换 · 其他设备需要填写新口令才能继续同步",
+  "appSyncPassphraseNotChanged": "更换没有完成 · {reason} · 稍后若提示口令不正确，请试用刚才的新口令",
+  "@appSyncPassphraseNotChanged": {
+    "description": "更换同步口令失败的说明，reason 为一句完整说明。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "同步没有完成，请检查网络后重试"
+      }
+    }
+  },
+  "appSyncPassphraseRequired": "请填写同步口令并保存配置",
+  "appSyncRebuildFailed": "重建没有完成 · {reason}",
+  "@appSyncRebuildFailed": {
+    "description": "重建同步空间失败的说明，reason 为一句完整说明。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "同步没有完成，请检查网络后重试"
+      }
+    }
+  },
+  "appSyncRebuildNeedsPassphrase": "重建同步空间需要重新设置口令，请在上方填写两次同步口令后再点重建",
+  "appSyncRebuilt": "已重建同步空间并上传本机内容",
+  "appSyncRemoteQuota": "服务器空间不足，或拒绝了较大的文件",
+  "appSyncRemoteReset": "服务器上的同步空间不见了，确认后可以重建",
+  "appSyncRevokeFailed": "撤销没有完成，请稍后重试",
+  "appSyncRevoked": "与该设备的配对已撤销，需要重新配对",
+  "appSyncRollback": "服务器上的数据比上次更旧，可能被恢复到旧备份",
+  "appSyncSameDevice": "两台电脑使用了同一份资料库的副本，不能直接配对",
+  "appSyncSaved": "同步配置已保存",
+  "appSyncSavedNotConnected": "配置已保存，但还没有连接成功 · {reason}",
+  "@appSyncSavedNotConnected": {
+    "description": "保存同步配置后连接失败的说明，reason 为一句完整说明。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "服务器拒绝登录，请检查用户名与密码"
+      }
+    }
+  },
+  "appSyncTampered": "服务器上的数据没有通过完整性校验，未采用",
+  "appSyncTooLarge": "服务器返回的数据超过上限，已停止读取",
+  "appSyncUnauthorized": "服务器拒绝登录，请检查用户名与密码",
+  "appSyncWeakPassphrase": "同步口令至少需要 {count, number, ::group-off} 个字符",
+  "@appSyncWeakPassphrase": {
+    "description": "同步口令过短的说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appSyncWrongPassphrase": "同步口令不正确，或服务器上的密钥文件已损坏",
+  "appSystemGroupNameKept": "系统分组名称保持不变",
+  "@appSystemGroupNameKept": {
+    "description": "接在保存分组的提示之后，以 · 分隔。"
+  },
+  "appSystemGroupUndeletable": "系统分组不能删除",
+  "appTargetGroupGone": "目标分组已不存在",
+  "appTemplateFallbackTitle": "动态模板",
+  "@appTemplateFallbackTitle": {
+    "description": "没有标题的模板条目在填写窗口中的名称。"
+  },
+  "appTemporaryLibrary": "当前临时使用默认位置的资料库，原位置的数据没有改动",
+  "appTemporaryNoSync": "本次运行不会同步",
+  "@appTemporaryNoSync": {
+    "description": "附加说明，以 · 与前文分隔。"
+  },
+  "appTemporarySync": "正在临时使用默认位置的资料库。它与原资料库来自同一份数据，同时同步会互相覆盖，因此本次运行不会同步。重新连接原位置并重新启动后恢复。",
+  "appTextCardSaved": "已将识别文本存为纯文本卡片",
+  "appTransformNoFile": "保存变换失败：缺少本地图片文件",
+  "appTransformReplaced": "已覆盖保存图片变换",
+  "appTransformReplacedItem": "已保存翻转/旋转并覆盖原卡片",
+  "appTransformSavedAsNew": "已另存为新图片记录",
+  "appTransformSavedAsNewItem": "已将变换结果另存为新历史记录",
+  "appTrashEmptied": "已彻底清空回收站（共清除 {count, number, ::group-off} 条）",
+  "@appTrashEmptied": {
+    "description": "清空回收站后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appTrashPurged": "已自动物理清理 {count, number, ::group-off} 条到期回收站记录",
+  "@appTrashPurged": {
+    "description": "回收站自动清理后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "appUndoDequeueFailed": "撤销出队失败：{reason}",
+  "@appUndoDequeueFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appUnlockFirst": "私密内容已锁定，请先解锁所在分组",
+  "appUpToDate": "AmberClipper v{version} 为纯本地离线版本，当前已是最新开发基线",
+  "@appUpToDate": {
+    "description": "点击检查更新后的提示。",
+    "placeholders": {
+      "version": {
+        "type": "String",
+        "example": "0.1.0"
+      }
+    }
+  },
+  "appUpdateCaptureFolderFailed": "保存目录配置更新失败：{reason}",
+  "@appUpdateCaptureFolderFailed": {
+    "description": "操作失败的提示，后接原因。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "文件已不存在"
+      }
+    }
+  },
+  "appVaultCreateAgain": "请重新新建私密分组",
+  "appVaultFailed": "操作失败，请稍后重试",
+  "appVaultGone": "该私密分组已不存在",
+  "appVaultKeyUsed": "该恢复密钥已使用并作废，请输入最近一次保存的新密钥",
+  "appVaultLockedMeanwhile": "操作期间私密分组已锁定，请重新输入口令",
+  "appVaultPassphraseChanged": "口令已更新，恢复密钥保持不变",
+  "appVaultPassphraseChangedToast": "私密分组口令已更新",
+  "appVaultPassphraseNotChanged": "口令未修改 · {reason}",
+  "@appVaultPassphraseNotChanged": {
+    "description": "修改口令失败的提示，reason 为一句完整说明。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "口令不正确，请重新输入"
+      }
+    }
+  },
+  "appVaultRightButLocked": "口令正确 · 主面板未显示，分组保持锁定",
+  "appVaultWrongKey": "恢复密钥不正确，请核对后重试",
+  "appVaultWrongPassphrase": "口令不正确，请重新输入",
+  "appVaultsLocked": "已锁定全部私密分组",
+  "appWindowAnnotate": "AmberClipper · 图片二次标注",
+  "@appWindowAnnotate": {
+    "description": "窗口标题。"
+  },
+  "appWindowImageViewer": "AmberClipper · 图片预览",
+  "@appWindowImageViewer": {
+    "description": "窗口标题。"
+  },
+  "appWindowOCR": "AmberClipper · 离线文字与二维码识别",
+  "@appWindowOCR": {
+    "description": "窗口标题。"
+  },
+  "appWindowTextWorkshop": "AmberClipper · 本地文本工坊",
+  "@appWindowTextWorkshop": {
+    "description": "窗口标题。"
+  },
+  "appWorkshopCopied": "已复制文本工坊处理结果",
+  "appWriteBackFailed": "写回没有成功，请稍后重试",
+  "appWriteBackItemGone": "原卡片已不存在，请使用复制或粘贴",
+  "appWriteBackNoItem": "当前文本未关联历史卡片，请使用复制或粘贴",
+  "appWroteBack": "已将文本工坊结果写回原卡片",
+  "appZeroWidthCleaned": "已清除零宽字符并复制到剪贴板",
+  "appZeroWidthRemoved": "已清除 {count, number, ::group-off} 个零宽字符并复制到剪贴板",
+  "@appZeroWidthRemoved": {
+    "description": "清除零宽字符后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "cardAnnotate": "标注",
+  "cardBlurred": "安全模糊保护中",
+  "cardBlurredDetail": "{type} · 内容细节已遮挡",
+  "@cardBlurredDetail": {
+    "description": "安全模糊期间卡片正文的说明。",
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "example": "文本"
+      }
+    }
+  },
+  "cardBlurredTitle": "{type} · 已遮挡",
+  "@cardBlurredTitle": {
+    "description": "安全模糊期间的卡片标题。",
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "example": "文本"
+      }
+    }
+  },
+  "cardCharacters": "{count, number, ::group-off} 字符",
+  "@cardCharacters": {
+    "description": "卡片状态：字符数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "cardCleanLink": "纯净链接",
+  "cardCode": "代码",
+  "@cardCode": {
+    "description": "无法识别编程语言时的名称。"
+  },
+  "cardCodeSummary": "{language} · {count, number, ::group-off} 字符",
+  "@cardCodeSummary": {
+    "description": "代码卡片底部：语言与字符数。",
+    "placeholders": {
+      "language": {
+        "type": "String",
+        "example": "Go"
+      },
+      "count": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "cardColor": "色值",
+  "@cardColor": {
+    "description": "卡片状态：无法解析的色值。"
+  },
+  "cardCopyPath": "复制路径",
+  "cardExtractText": "提字",
+  "cardFillTemplate": "插入并替换变量",
+  "cardHasOCR": "已 OCR",
+  "@cardHasOCR": {
+    "description": "卡片状态：图片已有识别文本。"
+  },
+  "cardHeaderPinned": "{number, number, ::group-off} · {source} · 已置顶",
+  "@cardHeaderPinned": {
+    "description": "卡片顶部：序号、来源与置顶状态。",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "1"
+      },
+      "source": {
+        "type": "String",
+        "example": "Safari"
+      }
+    }
+  },
+  "cardHideSecret": "隐藏明文",
+  "cardImage": "图片",
+  "@cardImage": {
+    "description": "卡片状态：没有尺寸信息的图片。"
+  },
+  "cardImagePreview": "界面预览",
+  "cardLabel": "卡片-{id, number, ::group-off}-{title}",
+  "@cardLabel": {
+    "description": "辅助功能名称：历史卡片。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      },
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "cardLines": "{count, number, ::group-off} 行",
+  "@cardLines": {
+    "description": "卡片状态：代码行数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "cardLinkVerified": "已验证纯净链接",
+  "cardLocalPath": "本地路径",
+  "cardLocked": "已锁定",
+  "cardMemoryOnly": "仅加密内存暂存",
+  "cardPasteAsImage": "转为图片本体粘贴",
+  "cardPastedAsImage": "已转为图片本体粘贴",
+  "cardPathCopied": "已复制绝对路径",
+  "cardPathCount": "共 {count, number, ::group-off} 个项目",
+  "@cardPathCount": {
+    "description": "文件卡片：路径数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "cardPin": "贴图",
+  "cardPrivateImage": "私密图片",
+  "cardPrivateImageHint": "私密图片 · 空格速览",
+  "cardRevealLabel": "临时显示-{id, number, ::group-off}",
+  "@cardRevealLabel": {
+    "description": "辅助功能名称：切换敏感凭证明文。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "cardRevealSecret": "临时显示",
+  "cardScreenshot": "屏幕截图",
+  "cardSecretHidden": "敏感凭证已遮挡",
+  "cardSecretStored": "加密暂存",
+  "@cardSecretStored": {
+    "description": "卡片状态：没有到期时间的敏感凭证。"
+  },
+  "cardSecretVisible": "敏感凭证临时明文",
+  "cardSelectedLabel": "多选标记",
+  "@cardSelectedLabel": {
+    "description": "辅助功能名称：已选中卡片上的圆点。"
+  },
+  "cardShownInFinder": "已在访达中显示",
+  "cardSpacingSample": "间距 24px",
+  "@cardSpacingSample": {
+    "description": "没有缩略图时的示意标尺。"
+  },
+  "cardStripZeroWidth": "清除零宽",
+  "cardTemplate": "动态模板",
+  "cardTextSummary": "{count, number, ::group-off} 字符 · 空格速览",
+  "@cardTextSummary": {
+    "description": "文本卡片底部。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "cardTrackersRemoved": "已过滤 {count, number, ::group-off} 个追踪参数",
+  "@cardTrackersRemoved": {
+    "description": "链接卡片底部。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "cardUnlockHint": "解锁所在分组后可查看",
+  "cardWebLink": "网页链接",
+  "commonCancel": "取消",
+  "commonChooseFolder": "选择此目录",
+  "@commonChooseFolder": {
+    "description": "系统目录选择面板的确认按钮。"
+  },
+  "commonClear": "清空",
+  "commonClose": "关闭",
+  "commonConfirm": "确认",
+  "commonContinue": "继续",
+  "commonCopied": "已复制到剪贴板",
+  "@commonCopied": {
+    "description": "通用提示，复制成功后显示。"
+  },
+  "commonCopy": "复制",
+  "commonDays": "{count, number, ::group-off} 天",
+  "@commonDays": {
+    "description": "时长，单独显示，例如选项标签。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "commonDelete": "删除",
+  "commonDone": "完成",
+  "commonEdit": "编辑",
+  "commonMinutes": "{count, number, ::group-off} 分钟",
+  "@commonMinutes": {
+    "description": "时长，单独显示，例如选项标签。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "commonOff": "已关闭",
+  "commonOn": "已开启",
+  "commonPause": "暂停",
+  "commonQuit": "退出",
+  "commonRemove": "移除",
+  "commonRestore": "恢复",
+  "commonRetry": "重试",
+  "commonSave": "保存",
+  "commonSeconds": "{count, number, ::group-off} 秒",
+  "@commonSeconds": {
+    "description": "时长，单独显示，例如选项标签。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      }
+    }
+  },
+  "commonShowInFinder": "在访达中显示",
+  "commonUndo": "撤销",
+  "commonUnknown": "未知",
+  "dialogCaptureFolderTitle": "选择截图默认保存目录",
+  "@dialogCaptureFolderTitle": {
+    "description": "系统目录选择面板的标题。"
+  },
+  "dialogJPEGImage": "JPEG 图片",
+  "@dialogJPEGImage": {
+    "description": "保存面板的文件类型。"
+  },
+  "dialogLaunchFailed": "AmberClipper 无法启动",
+  "@dialogLaunchFailed": {
+    "description": "启动失败对话框的标题。"
+  },
+  "dialogLaunchFailedDetail": "资料库没有打开，数据没有改动。请稍后重试，或查看日志了解原因。",
+  "@dialogLaunchFailedDetail": {
+    "description": "启动失败对话框的说明。"
+  },
+  "dialogLibraryCheckDisk": "请确认外置磁盘已经连接，然后重试。",
+  "@dialogLibraryCheckDisk": {
+    "description": "资料库位置未知时的说明。"
+  },
+  "dialogLibraryDefaultNote": "选择「使用默认位置」会打开默认位置的另一份资料库，那里没有资料库时会新建一份空的。原位置的数据与位置设置都不会改动，下次启动仍会优先使用原位置。",
+  "@dialogLibraryDefaultNote": {
+    "description": "资料库不可用对话框的补充说明，接在原因之后另起一段。按钮名须与 dialogUseDefaultLocation 一致。"
+  },
+  "dialogLibraryMissing": "找不到 AmberClipper 的资料库",
+  "@dialogLibraryMissing": {
+    "description": "启动时资料库位置不可用，系统对话框的标题句。"
+  },
+  "dialogLibraryMoveMessage": "建议选择一个专用的空文件夹，不支持网络磁盘",
+  "@dialogLibraryMoveMessage": {
+    "description": "系统目录选择面板的说明。"
+  },
+  "dialogLibraryMoveTitle": "选择资料库的新位置",
+  "@dialogLibraryMoveTitle": {
+    "description": "系统目录选择面板的标题。"
+  },
+  "dialogLibraryRecordCorrupt": "记录资料库位置的文件已损坏，无法得知原来的位置。",
+  "@dialogLibraryRecordCorrupt": {
+    "description": "引导文件损坏时的说明。"
+  },
+  "dialogLibraryUnreadable": "资料库位于 {path}，现在无法读取。请确认外置磁盘已经连接，然后重试。",
+  "@dialogLibraryUnreadable": {
+    "description": "资料库位置不可读时的说明。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "/Volumes/Disk/AmberClipper"
+      }
+    }
+  },
+  "dialogPNGImage": "PNG 图片",
+  "@dialogPNGImage": {
+    "description": "保存面板的文件类型。"
+  },
+  "dialogSaveCaptureTitle": "保存截图",
+  "@dialogSaveCaptureTitle": {
+    "description": "系统保存面板的标题。"
+  },
+  "dialogUseDefaultLocation": "使用默认位置",
+  "@dialogUseDefaultLocation": {
+    "description": "资料库不可用对话框的按钮。"
+  },
+  "domainBoardBookmarks": "网页书签",
+  "@domainBoardBookmarks": {
+    "description": "系统内置分组的显示名，库内始终保存中文原名。"
+  },
+  "domainBoardCodeColors": "代码与色值",
+  "@domainBoardCodeColors": {
+    "description": "系统内置分组的显示名，库内始终保存中文原名。"
+  },
+  "domainBoardSnippets": "常用片段",
+  "@domainBoardSnippets": {
+    "description": "系统内置分组的显示名，库内始终保存中文原名。"
+  },
+  "domainExpiresIn": "{seconds, number, ::group-off}s 销毁",
+  "@domainExpiresIn": {
+    "description": "敏感凭证的自动销毁倒计时，显示在卡片上，须简短。",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "82"
+      }
+    }
+  },
+  "domainExpiringNow": "即将销毁",
+  "@domainExpiringNow": {
+    "description": "敏感凭证到期，即将自动删除。"
+  },
+  "domainImageJPG": "JPG 压缩",
+  "domainImagePNG": "PNG 无损",
+  "domainImageUnknown": "未知格式",
+  "domainOCRAppleVision": "Apple Vision（系统原生）",
+  "domainOCRFallbackChecksum": "本地增强模型 SHA-256 校验失败，已拒绝加载并回退至系统 Apple Vision",
+  "domainOCRFallbackFailed": "本地增强 OCR 执行失败，已回退至系统 Apple Vision",
+  "domainOCRFallbackNoSource": "增强模型发布源尚未配置，已回退至系统 Apple Vision",
+  "domainOCRFallbackNotConfigured": "增强引擎未配置，已回退至系统 Apple Vision",
+  "domainOCRFallbackNotDownloaded": "本地增强模型尚未下载，已回退至系统 Apple Vision",
+  "domainOCRFallbackRuntime": "本地 ONNX 运行库未就绪，已回退至系统 Apple Vision",
+  "domainOCRFallbackUnavailable": "本地增强模型不可用，已回退至系统 Apple Vision",
+  "domainOCRLocalONNX": "本地增强 ONNX（中日韩英混排）",
+  "domainOCRModelAbout": "面向中日韩英混排、小字号与密集表格场景的离线 ONNX 增强模型。",
+  "domainOCRModelDownloading": "正在下载离线增强模型…",
+  "domainOCRModelName": "多语种增强识别模型（PP-OCRv5）",
+  "domainOCRModelReady": "模型校验通过，已就绪",
+  "domainOCRModelVerifying": "正在校验模型 SHA-256 完整性…",
+  "domainOCRUnknown": "未知引擎",
+  "domainQueueFIFO": "顺序 (FIFO)",
+  "@domainQueueFIFO": {
+    "description": "顺序队列的粘贴次序。"
+  },
+  "domainQueueLIFO": "倒序 (LIFO)",
+  "@domainQueueLIFO": {
+    "description": "顺序队列的粘贴次序。"
+  },
+  "domainQueueUnknown": "未知顺序",
+  "domainRepeatDisplayGone": "上次截图所在显示器已断开，已回退为普通区域截图",
+  "domainRepeatNoRegion": "尚未记录上次截图选区，已切换为普通区域截图",
+  "domainRepeatOutsideDisplay": "上次截图选区超出当前显示器边界，已回退为普通区域截图",
+  "domainRepeatOutsideDisplays": "上次截图选区超出当前活跃显示器范围，已回退为普通区域截图",
+  "domainRuleFieldCharCount": "字符数范围",
+  "domainRuleFieldContentType": "内容类型",
+  "domainRuleFieldDomain": "链接域名",
+  "domainRuleFieldRegex": "正则匹配",
+  "domainRuleFieldSourceApp": "来源应用",
+  "domainRuleFieldUnknown": "未知字段",
+  "domainRuleMatchAll": "满足全部条件 (AND)",
+  "domainRuleMatchAny": "满足任一条件 (OR)",
+  "domainRuleMatchUnknown": "未知逻辑",
+  "domainRuleOpAtLeast": "不少于",
+  "domainRuleOpAtMost": "不超过",
+  "domainRuleOpBetween": "介于",
+  "domainRuleOpContains": "包含",
+  "domainRuleOpEquals": "等于",
+  "domainRuleOpIn": "属于",
+  "domainRuleOpMatches": "匹配正则",
+  "domainRuleOpUnknown": "未知运算",
+  "domainSaveAskEachTime": "每次弹窗",
+  "@domainSaveAskEachTime": {
+    "description": "手动保存截图的方式。"
+  },
+  "domainSaveFixedFolder": "固定目录",
+  "@domainSaveFixedFolder": {
+    "description": "手动保存截图的方式。"
+  },
+  "domainSaveUnknown": "未知方式",
+  "domainScrollAccessibilityLost": "辅助功能权限不可用，已切换为手动缓慢滚动拼接",
+  "domainScrollAuto": "自动滚动中",
+  "@domainScrollAuto": {
+    "description": "长截图状态。"
+  },
+  "domainScrollCanceled": "已取消",
+  "@domainScrollCanceled": {
+    "description": "长截图状态。"
+  },
+  "domainScrollCompleted": "已完成",
+  "@domainScrollCompleted": {
+    "description": "长截图状态。"
+  },
+  "domainScrollGap": "帧匹配中断",
+  "@domainScrollGap": {
+    "description": "长截图状态：相邻画面衔接不上。"
+  },
+  "domainScrollHeightLimit": "已达到单次长图高度上限（{pixels, number, ::group-off} px），自动完成拼接",
+  "@domainScrollHeightLimit": {
+    "description": "长截图达到高度上限。",
+    "placeholders": {
+      "pixels": {
+        "type": "int",
+        "example": "30000"
+      }
+    }
+  },
+  "domainScrollIdle": "待开始",
+  "@domainScrollIdle": {
+    "description": "长截图状态。"
+  },
+  "domainScrollManual": "手动滚动拼接中",
+  "@domainScrollManual": {
+    "description": "长截图状态。"
+  },
+  "domainScrollNoAccessibility": "未授予辅助功能权限，已切换为手动缓慢滚动拼接",
+  "domainScrollPaused": "已暂停",
+  "@domainScrollPaused": {
+    "description": "长截图状态。"
+  },
+  "domainScrollReachedEnd": "已到达页面底部，滚动长截图自动完成",
+  "domainScrollReconnect": "画面衔接中断，请缓慢向上回滚至衔接处继续拼接",
+  "domainScrollUnknown": "未知状态",
+  "domainSecretAPIKey": "API 密钥",
+  "domainSecretBankCard": "银行卡号",
+  "domainSecretCloudKey": "云平台密钥",
+  "domainSecretEmail": "邮箱",
+  "domainSecretIDCard": "身份证号",
+  "domainSecretJWT": "JWT 令牌",
+  "domainSecretPhone": "手机号",
+  "domainSecretPrivateKey": "私钥",
+  "domainSourceScreenshot": "本机截图",
+  "@domainSourceScreenshot": {
+    "description": "记录来源：由本应用截取。"
+  },
+  "domainSourceSystemCopy": "系统复制",
+  "@domainSourceSystemCopy": {
+    "description": "记录来源：从系统剪贴板收录。"
+  },
+  "domainSourceUnknown": "未知来源",
+  "domainSplitComma": "按逗号拆分",
+  "@domainSplitComma": {
+    "description": "拆分文本并加入顺序队列的方式。"
+  },
+  "domainSplitNewline": "按换行拆分",
+  "@domainSplitNewline": {
+    "description": "拆分文本并加入顺序队列的方式。"
+  },
+  "domainSplitTab": "按 Tab 拆分",
+  "@domainSplitTab": {
+    "description": "拆分文本并加入顺序队列的方式。"
+  },
+  "domainSplitUnknown": "未知分隔符",
+  "domainSuffixNone": "无",
+  "@domainSuffixNone": {
+    "description": "顺序队列粘贴后附加的按键。"
+  },
+  "domainSuffixReturn": "回车 ↵",
+  "@domainSuffixReturn": {
+    "description": "顺序队列粘贴后附加的按键。"
+  },
+  "domainSuffixUnknown": "未知按键",
+  "domainTitleAnnotated": "{title}（已标注）",
+  "@domainTitleAnnotated": {
+    "description": "标注另存后的标题。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Screenshot 800×600"
+      }
+    }
+  },
+  "domainTitleBoardConflict": "分组「{name}」的另一版本",
+  "@domainTitleBoardConflict": {
+    "description": "同步冲突时保留的分组副本标题，库内始终保存中文。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Invoices"
+      }
+    }
+  },
+  "domainTitleCollage": "拼图 · {count, number, ::group-off} 张",
+  "@domainTitleCollage": {
+    "description": "自动生成的拼图标题，库内始终保存中文。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "domainTitleFiles": "{name} 等 {count, number, ::group-off} 项",
+  "@domainTitleFiles": {
+    "description": "多个文件的自动标题，count 为总数。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "合同.pdf"
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "domainTitleImage": "图片 {size}",
+  "@domainTitleImage": {
+    "description": "自动生成的图片标题，库内始终保存中文。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "800×600"
+      }
+    }
+  },
+  "domainTitleScreenshot": "截图 {size}",
+  "@domainTitleScreenshot": {
+    "description": "自动生成的截图标题，库内始终保存中文。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "800×600"
+      }
+    }
+  },
+  "domainTitleScroll": "长截图 {size}",
+  "@domainTitleScroll": {
+    "description": "自动生成的长截图标题，库内始终保存中文。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "800×6000"
+      }
+    }
+  },
+  "domainTypeCode": "代码",
+  "@domainTypeCode": {
+    "description": "内容类型。"
+  },
+  "domainTypeColor": "色值",
+  "@domainTypeColor": {
+    "description": "内容类型。"
+  },
+  "domainTypeFile": "文件",
+  "@domainTypeFile": {
+    "description": "内容类型。"
+  },
+  "domainTypeFolder": "文件夹",
+  "@domainTypeFolder": {
+    "description": "内容类型。"
+  },
+  "domainTypeImage": "图片",
+  "@domainTypeImage": {
+    "description": "内容类型。"
+  },
+  "domainTypeLink": "链接",
+  "@domainTypeLink": {
+    "description": "内容类型。"
+  },
+  "domainTypeRichText": "富文本",
+  "@domainTypeRichText": {
+    "description": "内容类型。"
+  },
+  "domainTypeSecret": "敏感凭证",
+  "@domainTypeSecret": {
+    "description": "内容类型：密钥、令牌、证件号等需要自动销毁的内容。"
+  },
+  "domainTypeTemplate": "模板",
+  "@domainTypeTemplate": {
+    "description": "内容类型。"
+  },
+  "domainTypeText": "文本",
+  "@domainTypeText": {
+    "description": "内容类型。"
+  },
+  "domainWindowCaptureRect": "矩形裁切",
+  "@domainWindowCaptureRect": {
+    "description": "窗口截图的样式。"
+  },
+  "domainWindowCaptureShadow": "窗口透明阴影",
+  "@domainWindowCaptureShadow": {
+    "description": "窗口截图的样式：保留圆角与透明阴影。"
+  },
+  "domainWindowCaptureUnknown": "未知模式",
+  "footerPaste": "粘贴",
+  "@footerPaste": {
+    "description": "底部指令条，回车键的动作名。"
+  },
+  "footerPlainText": "纯文本",
+  "@footerPlainText": {
+    "description": "底部指令条，⇧↵ 的动作名：以纯文本粘贴。"
+  },
+  "footerPrivacyBlur": "安全模糊",
+  "@footerPrivacyBlur": {
+    "description": "底部状态，安全模糊开启时显示。"
+  },
+  "footerQueue": "顺序队列 {count, number, ::group-off}",
+  "@footerQueue": {
+    "description": "底部按钮，顺序队列剩余的条目数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "footerQueueLabel": "底栏顺序队列入口",
+  "@footerQueueLabel": {
+    "description": "辅助功能名称：底部的顺序队列按钮。"
+  },
+  "footerQueueRemaining": "顺序队列当前剩余 {count, number, ::group-off} 项",
+  "@footerQueueRemaining": {
+    "description": "点击底部顺序队列按钮后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "footerQuickLook": "速览",
+  "@footerQuickLook": {
+    "description": "底部指令条，空格键的动作名。"
+  },
+  "footerShown": "已显示 {shown, number, ::group-off} / {total, number, ::group-off} 条",
+  "@footerShown": {
+    "description": "底部状态，列表只加载了一部分时显示。",
+    "placeholders": {
+      "shown": {
+        "type": "int",
+        "example": "50"
+      },
+      "total": {
+        "type": "int",
+        "example": "1280"
+      }
+    }
+  },
+  "footerSpaceKey": "空格",
+  "@footerSpaceKey": {
+    "description": "空格键的键名。"
+  },
+  "footerTextWorkshop": "文本工坊",
+  "@footerTextWorkshop": {
+    "description": "底部指令条，⌘T 的动作名，可点击。"
+  },
+  "footerTotal": "共 {count, number, ::group-off} 条",
+  "@footerTotal": {
+    "description": "底部状态，当前列表的条目总数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "footerTrash": "回收站 {count, number, ::group-off}",
+  "@footerTrash": {
+    "description": "底部按钮，回收站中的条目数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "footerTrashLabel": "底栏回收站入口",
+  "@footerTrashLabel": {
+    "description": "辅助功能名称：底部的回收站按钮。"
+  },
+  "migrationAtDefault": "当前使用默认位置",
+  "migrationBytes": "{done}，共 {total}",
+  "@migrationBytes": {
+    "description": "移动进度中的容量，两项均已带单位。",
+    "placeholders": {
+      "done": {
+        "type": "String",
+        "example": "12.0 MB"
+      },
+      "total": {
+        "type": "String",
+        "example": "1.2 GB"
+      }
+    }
+  },
+  "migrationCancel": "取消移动",
+  "migrationCanceling": "正在取消，请稍候",
+  "migrationChooseNew": "选择新位置",
+  "migrationConfirmMessage": "移动期间 AmberClipper 会暂停收录与全部操作。文件会先完整复制到新位置并逐个校验，确认无误后才切换。原位置的数据会保留，由你决定何时移除。",
+  "migrationDialogLabel": "资料库迁移弹窗",
+  "migrationDoneMessage": "全部文件已复制并通过校验，AmberClipper 正在使用新位置。",
+  "migrationFiles": "已处理 {done, number, ::group-off} 个文件，共 {total, number, ::group-off} 个",
+  "@migrationFiles": {
+    "description": "移动进度中的文件数。",
+    "placeholders": {
+      "done": {
+        "type": "int",
+        "example": "12"
+      },
+      "total": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "migrationForget": "不再跟踪",
+  "migrationForgetMessage": "将不再显示 {path}，也不再清理其中的内容。那里的文件不会被删除。",
+  "@migrationForgetMessage": {
+    "description": "停止跟踪旧资料库的确认说明。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationForgetRetained": "不再跟踪旧资料库 {path}",
+  "@migrationForgetRetained": {
+    "description": "按钮的辅助功能名称。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationForgetSensitiveMessage": "将不再显示 {path}，也不再清理其中的内容。那里的文件不会被删除。其中可能有移入私密分组之前的内容。如果只是磁盘没有连接，请先接回磁盘，由应用清理之后再处理。",
+  "@migrationForgetSensitiveMessage": {
+    "description": "停止跟踪可能含有私密内容的旧资料库时的确认说明。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationForgetTitle": "确认不再跟踪",
+  "migrationKeepForNow": "先保留",
+  "migrationLibraryOffline": "资料库所在的磁盘没有连接，现在复制的内容不会保存",
+  "migrationLibraryOfflineMissed": "资料库所在的磁盘没有连接，现在复制的内容不会保存 · 已有 {count, number, ::group-off} 次复制没有保存",
+  "@migrationLibraryOfflineMissed": {
+    "description": "资料库断开期间的常驻提示，含未保存的复制次数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "migrationLocation": "资料库位置",
+  "migrationLocationHint": "历史记录、图片与本地模型保存在这里。移动时会先完整复制并校验，全部通过后才切换",
+  "migrationLocationUnknown": "尚未取得资料库位置",
+  "migrationMovedAt": "{time} 移走",
+  "@migrationMovedAt": {
+    "description": "旧资料库从该位置移走的时间。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      }
+    }
+  },
+  "migrationNewLocation": "新位置",
+  "migrationNoCancelNow": "正在切换位置，此时不能取消",
+  "migrationNotNow": "暂不移动",
+  "migrationNotReady": "迁移服务尚未就绪",
+  "migrationOldKept": "原位置的数据仍然保留。确认新位置一切正常后，可以移除旧数据释放空间。",
+  "migrationOldLocation": "原位置",
+  "migrationOldRemoved": "原位置的数据已移除。",
+  "migrationOldRemovedKept": "原位置的数据已移除，其中 {count, number, ::group-off} 个文件在移动之后有改动，已为你保留。",
+  "@migrationOldRemovedKept": {
+    "description": "移除旧数据后仍有文件保留。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "migrationOldRemoving": "正在移除原位置的数据…",
+  "migrationPhaseCommit": "正在切换到新位置",
+  "migrationPhaseCopy": "正在复制资料库文件",
+  "migrationPhaseFreeze": "正在暂停写入并保存最新改动",
+  "migrationPhasePrecheck": "正在检查目标目录与可用空间",
+  "migrationPhaseRewrite": "正在更新图片路径",
+  "migrationPhaseRollback": "正在撤销并清理未完成的副本",
+  "migrationPhaseVerify": "正在逐个校验副本",
+  "migrationProgressLabel": "资料库迁移进度",
+  "migrationRemoveOld": "移除旧数据",
+  "migrationRemoveOldConfirm": "永久删除旧数据",
+  "migrationRemoveOldMessage": "将永久删除 {path} 中的资料库文件，该目录里的其他文件会保留。请先确认新位置的历史记录完整可用，此操作不可撤销。",
+  "@migrationRemoveOldMessage": {
+    "description": "移除旧数据的确认说明。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationRemoveOldTitle": "确认移除旧位置的数据",
+  "migrationRemoveRetained": "移除旧资料库 {path}",
+  "@migrationRemoveRetained": {
+    "description": "按钮的辅助功能名称。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationRemoveRetainedConfirm": "永久删除旧资料库",
+  "migrationRemoveRetainedMessage": "将永久删除 {path} 中的旧资料库文件，该目录里的其他文件会保留。当前正在使用的资料库不受影响，此操作不可撤销。",
+  "@migrationRemoveRetainedMessage": {
+    "description": "移除旧资料库的确认说明。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationRemoveRetainedTitle": "确认移除旧资料库",
+  "migrationRemoving": "正在移除…",
+  "migrationRestartMessage": "新位置的资料已经准备好，但当前窗口没能切换过去。新旧两份资料都是完整的，重新启动后会使用新位置。在此之前其他操作暂时不可用。",
+  "migrationRestartNow": "立即重新启动",
+  "migrationRestoreDefault": "恢复默认位置",
+  "migrationRetained": "保留的旧资料库",
+  "migrationRetainedHint": "移动完成后旧数据会保留在原处，不再更新。确认不需要后可以移除以释放空间，移除之前不能把资料库移回同一位置。",
+  "migrationRetainedOffline": "磁盘没有连接，或已经在访达中移走",
+  "migrationRevealRetained": "在访达中显示旧资料库 {path}",
+  "@migrationRevealRetained": {
+    "description": "按钮的辅助功能名称。",
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "example": "~/Library/AmberClipper"
+      }
+    }
+  },
+  "migrationRunningMessage": "请保持 AmberClipper 运行，不要断开相关磁盘。完成之前其他操作暂时不可用。",
+  "migrationStart": "开始移动",
+  "migrationStoppedMessage": "原资料库未受影响，AmberClipper 仍在使用原来的位置，你可以随时重新移动。",
+  "migrationTitle": "移动资料库",
+  "migrationTitleCanceled": "已取消移动资料库",
+  "migrationTitleDone": "资料库已移动到新位置",
+  "migrationTitleFailed": "资料库移动失败",
+  "migrationTitleRestart": "需要重新启动 AmberClipper",
+  "migrationTitleRunning": "正在移动资料库",
+  "nearbyAfterImage": "复制图片后 {duration}",
+  "@nearbyAfterImage": {
+    "description": "关联记录晚于复制图片。",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "40 秒"
+      }
+    }
+  },
+  "nearbyAfterScreenshot": "截图后 {duration}",
+  "@nearbyAfterScreenshot": {
+    "description": "关联记录晚于截图。",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "40 秒"
+      }
+    }
+  },
+  "nearbyBack": "返回原图",
+  "nearbyBeforeImage": "复制图片前 {duration}",
+  "@nearbyBeforeImage": {
+    "description": "关联记录早于复制图片。",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "40 秒"
+      }
+    }
+  },
+  "nearbyBeforeScreenshot": "截图前 {duration}",
+  "@nearbyBeforeScreenshot": {
+    "description": "关联记录早于截图。",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "40 秒"
+      }
+    }
+  },
+  "nearbyBlurred": "安全模糊保护中，内容已遮挡",
+  "nearbyCopyLabel": "复制关联记录 {id, number, ::group-off}",
+  "@nearbyCopyLabel": {
+    "description": "辅助功能名称：复制一条关联记录。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "nearbyCopyUnavailable": "当前环境暂时无法复制该条目",
+  "nearbyLabel": "邻近记录侧边提示",
+  "@nearbyLabel": {
+    "description": "辅助功能名称：关联记录侧栏。"
+  },
+  "nearbyMinutes": "{count, number, ::group-off} 分钟",
+  "@nearbyMinutes": {
+    "description": "相对时间中的时长，代入 nearbyBefore、nearbyAfter 开头的文案。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "nearbyMinutesSeconds": "{minutes, number, ::group-off} 分 {seconds, number, ::group-off} 秒",
+  "@nearbyMinutesSeconds": {
+    "description": "相对时间中的时长，代入 nearbyBefore、nearbyAfter 开头的文案。",
+    "placeholders": {
+      "minutes": {
+        "type": "int",
+        "example": "1"
+      },
+      "seconds": {
+        "type": "int",
+        "example": "20"
+      }
+    }
+  },
+  "nearbyOpenLabel": "查看关联记录 {id, number, ::group-off}：{when}，{type}",
+  "@nearbyOpenLabel": {
+    "description": "辅助功能名称：打开一条关联记录。when 取自 nearby 开头的相对时间。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      },
+      "when": {
+        "type": "String",
+        "example": "截图前 40 秒"
+      },
+      "type": {
+        "type": "String",
+        "example": "文本"
+      }
+    }
+  },
+  "nearbySameImage": "与复制图片同时",
+  "@nearbySameImage": {
+    "description": "关联记录的相对时间，不足一秒。"
+  },
+  "nearbySameScreenshot": "与截图同时",
+  "@nearbySameScreenshot": {
+    "description": "关联记录的相对时间，不足一秒。"
+  },
+  "nearbySeconds": "{count, number, ::group-off} 秒",
+  "@nearbySeconds": {
+    "description": "相对时间中的时长，代入 nearbyBefore、nearbyAfter 开头的文案。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "40"
+      }
+    }
+  },
+  "nearbySummary": "前后 2 分钟内有 {count, number, ::group-off} 条相关记录",
+  "@nearbySummary": {
+    "description": "图片速览旁的关联记录标题，时间范围固定为前后两分钟。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "panelAllHistory": "全部历史",
+  "panelAnnotateReady": "二次标注入口已就绪",
+  "panelAssigned": "已归入「{name}」",
+  "@panelAssigned": {
+    "description": "条目归入分组后的提示。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "常用片段"
+      }
+    }
+  },
+  "panelBlurAuto": "会议或录屏期间保持自动模糊",
+  "panelBlurOff": "已关闭安全模糊",
+  "panelBlurOn": "已开启安全模糊保护",
+  "panelCaptureArea": "区域截图",
+  "panelCaptureAreaHint": "区域截图（⌘⇧A）",
+  "panelClearFilters": "清空筛选条件",
+  "panelClearHistoryConfirm": "确认清空",
+  "@panelClearHistoryConfirm": {
+    "description": "清空未置顶历史弹窗的确认按钮。"
+  },
+  "panelClearHistoryMessage": "全部未置顶且未归入分组的历史记录将移入 24 小时回收站（已置顶与分组条目保留）。",
+  "panelClearHistoryTitle": "确认清空未置顶历史",
+  "panelCollageCopied": "已合成拼图并复制到剪贴板",
+  "panelCollageEditing": "已合成拼图并准备进入标注",
+  "panelCollageNeedTwo": "至少需要 2 张图片才能拼图",
+  "panelCollageSelectMore": "请先多选至少 2 张图片后再执行拼图",
+  "panelDismissNotice": "关闭提示",
+  "panelDragArea": "拖拽区",
+  "@panelDragArea": {
+    "description": "辅助功能名称：面板顶部可拖动的区域。"
+  },
+  "panelEditCurrentGroup": "编辑当前分组",
+  "panelEditGroup": "编辑分组",
+  "panelEmpty": "暂无剪贴板历史",
+  "panelEmptyHint": "复制任意文本、链接、代码、色值或截图后将自动收录于此",
+  "panelEmptyTrashConfirm": "确认清空",
+  "@panelEmptyTrashConfirm": {
+    "description": "清空回收站弹窗的确认按钮。"
+  },
+  "panelEmptyTrashMessage": "即将永久删除 24 小时回收站中的全部记录与本地媒体文件，此操作不可撤销。",
+  "panelEmptyTrashTitle": "确认彻底清空回收站",
+  "panelFilterAll": "全部",
+  "@panelFilterAll": {
+    "description": "类型筛选：不限类型。"
+  },
+  "panelFilterBarLabel": "二级筛选条",
+  "@panelFilterBarLabel": {
+    "description": "辅助功能名称：展开的筛选条。"
+  },
+  "panelFilterCode": "代码",
+  "@panelFilterCode": {
+    "description": "类型筛选。"
+  },
+  "panelFilterColor": "色值",
+  "@panelFilterColor": {
+    "description": "类型筛选。"
+  },
+  "panelFilterImage": "图片",
+  "@panelFilterImage": {
+    "description": "类型筛选。"
+  },
+  "panelFilterLink": "链接",
+  "@panelFilterLink": {
+    "description": "类型筛选。"
+  },
+  "panelFilterText": "文本",
+  "@panelFilterText": {
+    "description": "类型筛选。"
+  },
+  "panelFilters": "筛选条件",
+  "panelGroupColorLabel": "标记色-{name}",
+  "@panelGroupColorLabel": {
+    "description": "辅助功能名称：分组名称前的色点。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "常用片段"
+      }
+    }
+  },
+  "panelGroupLocked": "「{name}」已锁定",
+  "@panelGroupLocked": {
+    "description": "未解锁的私密分组标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "银行资料"
+      }
+    }
+  },
+  "panelGroupTabsLabel": "分组标签区",
+  "@panelGroupTabsLabel": {
+    "description": "辅助功能名称：分组切换区域。"
+  },
+  "panelHistoryCleared": "已清空未置顶历史并移入 24 小时回收站",
+  "panelItemLocked": "私密内容已锁定",
+  "@panelItemLocked": {
+    "description": "锁定的私密条目的占位标题。"
+  },
+  "panelLibraryMoving": "资料库正在移动，完成后才能修改设置",
+  "panelLoadMore": "加载更多历史",
+  "panelLocateInHistory": "定位到完整历史",
+  "panelLockedGroupLabel": "私密分组锁定占位",
+  "@panelLockedGroupLabel": {
+    "description": "辅助功能名称：未解锁的私密分组占位区。"
+  },
+  "panelLockedUnlockFirst": "私密内容已锁定，请先解锁所在分组",
+  "panelMenuAddToGroup": "归入分组",
+  "panelMenuAddToGroupCount": "归入分组（已选 {count, number, ::group-off} 项）",
+  "@panelMenuAddToGroupCount": {
+    "description": "右键菜单：把多选条目归入分组。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "panelMenuDelete": "删除记录",
+  "panelMenuPaste": "粘贴",
+  "panelMenuPastePlain": "纯文本粘贴",
+  "panelMenuPin": "置顶",
+  "panelMenuQuickLook": "速览",
+  "panelMenuRemoveFromGroup": "移出分组",
+  "panelMenuUnpin": "取消置顶",
+  "panelNewGroup": "新建分组",
+  "panelNoChanges": "内容没有改动",
+  "panelNoMatches": "未找到匹配的剪贴板记录",
+  "panelNoMatchesHint": "尝试更换关键词，或按 Esc 清空当前筛选",
+  "panelOCRHint": "离线 OCR 提字",
+  "panelPasted": "已粘贴：{title}",
+  "@panelPasted": {
+    "description": "粘贴后的提示。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "panelPastedPlain": "已按纯文本粘贴：{title}",
+  "@panelPastedPlain": {
+    "description": "以纯文本粘贴后的提示。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "panelPinned": "已转为桌面贴图",
+  "panelPreferences": "偏好设置",
+  "panelPrivacyBlur": "安全模糊",
+  "panelPrivateActionBlocked": "私密条目请先移出私密分组后再使用该功能",
+  "panelPrivateGroupLocked": "私密分组已锁定",
+  "panelQueueAdded": "已加入顺序粘贴队列：{title}",
+  "@panelQueueAdded": {
+    "description": "单条记录加入顺序队列后的提示。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "panelQueueAddedCount": "已加入顺序队列 {count, number, ::group-off} 项",
+  "@panelQueueAddedCount": {
+    "description": "多选批量加入顺序队列后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "panelQueueNoSecrets": "敏感凭证不可加入顺序粘贴队列",
+  "panelRecentered": "已复位主面板居中",
+  "panelRecoveryKeyCopyUnavailable": "剪贴板服务尚未就绪，请手动抄录恢复密钥",
+  "panelResetFilters": "重置筛选",
+  "panelRetentionConfirm": "确认缩短",
+  "panelRetentionDone": "已将保留时长调整为 {days, number, ::group-off} 天",
+  "@panelRetentionDone": {
+    "description": "缩短历史保留时长后的提示。",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
+  "panelRetentionMessage": "缩短保留时长至 {days, number, ::group-off} 天后，超出时限的未置顶历史将被清理（已置顶与分组条目不受影响），此操作不可撤销。",
+  "@panelRetentionMessage": {
+    "description": "缩短历史保留时长前的二次确认正文。",
+    "placeholders": {
+      "days": {
+        "type": "int",
+        "example": "30"
+      }
+    }
+  },
+  "panelRetentionTitle": "确认缩短历史保留时长",
+  "panelRulesNotEditable": "分组规则 · 暂时无法编辑",
+  "panelSaved": "已保存修改",
+  "panelScrollingCapture": "长截图",
+  "panelScrollingCaptureHint": "滚动长截图（⌥C）",
+  "panelSearchBarLabel": "搜滤胶囊条",
+  "@panelSearchBarLabel": {
+    "description": "辅助功能名称：顶部的搜索与分组栏。"
+  },
+  "panelSearchLabel": "搜索剪贴板",
+  "@panelSearchLabel": {
+    "description": "辅助功能名称：搜索框。"
+  },
+  "panelSearchPlaceholder": "搜索剪贴板、OCR 文本或来源…",
+  "panelTemplateCopied": "已复制模板渲染结果",
+  "panelTextWorkshopHint": "文本工坊（⌘T）",
+  "panelTimeAll": "全部时间",
+  "panelTimeLast30Days": "近 30 天",
+  "panelTimeLast7Days": "近 7 天",
+  "panelTimeToday": "今天",
+  "panelTrashEmptied": "已彻底清空回收站",
+  "panelUnassigned": "已移出分组",
+  "panelUnlockGroup": "解锁私密分组",
+  "panelUnlockHint": "输入口令解锁后即可浏览与检索组内记录",
+  "panelVaultUnavailable": "私密分组服务尚未就绪",
+  "panelVaultUnavailableRetry": "私密分组服务尚未就绪，请稍后重试",
+  "panelZeroWidthStripped": "已清除零宽字符并复制",
+  "pasteAccessibilityDenied": "未授予辅助功能权限，已自动降级为复制到剪贴板，请按 ⌘V 手动粘贴",
+  "@pasteAccessibilityDenied": {
+    "description": "缺少辅助功能权限时，直接粘贴改为复制后的提示。"
+  },
+  "pastePasted": "已直接粘贴",
+  "pastePlainCopied": "已按纯文本复制到剪贴板",
+  "pastePlainPasted": "已按纯文本直接粘贴",
+  "permissionAccessibilityGranted": "已检测到辅助功能权限，直接粘贴已恢复",
+  "permissionAccessibilityIntro": "直接粘贴与自动滚动长截图需要模拟按键或滚轮事件。若暂不授权，直接粘贴将平滑降级为「选中即复制」，您可手动按 ⌘V 粘贴，不影响离线记录与搜索。",
+  "permissionAccessibilityMissing": "尚未检测到辅助功能权限，请确认已勾选 AmberClipper",
+  "permissionAccessibilityStep1": "1. 点击下方「前往系统设置」打开隐私与安全性中的辅助功能列表",
+  "permissionAccessibilityStep2": "2. 勾选启用 AmberClipper 开关",
+  "permissionAccessibilityStep3": "3. 返回本窗口并点击「重新检测」立即恢复直接粘贴",
+  "permissionAccessibilityTitle": "需要「辅助功能」权限",
+  "permissionCheckAgain": "重新检测",
+  "permissionCopyOnlyKept": "已保持选中即复制降级模式",
+  "permissionLater": "稍后再说",
+  "permissionNotNow": "暂不授权",
+  "permissionOpenSettings": "前往系统设置",
+  "permissionOpeningAccessibility": "正在打开系统设置：隐私与安全性 > 辅助功能",
+  "permissionOpeningScreen": "正在打开系统设置：隐私与安全性 > 屏幕录制",
+  "permissionScreenAllowed": "已获取屏幕录制权限，截图与取色功能已就绪",
+  "permissionScreenCheckAgain": "重新检测权限",
+  "permissionScreenGranted": "已检测到屏幕录制权限，截图与取色功能已就绪",
+  "permissionScreenIntro": "区域截图、窗口吸附、实时取色与文字识别需要读取本机屏幕画面。",
+  "permissionScreenMissing": "尚未检测到屏幕录制权限，请确认已勾选 AmberClipper",
+  "permissionScreenRequest": "请求屏幕录制权限",
+  "permissionScreenRequested": "已发起屏幕录制权限请求，请在系统设置中勾选 AmberClipper",
+  "permissionScreenStep1": "1. 点击下方「前往系统设置」打开隐私与安全性中的屏幕录制列表",
+  "permissionScreenStep2": "2. 勾选启用 AmberClipper",
+  "permissionScreenStep3": "3. 按 macOS 提示重新打开应用即可使用全部截图与取色功能",
+  "permissionScreenTitle": "需要「屏幕录制」权限",
+  "pinboardAccentAmber": "琥珀",
+  "@pinboardAccentAmber": {
+    "description": "分组标记色。"
+  },
+  "pinboardAccentClay": "陶土",
+  "@pinboardAccentClay": {
+    "description": "分组标记色。"
+  },
+  "pinboardAccentIndigo": "静蓝",
+  "@pinboardAccentIndigo": {
+    "description": "分组标记色。"
+  },
+  "pinboardAccentOption": "色点-{color}",
+  "@pinboardAccentOption": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "Amber"
+      }
+    }
+  },
+  "pinboardAccentSage": "鼠尾草",
+  "@pinboardAccentSage": {
+    "description": "分组标记色。"
+  },
+  "pinboardAccentSlate": "青岩",
+  "@pinboardAccentSlate": {
+    "description": "分组标记色。"
+  },
+  "pinboardAddCondition": "添加条件",
+  "@pinboardAddCondition": {
+    "description": "按钮。"
+  },
+  "pinboardAutoApply": "自动归类",
+  "@pinboardAutoApply": {
+    "description": "复选框。"
+  },
+  "pinboardAutoApplyAbout": "新收录内容自动归类（自动跳过敏感凭证）",
+  "pinboardCannotBecomePrivate": "已有分组不能改为私密分组，请新建私密分组后归入记录",
+  "pinboardCloseEditor": "关闭编辑器",
+  "@pinboardCloseEditor": {
+    "description": "辅助功能名称。"
+  },
+  "pinboardConditionField": "条件{row, number, ::group-off}-字段-{field}",
+  "@pinboardConditionField": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      },
+      "field": {
+        "type": "String",
+        "example": "Domain"
+      }
+    }
+  },
+  "pinboardConditionOperator": "条件{row, number, ::group-off}-操作符",
+  "@pinboardConditionOperator": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "pinboardConditionProblem": "第 {row, number, ::group-off} 条条件{problem}",
+  "@pinboardConditionProblem": {
+    "description": "保存时指出第几条条件有误，problem 为 pinboardProblemXxx 中的一句。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      },
+      "problem": {
+        "type": "String",
+        "example": "Enter a value to match."
+      }
+    }
+  },
+  "pinboardConditionRequired": "智能规则分组至少需要一条匹配条件",
+  "pinboardConditionType": "条件{row, number, ::group-off}-类型-{type}",
+  "@pinboardConditionType": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      },
+      "type": {
+        "type": "String",
+        "example": "Link"
+      }
+    }
+  },
+  "pinboardConditionTypes": "条件{row, number, ::group-off}-类型选项",
+  "@pinboardConditionTypes": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "pinboardConditionValue": "条件{row, number, ::group-off}-值输入",
+  "@pinboardConditionValue": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "pinboardCounting": "正在计算命中…",
+  "pinboardDelete": "删除分组",
+  "@pinboardDelete": {
+    "description": "按钮。"
+  },
+  "pinboardDeleteKeepItems": "仅删分组保留历史",
+  "@pinboardDeleteKeepItems": {
+    "description": "删除确认的按钮。"
+  },
+  "pinboardDeleteMessage": "请选择仅移除分组标签并保留全部历史记录，或将组内记录一并移入 24 小时回收站。",
+  "pinboardDeletePrivateMessage": "保留历史会先解密组内记录，再还原为普通历史。连同记录删除会永久删除组内全部记录，密钥随分组销毁，之后无法恢复。",
+  "pinboardDeletePrivateTitle": "删除私密分组「{name}」",
+  "@pinboardDeletePrivateTitle": {
+    "description": "删除私密分组的确认标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Accounts"
+      }
+    }
+  },
+  "pinboardDeletePrivateWithItems": "连同记录删除",
+  "@pinboardDeletePrivateWithItems": {
+    "description": "删除确认的按钮，不可恢复。"
+  },
+  "pinboardDeleteTitle": "删除分组「{name}」",
+  "@pinboardDeleteTitle": {
+    "description": "删除分组的确认标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Invoices"
+      }
+    }
+  },
+  "pinboardDeleteWithItems": "连同记录移入回收站",
+  "@pinboardDeleteWithItems": {
+    "description": "删除确认的按钮。"
+  },
+  "pinboardEditTitle": "编辑分组与规则",
+  "@pinboardEditTitle": {
+    "description": "编辑器标题。"
+  },
+  "pinboardEditorLabel": "智能分组规则编辑器",
+  "@pinboardEditorLabel": {
+    "description": "辅助功能名称。"
+  },
+  "pinboardExample": "例如：{value}",
+  "@pinboardExample": {
+    "description": "输入框的示例提示。",
+    "placeholders": {
+      "value": {
+        "type": "String",
+        "example": "github.com"
+      }
+    }
+  },
+  "pinboardExampleApps": "例如：Safari, Figma（逗号分隔，命中任一即可）",
+  "pinboardExampleDomains": "例如：github.com, gitlab.com（逗号分隔，命中任一即可）",
+  "pinboardExampleKeyword": "会议纪要",
+  "@pinboardExampleKeyword": {
+    "description": "填入 pinboardExample 的示例关键词。"
+  },
+  "pinboardFieldCharCount": "字符数",
+  "@pinboardFieldCharCount": {
+    "description": "条件字段。"
+  },
+  "pinboardFieldDomain": "域名",
+  "@pinboardFieldDomain": {
+    "description": "条件字段。"
+  },
+  "pinboardFieldRegex": "正则",
+  "@pinboardFieldRegex": {
+    "description": "条件字段。"
+  },
+  "pinboardFieldSourceApp": "来源应用",
+  "@pinboardFieldSourceApp": {
+    "description": "条件字段。"
+  },
+  "pinboardFieldType": "类型",
+  "@pinboardFieldType": {
+    "description": "条件字段：内容类型。"
+  },
+  "pinboardManualAbout": "手动分组支持拖拽或右键菜单归类记录，删组时可选择保留全部历史记录。",
+  "pinboardMatchAll": "全部满足 (AND)",
+  "@pinboardMatchAll": {
+    "description": "条件的组合方式。"
+  },
+  "pinboardMatchAny": "任一满足 (OR)",
+  "@pinboardMatchAny": {
+    "description": "条件的组合方式。"
+  },
+  "pinboardMatchCount": "预计命中 {count, number, ::group-off} 条历史",
+  "@pinboardMatchCount": {
+    "description": "规则预计命中的历史条数。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "pinboardModeManual": "手动分组",
+  "@pinboardModeManual": {
+    "description": "分组类型。"
+  },
+  "pinboardModeOption": "模式-{mode}",
+  "@pinboardModeOption": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "Manual"
+      }
+    }
+  },
+  "pinboardModePrivate": "加密私密",
+  "@pinboardModePrivate": {
+    "description": "分组类型。"
+  },
+  "pinboardModeSmart": "智能规则",
+  "@pinboardModeSmart": {
+    "description": "分组类型。"
+  },
+  "pinboardNameInput": "分组名称输入",
+  "@pinboardNameInput": {
+    "description": "辅助功能名称。"
+  },
+  "pinboardNamePlaceholder": "例如：开发接口文档、报销发票…",
+  "pinboardNameRequired": "请输入分组名称",
+  "pinboardNameSection": "分组名称与标记色",
+  "pinboardNewTitle": "新建分组",
+  "@pinboardNewTitle": {
+    "description": "编辑器标题。"
+  },
+  "pinboardNumberPlaceholder": "输入非负整数，例如 120",
+  "pinboardOpAtLeast": "不少于",
+  "@pinboardOpAtLeast": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpAtMost": "不超过",
+  "@pinboardOpAtMost": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpBetween": "介于",
+  "@pinboardOpBetween": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpContains": "包含",
+  "@pinboardOpContains": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpEquals": "等于",
+  "@pinboardOpEquals": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpMatches": "正则匹配",
+  "@pinboardOpMatches": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpNotBetween": "不介于",
+  "@pinboardOpNotBetween": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpNotContains": "不包含",
+  "@pinboardOpNotContains": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpNotEquals": "不等于",
+  "@pinboardOpNotEquals": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardOpNotMatches": "正则不匹配",
+  "@pinboardOpNotMatches": {
+    "description": "条件的比较方式。"
+  },
+  "pinboardPrivateFixed": "组内记录以本地口令经 Argon2id 与 AES-256-GCM 加密存储，锁定后不参与全文检索，也不会进入智能规则。私密分组创建后不能更改类型。",
+  "pinboardPrivateNew": "组内记录以本地口令经 Argon2id 与 AES-256-GCM 加密存储，锁定后不参与全文检索，也不会进入智能规则。保存后将设置口令并生成一次性恢复密钥。",
+  "pinboardProblemNoType": "至少需要选择一种类型",
+  "pinboardProblemNoValue": "匹配值不能为空",
+  "pinboardProblemNumber": "字符数必须是大于或等于 0 的整数",
+  "pinboardProblemRange": "字符数范围请写成「下限-上限」，例如 10-200",
+  "pinboardProblemRegex": "正则表达式语法无效：{reason}",
+  "@pinboardProblemRegex": {
+    "description": "原因由正则库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "missing closing ): `(abc`"
+      }
+    }
+  },
+  "pinboardProblemSecretType": "不支持敏感凭证类型，敏感内容不参与自动归类",
+  "pinboardProblemSingleValue": "「{operator}」只支持单个值，多个值请改用「等于」",
+  "@pinboardProblemSingleValue": {
+    "description": "Equals 须与 pinboardOpEquals 一致。",
+    "placeholders": {
+      "operator": {
+        "type": "String",
+        "example": "Contains"
+      }
+    }
+  },
+  "pinboardProblemUnknownType": "包含无法识别的类型「{type}」，请重新选择类型",
+  "@pinboardProblemUnknownType": {
+    "description": "规则里保存了无法识别的类型标识。",
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "example": "audio"
+      }
+    }
+  },
+  "pinboardRangePlaceholder": "输入闭区间，例如 10-200",
+  "pinboardRemoveCondition": "删除条件-{row, number, ::group-off}",
+  "@pinboardRemoveCondition": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "row": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "pinboardSave": "保存分组",
+  "@pinboardSave": {
+    "description": "按钮。"
+  },
+  "pinboardThisGroup": "当前分组",
+  "@pinboardThisGroup": {
+    "description": "分组没有名称时的替代称呼，填入删除确认的标题。"
+  },
+  "pinboardTypeLocked": "私密分组创建后不能更改类型",
+  "pinboardValuePlaceholder": "输入匹配内容…",
+  "quicklookAnnotate": "二次标注",
+  "quicklookBestText": "推荐文字 {hex} · 最高对比度 {ratio} ({level})",
+  "@quicklookBestText": {
+    "description": "色值速览：推荐文字颜色与对比度。",
+    "placeholders": {
+      "hex": {
+        "type": "String",
+        "example": "#FFFFFF"
+      },
+      "ratio": {
+        "type": "String",
+        "example": "7.2:1"
+      },
+      "level": {
+        "type": "String",
+        "example": "AAA"
+      }
+    }
+  },
+  "quicklookBlackContrast": "黑字对比度 {ratio}:1 · {level}",
+  "@quicklookBlackContrast": {
+    "description": "色值速览：黑字对比度。level 取自 quicklookPass 开头的文案。",
+    "placeholders": {
+      "ratio": {
+        "type": "String",
+        "example": "12.34"
+      },
+      "level": {
+        "type": "String",
+        "example": "AAA 合格"
+      }
+    }
+  },
+  "quicklookBodyLabel": "速览正文输入",
+  "@quicklookBodyLabel": {
+    "description": "辅助功能名称：正文输入框。"
+  },
+  "quicklookBodyPlaceholder": "编辑完整正文内容…",
+  "quicklookCancelEdit": "取消编辑",
+  "quicklookChangeDeleted": "编辑期间这条记录已被删除。保存时会把你的内容另存为新记录。",
+  "quicklookChangeLabel": "条目已有新版本提示",
+  "@quicklookChangeLabel": {
+    "description": "辅助功能名称：编辑期间条目变化的提示条。"
+  },
+  "quicklookChangeUpdated": "编辑期间这条记录有了新版本。保存时会把你的内容另存为新记录，两份都会保留。",
+  "quicklookCleanLink": "纯净链接（已移除 {count, number, ::group-off} 个追踪参数）",
+  "@quicklookCleanLink": {
+    "description": "链接速览：清理后的链接标题。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "quicklookCleanLinkCopied": "已复制纯净链接",
+  "quicklookClose": "关闭速览",
+  "quicklookCodeSummary": "{language} · {lines, number, ::group-off} 行 · {count, number, ::group-off} 字符",
+  "@quicklookCodeSummary": {
+    "description": "代码速览：语言、行数与字符数。",
+    "placeholders": {
+      "language": {
+        "type": "String",
+        "example": "Go"
+      },
+      "lines": {
+        "type": "int",
+        "example": "12"
+      },
+      "count": {
+        "type": "int",
+        "example": "120"
+      }
+    }
+  },
+  "quicklookCopyCleanLink": "复制纯净链接",
+  "quicklookCopyFormat": "复制 {format}",
+  "@quicklookCopyFormat": {
+    "description": "色值速览：复制某种格式。",
+    "placeholders": {
+      "format": {
+        "type": "String",
+        "example": "HEX"
+      }
+    }
+  },
+  "quicklookCopyFullPath": "复制绝对路径",
+  "quicklookDeleted": "这条记录已被删除",
+  "quicklookDraftDiscarded": "面板隐藏时已放弃没有保存的修改 · 私密内容不在后台保留",
+  "quicklookEdit": "编辑内容",
+  "quicklookEditBody": "编辑正文",
+  "@quicklookEditBody": {
+    "description": "编辑模式下正文输入框的说明。"
+  },
+  "quicklookEditTitle": "编辑标题",
+  "@quicklookEditTitle": {
+    "description": "编辑模式下标题输入框的说明。"
+  },
+  "quicklookEnqueue": "加入队列",
+  "quicklookExitHint": "空格或 Esc 返回",
+  "quicklookExtractText": "离线提字",
+  "quicklookFormatCopied": "已复制 {format}：{value}",
+  "@quicklookFormatCopied": {
+    "description": "复制色值后的提示。",
+    "placeholders": {
+      "format": {
+        "type": "String",
+        "example": "HEX"
+      },
+      "value": {
+        "type": "String",
+        "example": "#FF8800"
+      }
+    }
+  },
+  "quicklookFullLink": "完整链接",
+  "quicklookFullPath": "完整本地路径",
+  "quicklookLabel": "空格速览",
+  "@quicklookLabel": {
+    "description": "辅助功能名称：速览浮层。"
+  },
+  "quicklookLocalImage": "本机图像",
+  "quicklookOCREmpty": "尚未提取图像文字，点击下方「提字」可执行本地离线 OCR。",
+  "quicklookOCRPrivate": "私密图片未收录识别文本，移出私密分组后可执行离线提字。",
+  "quicklookOCRTitle": "离线 OCR 识别文本",
+  "quicklookOpenInBrowser": "在浏览器打开",
+  "quicklookOpenedInBrowser": "已在浏览器打开链接",
+  "quicklookPassAA": "AA 合格",
+  "quicklookPassAAA": "AAA 合格",
+  "quicklookPassNone": "对比度不足",
+  "quicklookPaste": "直接粘贴",
+  "quicklookPin": "贴到桌面",
+  "quicklookPinToggled": "已切换置顶状态",
+  "quicklookRevealLabel": "速览临时显示",
+  "@quicklookRevealLabel": {
+    "description": "辅助功能名称：速览中切换敏感凭证明文。"
+  },
+  "quicklookSave": "保存修改",
+  "quicklookSecretNote": "离开速览或隐藏主面板时将自动恢复星号遮挡，绝不明文落盘。",
+  "quicklookTextWorkshop": "文本工坊",
+  "quicklookTitleLabel": "速览标题输入",
+  "@quicklookTitleLabel": {
+    "description": "辅助功能名称：标题输入框。"
+  },
+  "quicklookTitlePlaceholder": "输入卡片标题…",
+  "quicklookTogglePin": "置顶切换",
+  "quicklookVariables": "占位符变量：{names}",
+  "@quicklookVariables": {
+    "description": "模板速览：占位符变量列表。",
+    "placeholders": {
+      "names": {
+        "type": "String",
+        "example": "date · name"
+      }
+    }
+  },
+  "quicklookWhiteContrast": "白字对比度 {ratio}:1 · {level}",
+  "@quicklookWhiteContrast": {
+    "description": "色值速览：白字对比度。level 取自 quicklookPass 开头的文案。",
+    "placeholders": {
+      "ratio": {
+        "type": "String",
+        "example": "12.34"
+      },
+      "level": {
+        "type": "String",
+        "example": "AAA 合格"
+      }
+    }
+  },
+  "quicklookZoom": "{size} · 缩放 {zoom}x",
+  "@quicklookZoom": {
+    "description": "图片速览：尺寸与缩放倍率。",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "800 × 600 px"
+      },
+      "zoom": {
+        "type": "String",
+        "example": "1.5"
+      }
+    }
+  },
+  "settingsAbout": "系统权限与关于",
+  "settingsAccessibilityGuide": "辅助功能权限引导",
+  "settingsAppearance": "外观模式",
+  "settingsAppearanceHint": "默认跟随系统浅色与深色切换，也可手动锁定",
+  "settingsAppearanceSystem": "跟随系统",
+  "settingsAutoSave": "复制截图后自动保存",
+  "settingsAutoSaveHint": "截图写入系统剪贴板并入史时，同时自动落盘一份图片到默认保存目录",
+  "settingsBeautify": "本地截图美化默认偏好",
+  "settingsBeautifyHint": "纯本地合成微圆角、自然投影与低饱和留白背景，可在截图画布随时调节",
+  "settingsBeautifyOn": "默认开启截图美化",
+  "settingsBeautifyPreset": "美化预设-{name}",
+  "@settingsBeautifyPreset": {
+    "description": "美化预设按钮的辅助功能名称。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "暖玉微光"
+      }
+    }
+  },
+  "settingsBeautifyShadow": "自然环境投影",
+  "settingsCanvasArrow": "箭头",
+  "settingsCanvasColorFormat": "切换 HEX/RGB",
+  "settingsCanvasEllipse": "椭圆",
+  "settingsCanvasEyedropper": "吸管",
+  "settingsCanvasHighlight": "高亮",
+  "settingsCanvasKeys": "截图画布单键速查",
+  "settingsCanvasKeysHint": "选区确定后可直接使用单键切换工具与输出动作",
+  "settingsCanvasMosaic": "马赛克/模糊",
+  "settingsCanvasNumber": "序号",
+  "@settingsCanvasNumber": {
+    "description": "在截图上放置带序号的标记。"
+  },
+  "settingsCanvasPen": "画笔",
+  "settingsCanvasPickColor": "取色",
+  "settingsCanvasPin": "贴图",
+  "settingsCanvasRect": "矩形",
+  "settingsCanvasText": "文字",
+  "settingsCanvasUndoRedo": "撤销重做",
+  "settingsChooseDir": "选择目录",
+  "settingsCleanup": "24 小时回收站与历史清理",
+  "settingsCleanupHint": "删除的条目先进入 24 小时回收站保留；彻底清空或清空未置顶历史需二次确认",
+  "settingsClearUnpinned": "清空未置顶历史",
+  "settingsClose": "关闭设置",
+  "settingsCorner": "微圆角",
+  "settingsCornerValue": "圆角 {points, number, ::group-off}",
+  "@settingsCornerValue": {
+    "description": "圆角半径档位按钮，单位为点。",
+    "placeholders": {
+      "points": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "settingsDark": "深色",
+  "settingsDirectPaste": "直接粘贴",
+  "settingsDirectPasteHint": "选中条目后自动隐藏面板并模拟 ⌘V 粘贴至原焦点应用（缺少权限时降级为复制）",
+  "settingsEdgeSnap": "边缘自动吸附",
+  "settingsEdgeSnapHint": "拖动主面板靠近屏幕四边 24px 热区时自动贴边并切换画廊/抽屉排版",
+  "settingsEmptyTrash": "彻底清空回收站",
+  "settingsForever": "永久",
+  "@settingsForever": {
+    "description": "保留时长的选项。"
+  },
+  "settingsFormat": "默认保存格式",
+  "settingsFormatHint": "用于自动保存与手动导出截图时的图像编码格式",
+  "settingsHidePanelOnCapture": "截图时自动隐藏主面板",
+  "settingsHidePanelOnCaptureHint": "发起区域截图、延时截图或重复选区时自动隐藏剪切板主面板避免遮挡画面",
+  "settingsHideStatusIcon": "隐藏状态栏图标",
+  "settingsHideStatusIconHint": "隐藏后可通过全局快捷键 ⌘⇧V 随时呼出剪切板主面板与设置",
+  "settingsIgnoredApps": "忽略应用名单",
+  "settingsIgnoredAppsAdd": "添加忽略应用",
+  "@settingsIgnoredAppsAdd": {
+    "description": "忽略名单旁的添加按钮。"
+  },
+  "settingsIgnoredAppsHint": "不收录来自以下密码管理器或隐私应用的剪贴板内容",
+  "settingsIgnoredAppsInput": "忽略应用输入",
+  "settingsIgnoredAppsPlaceholder": "输入忽略应用 Bundle ID…",
+  "settingsIgnoredAppsRemove": "移除忽略 {app}",
+  "@settingsIgnoredAppsRemove": {
+    "description": "名单中移除按钮的辅助功能名称。",
+    "placeholders": {
+      "app": {
+        "type": "String",
+        "example": "com.example.app"
+      }
+    }
+  },
+  "settingsItemCount": "{count, number, ::group-off} 条",
+  "@settingsItemCount": {
+    "description": "保留条数上限的选项。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "1000"
+      }
+    }
+  },
+  "settingsKeyCapture": "区域截图",
+  "settingsKeyNextGroup": "下一个分组",
+  "settingsKeyOCR": "截图并离线 OCR",
+  "settingsKeyPanel": "呼出 / 隐藏主面板",
+  "settingsKeyPlainPaste": "无面板纯文本直贴",
+  "settingsKeyPrevGroup": "上一个分组",
+  "settingsKeyQuickList": "光标极速列表",
+  "settingsKeyRepeat": "重复上次区域截图",
+  "settingsKeyResetPanel": "复位面板居中",
+  "@settingsKeyResetPanel": {
+    "description": "快捷键清单中的动作名。"
+  },
+  "settingsKeyScroll": "滚动长截图",
+  "settingsLanguage": "界面语言",
+  "settingsLanguageHint": "只影响界面文字，不会翻译或改动历史内容",
+  "settingsLanguageSystem": "跟随系统语言",
+  "settingsLaunchAtLogin": "开机自启动",
+  "settingsLaunchAtLoginHint": "登录 macOS 后自动在后台静默启动（SMAppService）",
+  "settingsLight": "浅色",
+  "settingsManualSave": "手动保存方式",
+  "settingsManualSaveAsk": "每次询问",
+  "settingsManualSaveFixed": "固定目录",
+  "settingsManualSaveHint": "在截图画布按 S 或点击保存按钮时的路径选择策略",
+  "settingsMeeting": "屏幕共享与录屏自动保护",
+  "settingsMeetingActive": "检测到正在运行：{app} · 已联动安全模糊",
+  "@settingsMeetingActive": {
+    "description": "检测到会议应用时的提示。",
+    "placeholders": {
+      "app": {
+        "type": "String",
+        "example": "Zoom"
+      }
+    }
+  },
+  "settingsMeetingAdd": "添加进程",
+  "settingsMeetingHint": "检测到以下会议或录屏应用运行时自动开启安全模糊，会议结束后恢复",
+  "settingsMeetingInput": "会议进程输入",
+  "settingsMeetingPlaceholder": "输入会议或录屏进程名（如 Webex）…",
+  "settingsMeetingRemove": "移除会议进程 {app}",
+  "@settingsMeetingRemove": {
+    "description": "名单中移除按钮的辅助功能名称。",
+    "placeholders": {
+      "app": {
+        "type": "String",
+        "example": "Webex"
+      }
+    }
+  },
+  "settingsMeetingReset": "恢复默认名单",
+  "settingsMeetingResetDone": "已恢复默认会议与录屏进程名单",
+  "settingsMeetingToggle": "屏幕共享或录屏时自动开启安全模糊",
+  "settingsNoDirPicker": "当前环境暂未绑定目录选择器",
+  "settingsNoOpenDataDir": "当前环境暂未绑定数据目录打开动作",
+  "settingsNoticeDismiss": "收起设置提示",
+  "settingsNoticeLabel": "设置操作结果",
+  "@settingsNoticeLabel": {
+    "description": "设置标题下方结果提示条的辅助功能名称。"
+  },
+  "settingsOCR": "离线 OCR 引擎与本地模型",
+  "settingsOCRCancel": "取消下载",
+  "settingsOCRDelete": "删除模型",
+  "settingsOCRDeleteText": "删除释放空间",
+  "settingsOCRDownload": "手动下载",
+  "settingsOCRDownloadLabel": "下载增强模型",
+  "settingsOCRDownloading": "正在下载 · {percent, number, ::group-off}%",
+  "@settingsOCRDownloading": {
+    "description": "模型下载进度。",
+    "placeholders": {
+      "percent": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "settingsOCREngineLabel": "OCR引擎-{engine}",
+  "@settingsOCREngineLabel": {
+    "description": "引擎切换按钮的辅助功能名称。",
+    "placeholders": {
+      "engine": {
+        "type": "String",
+        "example": "Apple Vision"
+      }
+    }
+  },
+  "settingsOCRHint": "默认使用系统原生 Apple Vision，可选下载增强模型；仅在你主动点击下载时联网，绝无静默请求",
+  "settingsOCRModelDigest": "下载后强制校验 SHA-256",
+  "settingsOCRModelHint": "纯本地推理，空闲 60 秒后自动卸载，提升复杂表格与小字号识别率",
+  "settingsOCRModelName": "本地增强识别模型",
+  "settingsOCRONNX": "本地增强 ONNX（中日韩英混排）",
+  "settingsOCRReady": "模型已就绪",
+  "settingsOCRRetry": "重试下载",
+  "settingsOCRUnavailable": "模型发布源尚未配置，当前使用系统 Apple Vision",
+  "settingsOCRVerifying": "正在校验 SHA-256…",
+  "settingsOCRVision": "Apple Vision（系统原生）",
+  "settingsOneYear": "1 年",
+  "settingsOpacity": "窗口位置与面板不透明度",
+  "settingsOpacityHint": "支持 50% 至 100% 毛玻璃背景不透明度调节",
+  "settingsOpacityValue": "当前不透明度 {percent, number, ::group-off}%",
+  "@settingsOpacityValue": {
+    "description": "当前面板不透明度。",
+    "placeholders": {
+      "percent": {
+        "type": "int",
+        "example": "88"
+      }
+    }
+  },
+  "settingsOpenDataDir": "打开本地数据目录",
+  "settingsPadding": "内边距",
+  "settingsPaddingValue": "内边距 {points, number, ::group-off}",
+  "@settingsPaddingValue": {
+    "description": "内边距档位按钮，单位为点。",
+    "placeholders": {
+      "points": {
+        "type": "int",
+        "example": "32"
+      }
+    }
+  },
+  "settingsPinAcrossSpaces": "桌面贴图跨全屏空间显示",
+  "settingsPinAcrossSpacesHint": "开启后悬浮贴图窗口可随桌面切换并显示在全屏应用空间之上",
+  "settingsPlainApps": "强制纯文本目标应用名单",
+  "settingsPlainAppsAdd": "添加纯文本应用",
+  "@settingsPlainAppsAdd": {
+    "description": "强制纯文本名单旁的添加按钮。"
+  },
+  "settingsPlainAppsHint": "向以下应用粘贴富文本时自动剥离样式",
+  "settingsPlainAppsInput": "纯文本应用输入",
+  "settingsPlainAppsPlaceholder": "输入目标应用 Bundle ID…",
+  "settingsPlainAppsRemove": "移除纯文本 {app}",
+  "@settingsPlainAppsRemove": {
+    "description": "名单中移除按钮的辅助功能名称。",
+    "placeholders": {
+      "app": {
+        "type": "String",
+        "example": "com.example.app"
+      }
+    }
+  },
+  "settingsPlainPaste": "默认纯文本粘贴",
+  "settingsPlainPasteHint": "全局剥离富文本与网页样式，仅输出纯文本内容",
+  "settingsPresetIceMist": "冰雾浅蓝",
+  "@settingsPresetIceMist": {
+    "description": "截图美化预设名。"
+  },
+  "settingsPresetPurePaper": "素纸纯白",
+  "@settingsPresetPurePaper": {
+    "description": "截图美化预设名。"
+  },
+  "settingsPresetSmokedSlate": "烟熏岩灰",
+  "@settingsPresetSmokedSlate": {
+    "description": "截图美化预设名。"
+  },
+  "settingsPresetWarmAmber": "暖玉微光",
+  "@settingsPresetWarmAmber": {
+    "description": "截图美化预设名。"
+  },
+  "settingsQRAutoOpen": "二维码识别后自动打开链接",
+  "settingsQRAutoOpenHint": "默认关闭以防误跳转；开启后仅自动打开合法的 http / https 网址",
+  "settingsResetCenter": "复位主面板居中",
+  "settingsRetention": "历史保留上限",
+  "settingsRetentionHint": "已置顶与已归入分组的条目不受自动清理影响",
+  "settingsSafeBlur": "安全模糊保护",
+  "settingsSafeBlurHint": "开启后立即遮挡所有卡片正文与敏感细节，适用于投屏与录屏场景",
+  "settingsSaveDir": "默认保存目录",
+  "settingsSaveDirHint": "截图自动保存与固定目录手动保存时写入的本地路径",
+  "settingsScreenRecordingGuide": "屏幕录制权限引导",
+  "settingsSecretTTL": "敏感凭证自动销毁时长",
+  "settingsSecretTTLHint": "本地识别私钥、API 密钥、JWT、身份证与银行卡号，到期后彻底清除",
+  "settingsSecretTTLOff": "关闭销毁",
+  "settingsShortcuts": "全局快捷键",
+  "settingsShortcutsHint": "当前使用的按键组合，可随时恢复默认",
+  "settingsShortcutsReset": "恢复默认快捷键",
+  "settingsShortcutsResetDone": "已恢复默认全局快捷键",
+  "settingsTabCapture": "截图与保存",
+  "@settingsTabCapture": {
+    "description": "设置侧栏的分页名，英文须在约 110pt 内单行显示。"
+  },
+  "settingsTabClipboard": "剪切板与外观",
+  "@settingsTabClipboard": {
+    "description": "设置侧栏的分页名，英文须在约 110pt 内单行显示。"
+  },
+  "settingsTabGeneral": "通用",
+  "settingsTabPrivacy": "隐私与安全",
+  "settingsTabShortcuts": "快捷键与关于",
+  "settingsTabSync": "同步",
+  "settingsThemeCurrent": "当前使用",
+  "@settingsThemeCurrent": {
+    "description": "主题色卡上表示正在使用的标记。"
+  },
+  "settingsThemeIceMist": "冰雾静蓝",
+  "@settingsThemeIceMist": {
+    "description": "浅色主题名。"
+  },
+  "settingsThemePineInk": "松墨青灰",
+  "@settingsThemePineInk": {
+    "description": "深色主题名。"
+  },
+  "settingsThemeSmoked": "烟熏琥珀",
+  "@settingsThemeSmoked": {
+    "description": "深色主题名。"
+  },
+  "settingsThemeWarmJade": "暖玉琥珀",
+  "@settingsThemeWarmJade": {
+    "description": "浅色主题名。"
+  },
+  "settingsThemes": "主题色卡",
+  "settingsThemesHint": "四套无边框毛玻璃语义主题，点击立即生效",
+  "settingsTitle": "偏好设置",
+  "settingsTrashSummary": "回收站当前 {count, number, ::group-off} 条 · 保留 {hours, number, ::group-off} 小时",
+  "@settingsTrashSummary": {
+    "description": "回收站条数与保留时长。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "hours": {
+        "type": "int",
+        "example": "24"
+      }
+    }
+  },
+  "settingsUnlimited": "无限制",
+  "@settingsUnlimited": {
+    "description": "保留条数上限的选项。"
+  },
+  "settingsVault": "加密私密分组",
+  "settingsVaultAutoLock": "自动锁定",
+  "settingsVaultCreate": "创建私密分组",
+  "settingsVaultHint": "使用本地口令经 Argon2id 与 AES-256-GCM 独立加密存储，锁定后自动清零内存密钥并移出全文检索",
+  "settingsVaultLockNow": "立即锁定私密分组",
+  "settingsVaultLockOnHide": "隐藏面板即锁",
+  "@settingsVaultLockOnHide": {
+    "description": "私密分组自动锁定的选项，与 5 分钟等时长并列。"
+  },
+  "settingsVaultLocked": "私密分组状态 · 已锁定",
+  "settingsVaultLockedToast": "私密分组已立即锁定",
+  "settingsVaultManage": "管理口令与解锁",
+  "settingsVaultManageLabel": "私密分组口令管理",
+  "settingsVaultNotSetUp": "私密分组尚未初始化",
+  "settingsVaultUnlocked": "私密分组状态 · 已解锁",
+  "settingsViewTrash": "查看回收站",
+  "settingsWindowShadow": "默认窗口透明阴影捕获",
+  "settingsWindowShadowHint": "悬停吸附目标窗口时默认保留 macOS 原生透明圆角与软阴影（截图时可按空格临时切换）",
+  "syncAppPasswordHint": "建议使用服务商提供的应用专用密码",
+  "syncBadAddress": "服务器地址无效，请填写 https 开头的完整地址，并且不要在地址中包含账号或密码",
+  "syncChangePassphrase": "更换同步口令",
+  "syncChangePassphraseConfirm": "更换口令",
+  "syncChangePassphraseMessage": "更换后，其他设备需要填写新口令才能继续同步。新口令无法找回，请先妥善保存。",
+  "syncChangePassphraseTitle": "确认更换同步口令",
+  "syncChangingPassphrase": "正在更换…",
+  "syncClockHeld": "有记录的时间比本机快一天以上，暂时没有写入。请检查各台设备的日期与时间是否准确，这些记录最迟在 {time} 自动补上。",
+  "@syncClockHeld": {
+    "description": "有设备时钟超前时的提示。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      }
+    }
+  },
+  "syncConflictBlurred": "安全模糊保护中，内容已遮挡",
+  "syncConflictDelete": "删除冲突副本 {id}",
+  "@syncConflictDelete": {
+    "description": "删除按钮的辅助功能名称，id 为编号。",
+    "placeholders": {
+      "id": {
+        "type": "String",
+        "example": "12"
+      }
+    }
+  },
+  "syncConflictDeleteConfirm": "删除副本",
+  "syncConflictDeleteMessage": "这份内容只保存在这里，删除后无法找回。",
+  "syncConflictDeleteTitle": "确认删除冲突副本",
+  "syncConflictModified": "修改于 {time}",
+  "@syncConflictModified": {
+    "description": "冲突副本的修改时间。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      }
+    }
+  },
+  "syncConflictRestore": "恢复冲突副本 {id}",
+  "@syncConflictRestore": {
+    "description": "恢复按钮的辅助功能名称，id 为编号。",
+    "placeholders": {
+      "id": {
+        "type": "String",
+        "example": "12"
+      }
+    }
+  },
+  "syncConflicts": "冲突副本",
+  "syncConflictsHint": "合并时没有采用的版本保存在这里。恢复会新建一条历史记录，不会覆盖现有内容",
+  "syncCredentials": "已保存的同步凭证",
+  "syncCredentialsHint": "登录密码与同步密钥保存在系统钥匙串，停用同步不会自动删除",
+  "syncDaily": "每天",
+  "syncDeviceName": "本机在其他设备上显示的名称",
+  "syncDeviceNameHint": "留空则使用电脑名称",
+  "syncDeviceNameSave": "保存名称",
+  "syncDeviceNameSaved": "已保存本机名称",
+  "syncDraftsCleared": "离开期间已清空没有提交的密码与口令，请重新填写",
+  "syncEnable": "在多台设备之间同步",
+  "syncEnableHint": "默认关闭，关闭时 AmberClipper 不会为同步建立任何网络连接。开启并选定传输方式后，内容先在本机加密再离开设备",
+  "syncEveryMinutes": "每 {count, number, ::group-off} 分钟",
+  "@syncEveryMinutes": {
+    "description": "自动同步间隔的选项。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "15"
+      }
+    }
+  },
+  "syncFieldInput": "{field}输入",
+  "@syncFieldInput": {
+    "description": "输入框的辅助功能名称，field 为该栏标题。",
+    "placeholders": {
+      "field": {
+        "type": "String",
+        "example": "服务器地址"
+      }
+    }
+  },
+  "syncForgetConfirm": "清除凭证",
+  "syncForgetCredentials": "清除已保存的同步凭证",
+  "syncForgetCredentialsText": "从钥匙串中清除",
+  "syncForgetMessage": "将从系统钥匙串删除登录密码与同步密钥。再次使用 WebDAV 同步时需要重新填写密码与同步口令，本机与服务器上的内容不受影响。",
+  "syncForgetTitle": "确认清除同步凭证",
+  "syncHourly": "每小时",
+  "syncImages": "同步图片",
+  "syncImagesHint": "开启后会传输截图与图片原图，占用更多流量与存储空间。关闭时只同步文字类内容",
+  "syncIncomplete": "上次同步没有完成，将在下一个周期重试",
+  "syncInterval": "自动同步间隔",
+  "syncLAN": "局域网直连",
+  "syncLANHint": "设备之间直接加密传输，不经过任何服务器。两台设备需要在同一局域网内，并都开启局域网同步",
+  "syncLastSummary": "上次同步 {time} · 上传 {uploaded, number, ::group-off} 条 · 下载 {downloaded, number, ::group-off} 条",
+  "@syncLastSummary": {
+    "description": "最近一次同步的结果。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      },
+      "uploaded": {
+        "type": "int",
+        "example": "3"
+      },
+      "downloaded": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "syncLastSynced": "上次同步 {time}",
+  "@syncLastSynced": {
+    "description": "已配对设备最近一次同步的时间。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      }
+    }
+  },
+  "syncLastUpload": "最近上传 {time}",
+  "@syncLastUpload": {
+    "description": "同步空间中其他设备最近一次上传的时间。",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "2027-01-02 15:04"
+      }
+    }
+  },
+  "syncNearby": "附近的设备",
+  "syncNearbyEmpty": "暂时没有发现设备，请确认另一台设备也打开了局域网同步",
+  "syncNeedAddress": "请填写 WebDAV 服务器地址",
+  "syncNeedHTTPS": "为避免登录密码被截获，WebDAV 地址必须使用 https",
+  "syncNeedNewPassword": "服务器地址已更换，请重新填写 WebDAV 密码",
+  "syncNeedPassphrase": "请设置同步口令，它用于加密离开本机的全部内容",
+  "syncNeedPassword": "请填写 WebDAV 密码",
+  "syncNever": "尚未同步过",
+  "syncNeverUploaded": "尚未上传过内容",
+  "syncNotReady": "同步服务尚未就绪，请稍后重试",
+  "syncNow": "立即同步",
+  "syncPair": "配对",
+  "syncPairBadCode": "没有收到有效的配对码，请重新配对",
+  "syncPairCancel": "取消配对",
+  "syncPairCompareNote": "请逐位核对两台设备屏幕上的配对码，两端完全一致才可以确认。只要有一位不同，或者你没有发起这次配对，请立即取消。",
+  "syncPairConnecting": "正在连接「{name}」",
+  "@syncPairConnecting": {
+    "description": "配对弹窗标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPairConnectingNote": "连接建立后，两台设备会各自显示一组 6 位配对码。",
+  "syncPairDialog": "设备配对",
+  "syncPairFailed": "未能与「{name}」配对",
+  "@syncPairFailed": {
+    "description": "配对弹窗标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPairGotIt": "知道了",
+  "syncPairIncoming": "「{name}」请求与本机配对",
+  "@syncPairIncoming": {
+    "description": "配对弹窗标题，由对方发起。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPairIncomplete": "配对没有完成，请重新发起",
+  "syncPairMatch": "两端一致，确认配对",
+  "syncPairMismatch": "不一致，取消配对",
+  "syncPairOutgoing": "正在与「{name}」配对",
+  "@syncPairOutgoing": {
+    "description": "配对弹窗标题，由本机发起。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPairWaiting": "正在等待「{name}」确认",
+  "@syncPairWaiting": {
+    "description": "配对弹窗标题，本机已确认。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPairWaitingNote": "请在另一台设备上同样核对并确认。对方确认之前不会开始同步。",
+  "syncPairWith": "与 {name} 配对",
+  "@syncPairWith": {
+    "description": "配对按钮的辅助功能名称。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncPaired": "已配对的设备",
+  "syncPairedEmpty": "还没有配对过设备",
+  "syncPairingAllow": "允许其他设备配对",
+  "syncPairingClosed": "配对前，需要先在其中一台设备上允许配对",
+  "syncPairingOpen": "本机正在等待其他设备发起配对，几分钟后会自动停止",
+  "syncPairingStop": "停止接受配对",
+  "syncPassphrase": "同步口令",
+  "syncPassphraseConfirm": "确认同步口令",
+  "syncPassphraseConfirmHint": "再次输入同步口令",
+  "syncPassphraseFillFirst": "请先在上方的「同步口令」处填写两次新口令，再点更换",
+  "syncPassphraseHint": "至少 8 个字符，每台设备填写同一个口令",
+  "syncPassphraseMismatch": "两次输入的同步口令不一致",
+  "syncPassphraseNote": "同步口令用于加密离开本机的全部内容，服务器与 AmberClipper 都无法找回。忘记口令时，服务器上的内容将无法读取。",
+  "syncPassphraseTooShort": "同步口令至少需要 {count, number, ::group-off} 个字符",
+  "@syncPassphraseTooShort": {
+    "description": "同步口令过短时的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "8"
+      }
+    }
+  },
+  "syncPassword": "WebDAV 密码",
+  "syncPasswordNewServer": "服务器地址已更换，请填写新服务器的密码",
+  "syncRecreate": "重建同步空间",
+  "syncRecreateConfirm": "重建并上传",
+  "syncRecreateMessage": "将在服务器上新建同步空间并上传本机的可同步内容。其他设备可能需要重新填写同步口令才能继续同步。",
+  "syncRecreateTitle": "确认重建同步空间",
+  "syncRemoteMissing": "服务器上的同步空间不见了，可能被清空或移动。确认这是你的操作之后再重建，本机的历史会重新加密上传。",
+  "syncRevoke": "撤销",
+  "@syncRevoke": {
+    "description": "撤销一台设备的配对，只用于已配对设备列表。"
+  },
+  "syncRevokeConfirm": "撤销配对",
+  "syncRevokeLabel": "撤销与 {name} 的配对",
+  "@syncRevokeLabel": {
+    "description": "撤销配对按钮的辅助功能名称。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncRevokeMessage": "撤销后该设备不能再与本机同步，需要重新核对配对码才能恢复。已经同步到对方的内容不会被收回。",
+  "syncRevokeTitle": "撤销与「{name}」的配对",
+  "@syncRevokeTitle": {
+    "description": "撤销配对确认框的标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "MacBook Pro"
+      }
+    }
+  },
+  "syncSaveAndTest": "保存并测试连接",
+  "syncSaveConfig": "保存配置",
+  "syncSavedInKeychain": "已保存在系统钥匙串，留空表示不修改",
+  "syncScope": "同步范围",
+  "syncScopeConflict": "两台设备同时修改同一条记录时保留较新的版本，另一份存为冲突副本",
+  "syncScopeExcluded": "敏感凭证与私密分组永不同步，不论它们是否已经解锁",
+  "syncScopeIncluded": "会同步普通历史记录、普通分组，以及在本机执行的删除",
+  "syncSearchAgain": "重新搜索设备",
+  "syncSearching": "正在搜索同一局域网内的设备…",
+  "syncServerAddress": "服务器地址",
+  "syncSpace": "同一同步空间的设备",
+  "syncSpaceEmpty": "还没有发现其他设备",
+  "syncSpaceHint": "使用相同服务器与口令的其他设备会出现在这里",
+  "syncSpaceNote": "设备丢失或不再使用时，请更换同步口令，并在服务器上更换账号密码。丢失的设备从此读不到新内容，已经同步过去的内容无法收回。",
+  "syncStatus": "同步状态",
+  "syncSyncing": "正在同步…",
+  "syncTestFailed": "连接失败，请检查地址、用户名与密码",
+  "syncTestPassed": "连接成功，可以开始同步",
+  "syncTesting": "正在保存配置并测试连接…",
+  "syncTransport": "传输方式",
+  "syncTransportHint": "选定之前不会联网。切换方式不会删除本机或另一端已有的内容",
+  "syncTransportNone": "暂不选择",
+  "syncUnavailable": "本次运行不会同步",
+  "syncUnnamedDevice": "未命名设备",
+  "syncUsername": "WebDAV 用户名",
+  "syncUsernameHint": "没有用户名时可以留空",
+  "syncWebDAV": "WebDAV 服务器",
+  "syncWebDAVHint": "使用你自己的 WebDAV 服务。密码与同步口令只保存在系统钥匙串，不写入数据库",
+  "textlabBase64Decode": "Base64 解码",
+  "textlabBase64DecodeAbout": "解码标准 Base64 字符串（兼容缺省填充）",
+  "textlabBase64DecodeFailed": "Base64 解码失败: {reason}",
+  "@textlabBase64DecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabBase64Encode": "Base64 编码",
+  "textlabBase64EncodeAbout": "将文本编码为标准 Base64 字符串",
+  "textlabBase64URLDecodeFailed": "Base64URL 解码失败: {reason}",
+  "@textlabBase64URLDecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabBase64urlDecode": "Base64URL 解码",
+  "textlabBase64urlDecodeAbout": "解码 URL 安全 Base64URL 字符串",
+  "textlabBase64urlEncode": "Base64URL 编码",
+  "textlabBase64urlEncodeAbout": "将文本编码为 URL 安全无填充 Base64URL 字符串",
+  "textlabCSVEmpty": "CSV 内容为空",
+  "@textlabCSVEmpty": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabCSVInvalid": "CSV 解析失败: {reason}",
+  "@textlabCSVInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabCSVTooShort": "CSV 至少需要包含表头行与一行数据",
+  "@textlabCSVTooShort": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabCaseCamelAbout": "转换为小驼峰命名（逐行处理）",
+  "textlabCaseDotAbout": "转换为点分隔命名（逐行处理）",
+  "textlabCaseKebabAbout": "转换为短横线连字符命名（逐行处理）",
+  "textlabCaseLower": "全小写 (lower)",
+  "textlabCaseLowerAbout": "将全部字母转为小写",
+  "textlabCasePascalAbout": "转换为大驼峰命名（逐行处理）",
+  "textlabCaseScreamingSnakeAbout": "转换为全大写常量下划线命名（逐行处理）",
+  "textlabCaseSentence": "句首大写 (Sentence case)",
+  "textlabCaseSentenceAbout": "每句起始字母大写，句内其余字母小写",
+  "textlabCaseSnakeAbout": "转换为小写下划线命名（逐行处理）",
+  "textlabCaseTitle": "首字母大写 (Title Case)",
+  "textlabCaseTitleAbout": "将每个单词的首字母转为大写",
+  "textlabCaseUpper": "全大写 (UPPER)",
+  "textlabCaseUpperAbout": "将全部字母转为大写",
+  "textlabCategoryCasing": "大小写与命名",
+  "textlabCategoryClean": "清洗与排版",
+  "textlabCategoryDevFormat": "开发格式与编解码",
+  "textlabCategoryLines": "行处理与提取",
+  "textlabCategoryOther": "其他",
+  "textlabCleanZeroWidth": "清除零宽字符",
+  "textlabCleanZeroWidthAbout": "移除零宽空格、BOM 与软连字符等隐形字符",
+  "textlabCollapseWhitespace": "合并连续空白与空行",
+  "textlabCollapseWhitespaceAbout": "将行内连续空白压缩为单空格，多余空行压为单个空行",
+  "textlabCsvToJson": "CSV 转 JSON",
+  "textlabCsvToJsonAbout": "将首行为表头的 CSV 表格转为 JSON 对象数组",
+  "textlabExtractColors": "提取色值",
+  "textlabExtractColorsAbout": "提取文本中的 HEX / RGB / HSL / OKLCH 合法色值",
+  "textlabExtractDomains": "提取域名",
+  "textlabExtractDomainsAbout": "提取文本或网址中的去重主机域名",
+  "textlabExtractEmails": "提取电子邮箱",
+  "textlabExtractEmailsAbout": "提取并去重文本中的全部合法邮箱地址",
+  "textlabExtractFirstJson": "提取首个 JSON 块",
+  "textlabExtractFirstJsonAbout": "从日志或混排文本中精准扫描并格式化首个合法 JSON 对象或数组",
+  "textlabExtractIpv4": "提取 IPv4 地址",
+  "textlabExtractIpv4About": "提取并校验文本中的全部合法 IPv4 地址",
+  "textlabExtractNumbers": "提取数字",
+  "textlabExtractNumbersAbout": "按出现顺序提取文本中的整数与小数",
+  "textlabExtractPhones": "提取手机号",
+  "textlabExtractPhonesAbout": "复用本地隐私规则提取文本中的中国大陆 11 位手机号",
+  "textlabExtractUrls": "提取链接 (URL)",
+  "textlabExtractUrlsAbout": "提取并去重文本中的全部 HTTP/HTTPS 网址",
+  "textlabFullwidthToHalfwidth": "全角转半角",
+  "textlabFullwidthToHalfwidthAbout": "将全角字母、数字、空格与标点转换为标准半角字符",
+  "textlabHexDecode": "Hex 解码",
+  "textlabHexDecodeAbout": "将十六进制字符串还原为原始文本（自动忽略空白与 0x 前缀）",
+  "textlabHexDecodeFailed": "Hex 解码失败: {reason}",
+  "@textlabHexDecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabHexEncode": "Hex 编码",
+  "textlabHexEncodeAbout": "将 UTF-8 字节编码为小写十六进制字符串",
+  "textlabHtmlEscape": "HTML 实体编码",
+  "textlabHtmlEscapeAbout": "将尖括号、引号与 & 符号转义为 HTML 实体",
+  "textlabHtmlUnescape": "HTML 实体解码",
+  "textlabHtmlUnescapeAbout": "还原 HTML 实体为原始字符",
+  "textlabJSONArrayEmpty": "JSON 数组为空",
+  "@textlabJSONArrayEmpty": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabJSONEmpty": "JSON 内容为空",
+  "@textlabJSONEmpty": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabJSONEscapeFailed": "JSON 转义失败: {reason}",
+  "@textlabJSONEscapeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJSONInvalid": "JSON 语法无效: {reason}",
+  "@textlabJSONInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJSONNotFound": "未在文本中找到合法的 JSON 对象或数组",
+  "@textlabJSONNotFound": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabJSONNotObjectArray": "JSON 转 CSV 需要对象数组格式（['{'...'}']）: {reason}",
+  "@textlabJSONNotObjectArray": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJSONReencodeFailed": "JSON 重编码失败: {reason}",
+  "@textlabJSONReencodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJSONUnescapeFailed": "JSON 反转义失败: {reason}",
+  "@textlabJSONUnescapeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJWTFormatInvalid": "无效的 JWT 格式：应包含以点号分隔的 Header.Payload.Signature",
+  "@textlabJWTFormatInvalid": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabJWTHeaderDecodeFailed": "JWT Header Base64URL 解码失败: {reason}",
+  "@textlabJWTHeaderDecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJWTHeaderInvalid": "JWT Header 不是合法 JSON: {reason}",
+  "@textlabJWTHeaderInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJWTPayloadDecodeFailed": "JWT Payload Base64URL 解码失败: {reason}",
+  "@textlabJWTPayloadDecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJWTPayloadInvalid": "JWT Payload 不是合法 JSON: {reason}",
+  "@textlabJWTPayloadInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabJsonEscape": "JSON 字符串转义",
+  "textlabJsonEscapeAbout": "将任意文本编码为合法 JSON 字符串字面量",
+  "textlabJsonMinify": "JSON 压缩",
+  "textlabJsonMinifyAbout": "去除 JSON 中所有多余空白与换行",
+  "textlabJsonPretty": "JSON 格式化",
+  "textlabJsonPrettyAbout": "以 2 空格缩进美化 JSON 结构",
+  "textlabJsonSortKeys": "JSON 键名排序",
+  "textlabJsonSortKeysAbout": "递归按字典序重排 JSON 对象键名并格式化输出",
+  "textlabJsonToCsv": "JSON 转 CSV",
+  "textlabJsonToCsvAbout": "将 JSON 对象数组导出为标准带表头 CSV 文本",
+  "textlabJsonUnescape": "JSON 字符串反转义",
+  "textlabJsonUnescapeAbout": "还原被 JSON 转义的字符串内容",
+  "textlabJwtDecode": "JWT 解码",
+  "textlabJwtDecodeAbout": "本地解析 JWT Header 与 Payload 为格式化 JSON（不验签不联网）",
+  "textlabLinesAddNumbers": "添加行号",
+  "textlabLinesAddNumbersAbout": "为每行开头添加递增序号（1. 2. 3.）",
+  "textlabLinesDedupe": "按行去重",
+  "textlabLinesDedupeAbout": "保持首次出现顺序移除重复行",
+  "textlabLinesRemoveNumbers": "移除行号",
+  "textlabLinesRemoveNumbersAbout": "剥离行首的 1. / 2) / 3: 等数字编号前缀",
+  "textlabLinesReverse": "行顺序反转",
+  "textlabLinesReverseAbout": "将全部文本行首尾倒序排列",
+  "textlabLinesSortAsc": "按行升序排序",
+  "textlabLinesSortAscAbout": "按字典序从小到大排列所有行",
+  "textlabLinesSortDesc": "按行降序排序",
+  "textlabLinesSortDescAbout": "按字典序从大到小排列所有行",
+  "textlabLinesSortLength": "按行长度排序",
+  "textlabLinesSortLengthAbout": "按字符长度升序排列各行（等长按字典序稳定排列）",
+  "textlabLinesSplitComma": "按逗号拆行",
+  "textlabLinesSplitCommaAbout": "按中英文逗号拆分文本并每项独占一行",
+  "textlabLinesToBullets": "转为无序列表",
+  "textlabLinesToBulletsAbout": "将非空行转换为 Markdown 无序列表（- 项目）",
+  "textlabLinesToSqlIn": "转为 SQL IN 列表",
+  "textlabLinesToSqlInAbout": "将每行非空值转换为 ('a', 'b', 'c') 形式（单引号自动转义）",
+  "textlabMaskSensitive": "敏感信息脱敏",
+  "textlabMaskSensitiveAbout": "复用本地隐私规则自动脱敏密钥、私钥、JWT、证件号、银行卡、手机号与邮箱",
+  "textlabNormalizePunctuation": "规范中英文标点与引号",
+  "textlabNormalizePunctuationAbout": "按中英文上下文统一标点全半角并规范成对引号",
+  "textlabPanguSpacing": "中英文自动加空格",
+  "textlabPanguSpacingAbout": "在中文与英文单词或数字交界处自动补充单个半角空格",
+  "textlabQueryParseFailed": "查询参数解析失败: {reason}",
+  "@textlabQueryParseFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabRegexInvalid": "正则表达式语法错误: {reason}",
+  "@textlabRegexInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabSqlFormat": "SQL 格式化",
+  "textlabSqlFormatAbout": "按核心子句关键字换行缩进美化 SQL 语句",
+  "textlabSqlMinify": "SQL 压缩",
+  "textlabSqlMinifyAbout": "将多行 SQL 压缩为紧凑单行语句（保护引号内字面量）",
+  "textlabStripAnsi": "移除 ANSI 颜色码",
+  "textlabStripAnsiAbout": "清除终端输出中的 ANSI 颜色与光标控制转义序列",
+  "textlabStripHtml": "去除 HTML 标签",
+  "textlabStripHtmlAbout": "移除标签与脚本块并还原 HTML 实体字符",
+  "textlabStripMarkdown": "去除 Markdown 标记",
+  "textlabStripMarkdownAbout": "剥离标题、粗斜体、链接与代码块语法，保留可读正文",
+  "textlabStripUrlTrackers": "去除链接追踪参数",
+  "textlabStripUrlTrackersAbout": "清除 utm_*、fbclid、gclid、spm 等常见追踪参数",
+  "textlabTrimWhitespace": "去除首尾空白",
+  "textlabTrimWhitespaceAbout": "清理整体首尾空白及每行行尾多余空格",
+  "textlabURLDecodeFailed": "URL 解码失败: {reason}",
+  "@textlabURLDecodeFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabURLEmpty": "URL 或查询参数为空",
+  "@textlabURLEmpty": {
+    "description": "文本工坊的处理失败提示，可能接在其他句子之后，句末不加标点。"
+  },
+  "textlabURLInvalid": "输入内容不是有效的 HTTP/HTTPS 链接: {reason}",
+  "@textlabURLInvalid": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabURLParseFailed": "URL 解析失败: {reason}",
+  "@textlabURLParseFailed": {
+    "description": "文本工坊的处理失败提示，原因由解析库给出。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "unexpected end of JSON input"
+      }
+    }
+  },
+  "textlabUnicodeEscape": "Unicode 转义 (\\uXXXX)",
+  "textlabUnicodeEscapeAbout": "将非 ASCII 字符编码为 \\uXXXX 转义形式",
+  "textlabUnicodeUnescape": "Unicode 反转义",
+  "textlabUnicodeUnescapeAbout": "将 \\uXXXX / \\UXXXXXXXX 转义序列还原为可读文字",
+  "textlabUrlDecode": "URL 解码",
+  "textlabUrlDecodeAbout": "还原 URL 百分号编码文本",
+  "textlabUrlEncode": "URL 编码",
+  "textlabUrlEncodeAbout": "执行百分号查询编码（QueryEscape）",
+  "textlabUrlQueryToJson": "URL 参数转 JSON",
+  "textlabUrlQueryToJsonAbout": "将完整 URL 或查询串参数解析为格式化 JSON 对象",
+  "textlabVarClipboard": "当前剪贴板",
+  "textlabVarDate": "当前日期",
+  "textlabVarDatetime": "当前日期时间",
+  "textlabVarUUID": "随机 UUID",
+  "toolsBatchAssign": "归入分组",
+  "toolsBatchBarLabel": "多选批量操作条",
+  "toolsBatchClear": "取消多选",
+  "toolsBatchCollage": "拼图",
+  "toolsBatchDelete": "批量删除",
+  "toolsBatchEnqueue": "加入队列",
+  "toolsBatchMergePaste": "合并粘贴",
+  "toolsBatchMergePasted": "已合并粘贴 {count, number, ::group-off} 条记录",
+  "@toolsBatchMergePasted": {
+    "description": "合并粘贴后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsBatchSelected": "已选 {count, number, ::group-off} 项",
+  "@toolsBatchSelected": {
+    "description": "主面板多选数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsBatchSelectedImages": "已选 {count, number, ::group-off} 项 · 图片 {images, number, ::group-off} 张",
+  "@toolsBatchSelectedImages": {
+    "description": "主面板多选数量与其中的图片数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "5"
+      },
+      "images": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsBatchTrashed": "已移入回收站 {count, number, ::group-off} 项",
+  "@toolsBatchTrashed": {
+    "description": "批量删除后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsCaptureAttrBarLabel": "标注属性条",
+  "toolsCaptureBeautifyBarLabel": "截图美化属性条",
+  "toolsCaptureBeautifyOff": "已关闭截图美化",
+  "toolsCaptureBeautifyOn": "已开启截图美化 · {preset}",
+  "@toolsCaptureBeautifyOn": {
+    "description": "开启截图美化后的提示，preset 为背景预设名称。",
+    "placeholders": {
+      "preset": {
+        "type": "String",
+        "example": "暖玉微光"
+      }
+    }
+  },
+  "toolsCaptureBeautifyPresetLabel": "画布美化-{preset}",
+  "@toolsCaptureBeautifyPresetLabel": {
+    "description": "背景预设按钮的辅助功能名称。",
+    "placeholders": {
+      "preset": {
+        "type": "String",
+        "example": "暖玉微光"
+      }
+    }
+  },
+  "toolsCaptureCanvasLabel": "截图标注画布",
+  "toolsCaptureColorAmber": "琥珀色",
+  "toolsCaptureColorBlue": "晴空蓝",
+  "toolsCaptureColorFormat": "取色格式 · {format}",
+  "@toolsCaptureColorFormat": {
+    "description": "切换取色格式后的提示。",
+    "placeholders": {
+      "format": {
+        "type": "String",
+        "example": "HEX"
+      }
+    }
+  },
+  "toolsCaptureColorGray": "墨炭灰",
+  "toolsCaptureColorGreen": "翡翠绿",
+  "toolsCaptureColorPicked": "已取色 · {color}",
+  "@toolsCaptureColorPicked": {
+    "description": "取色后的提示。",
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "#D97706"
+      }
+    }
+  },
+  "toolsCaptureColorPurple": "丁香紫",
+  "toolsCaptureColorRed": "警示红",
+  "toolsCaptureCorner": "圆角 {value, number, ::group-off}",
+  "@toolsCaptureCorner": {
+    "description": "圆角档位，单位为像素。",
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "toolsCaptureExtractText": "OCR 提字",
+  "toolsCaptureFilled": "实心",
+  "toolsCaptureFontLarge": "大字",
+  "toolsCaptureFontMedium": "中字",
+  "toolsCaptureFontSmall": "小字",
+  "toolsCaptureGaussian": "高斯模糊",
+  "toolsCaptureMoveToSample": "移动光标采样像素",
+  "toolsCaptureNextStep": "下一序号 {number, number, ::group-off}",
+  "@toolsCaptureNextStep": {
+    "description": "序号工具将放置的下一个编号。",
+    "placeholders": {
+      "number": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsCaptureOutline": "空心",
+  "toolsCaptureOverwrite": "覆盖原卡片",
+  "toolsCapturePadding": "留白 {value, number, ::group-off}",
+  "@toolsCapturePadding": {
+    "description": "留白档位，单位为像素。",
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "example": "32"
+      }
+    }
+  },
+  "toolsCapturePickCurrent": "吸取当前色",
+  "toolsCapturePickHint": "({x}, {y}) · Q 取色",
+  "@toolsCapturePickHint": {
+    "description": "放大镜下方的像素坐标与取色按键提示，坐标为已格式化的整数。",
+    "placeholders": {
+      "x": {
+        "type": "String",
+        "example": "120"
+      },
+      "y": {
+        "type": "String",
+        "example": "64"
+      }
+    }
+  },
+  "toolsCapturePixelate": "像素马赛克",
+  "toolsCapturePlaceText": "放置文字",
+  "toolsCaptureRedactFailed": "敏感打码失败：{reason}",
+  "@toolsCaptureRedactFailed": {
+    "description": "自动打码失败的提示。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "识别超时"
+      }
+    }
+  },
+  "toolsCaptureRedactNone": "未检出需要打码的敏感信息",
+  "toolsCaptureRedactReady": "本地一键敏感打码已就绪",
+  "toolsCaptureRedacted": "已打码 {count, number, ::group-off} 处敏感信息 · ⌘Z 可撤销",
+  "@toolsCaptureRedacted": {
+    "description": "自动打码完成的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsCaptureRedacting": "正在本地扫描敏感信息…",
+  "toolsCaptureRedo": "重做",
+  "toolsCaptureSaveAsNew": "另存为新记录",
+  "toolsCaptureScrollReady": "已准备转入滚动长截图",
+  "toolsCaptureShadow": "自然投影",
+  "toolsCaptureShadowToggleLabel": "切换窗口透明阴影",
+  "toolsCaptureStrengthLight": "轻度",
+  "toolsCaptureStrengthMedium": "中度",
+  "toolsCaptureStrengthStrong": "强度",
+  "toolsCaptureStrokeMedium": "中",
+  "toolsCaptureStrokeThick": "粗",
+  "toolsCaptureStrokeThin": "细",
+  "toolsCaptureSwatchLabel": "色板-{color}",
+  "@toolsCaptureSwatchLabel": {
+    "description": "标注色点的辅助功能名称。",
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "琥珀色"
+      }
+    }
+  },
+  "toolsCaptureTargetWindow": "目标窗口",
+  "@toolsCaptureTargetWindow": {
+    "description": "悬停窗口没有标题时的名称。"
+  },
+  "toolsCaptureTextBackground": "文字底框",
+  "toolsCaptureTextLabel": "标注文字草稿",
+  "toolsCaptureTextPlaceholder": "输入标注文字后回车…",
+  "toolsCaptureToggleFormat": "切换 HEX/RGB",
+  "toolsCaptureToolArrow": "箭头",
+  "toolsCaptureToolAutoRedact": "敏感打码",
+  "toolsCaptureToolBeautify": "截图美化",
+  "toolsCaptureToolBrush": "画笔",
+  "toolsCaptureToolEllipse": "椭圆",
+  "toolsCaptureToolEyedropper": "吸管",
+  "toolsCaptureToolHighlight": "高亮",
+  "toolsCaptureToolMosaic": "马赛克",
+  "toolsCaptureToolRect": "矩形",
+  "toolsCaptureToolScroll": "长截图",
+  "toolsCaptureToolStep": "序号",
+  "toolsCaptureToolText": "文字",
+  "toolsCaptureToolbarLabel": "截图标注工具栏",
+  "toolsCaptureWindowHint": "{title} · {mode} · 空格切换",
+  "@toolsCaptureWindowHint": {
+    "description": "悬停窗口时的提示胶囊。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Safari"
+      },
+      "mode": {
+        "type": "String",
+        "example": "矩形裁切"
+      }
+    }
+  },
+  "toolsCaptureWindowMode": "窗口捕获 · {mode}",
+  "@toolsCaptureWindowMode": {
+    "description": "切换窗口捕获方式后的提示。",
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "example": "窗口透明阴影"
+      }
+    }
+  },
+  "toolsCollageAlign": "对齐方式",
+  "toolsCollageAlignCenter": "居中对齐",
+  "toolsCollageAlignEnd": "末尾对齐",
+  "toolsCollageAlignStart": "起始对齐",
+  "toolsCollageAnnotate": "进入标注",
+  "toolsCollageBackground": "画布底色",
+  "toolsCollageClose": "关闭拼图",
+  "toolsCollageCopy": "合成并复制",
+  "toolsCollageCount": "共 {count, number, ::group-off} 张图片",
+  "@toolsCollageCount": {
+    "description": "参与拼图的图片数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsCollageGrid": "宫格拼接",
+  "toolsCollageHorizontal": "横向对比",
+  "toolsCollageIce": "冰雾",
+  "toolsCollageLabel": "多选拼图配置浮层",
+  "toolsCollageLayout": "拼接布局",
+  "toolsCollageNote": "合成后的图片将自动收录至统一历史资料库",
+  "toolsCollageSmoke": "烟熏",
+  "toolsCollageSpacing": "图片间距",
+  "toolsCollageSummary": "{layout} · 间距 {spacing, number, ::group-off} px · {align}",
+  "@toolsCollageSummary": {
+    "description": "拼图预览下方的当前配置。",
+    "placeholders": {
+      "layout": {
+        "type": "String",
+        "example": "纵向长图"
+      },
+      "spacing": {
+        "type": "int",
+        "example": "12"
+      },
+      "align": {
+        "type": "String",
+        "example": "居中对齐"
+      }
+    }
+  },
+  "toolsCollageSwatchLabel": "拼图底色-{color}",
+  "@toolsCollageSwatchLabel": {
+    "description": "拼图底色按钮的辅助功能名称。",
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "暖玉"
+      }
+    }
+  },
+  "toolsCollageTitle": "多选图片拼图",
+  "toolsCollageVertical": "纵向长图",
+  "toolsCollageWarm": "暖玉",
+  "toolsCollageWhite": "纯白",
+  "toolsCountdownLabel": "延时截图倒计时胶囊",
+  "toolsCountdownNow": "即将冻结画面…",
+  "toolsCountdownSeconds": "{seconds, number, ::group-off} 秒后截图",
+  "@toolsCountdownSeconds": {
+    "description": "倒计时胶囊，空间很窄，英文使用缩写。",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsLivePreview": "实时预览",
+  "toolsOCRCopiedAll": "已复制识别全文",
+  "toolsOCRCopiedEdited": "已复制编辑后的文本",
+  "toolsOCRCopiedQR": "已复制二维码内容",
+  "toolsOCRCopyAll": "复制全文",
+  "toolsOCRCopyQRLabel": "复制二维码-{content}",
+  "@toolsOCRCopyQRLabel": {
+    "description": "复制按钮的辅助功能名称。",
+    "placeholders": {
+      "content": {
+        "type": "String",
+        "example": "https://example.com"
+      }
+    }
+  },
+  "toolsOCREngineFallback": "Apple Vision（已回退）",
+  "toolsOCREngineONNX": "本地增强 ONNX",
+  "toolsOCREngineVision": "Apple Vision（系统原生）",
+  "toolsOCREscHint": "Esc 关闭浮窗",
+  "toolsOCRFailed": "离线识别未能完成",
+  "toolsOCRFallback": "增强 ONNX 暂不可用，已平滑回退至 Apple Vision 完成识别",
+  "toolsOCRFallbackReason": "增强 ONNX 暂不可用，已平滑回退至 Apple Vision：{reason}",
+  "@toolsOCRFallbackReason": {
+    "description": "增强识别不可用时的提示。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "模型未安装"
+      }
+    }
+  },
+  "toolsOCRLabel": "离线文字识别浮窗",
+  "toolsOCRLink": "链接",
+  "toolsOCROpenLink": "打开链接",
+  "toolsOCROpenLinkLabel": "打开链接-{url}",
+  "@toolsOCROpenLinkLabel": {
+    "description": "打开链接按钮的辅助功能名称。",
+    "placeholders": {
+      "url": {
+        "type": "String",
+        "example": "https://example.com"
+      }
+    }
+  },
+  "toolsOCRPlaceholder": "未检测到可识别文字，可在此编辑或查看下方二维码结果…",
+  "toolsOCRPlainText": "纯文本",
+  "toolsOCRQRLabel": "二维码识别结果",
+  "toolsOCRQRSummary": "二维码 {count, number, ::group-off} · 链接 {links, number, ::group-off} · 文本 {texts, number, ::group-off}",
+  "@toolsOCRQRSummary": {
+    "description": "二维码数量，以及其中链接与文本的数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      },
+      "links": {
+        "type": "int",
+        "example": "1"
+      },
+      "texts": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "toolsOCRRecognizing": "正在使用本地引擎识别文字与二维码…",
+  "toolsOCRRestore": "恢复原文",
+  "toolsOCRRestored": "已恢复原始识别文本",
+  "toolsOCRSaveCard": "存为纯文本卡片",
+  "toolsOCRSavedCard": "已存为剪贴板纯文本卡片",
+  "toolsOCRSubtitleDone": "离线文字识别 · {engine} · {ms} ms",
+  "@toolsOCRSubtitleDone": {
+    "description": "识别完成后的副标题，ms 为已格式化的耗时。",
+    "placeholders": {
+      "engine": {
+        "type": "String",
+        "example": "Apple Vision（系统原生）"
+      },
+      "ms": {
+        "type": "String",
+        "example": "128"
+      }
+    }
+  },
+  "toolsOCRSubtitleError": "离线文字识别 · 识别异常",
+  "toolsOCRSubtitleLoading": "离线文字识别 · 正在本地识别…",
+  "toolsOCRTextLabel": "OCR 识别文本",
+  "toolsOCRTitle": "离线文字识别",
+  "toolsPin": "贴图",
+  "@toolsPin": {
+    "description": "把图片钉在桌面上的按钮。"
+  },
+  "toolsPinClickThrough": "穿透",
+  "toolsPinClickThroughBadge": "穿透对照",
+  "toolsPinCodeLabel": "代码正文",
+  "toolsPinCodeLineLabel": "复制代码第 {line, number, ::group-off} 行",
+  "@toolsPinCodeLineLabel": {
+    "description": "贴图内部元素的辅助功能名称，由旁白朗读，界面上不显示。",
+    "placeholders": {
+      "line": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "toolsPinColorLabel": "色值内容",
+  "toolsPinContentLabel": "贴图内容",
+  "toolsPinCopied": "已复制",
+  "toolsPinCopiedColor": "已复制色值",
+  "toolsPinCopiedImage": "已复制图片",
+  "toolsPinCopiedLine": "已复制该行",
+  "toolsPinCopiedLineNumber": "已复制第 {line, number, ::group-off} 行",
+  "@toolsPinCopiedLineNumber": {
+    "description": "复制代码贴图中一行后的提示。",
+    "placeholders": {
+      "line": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsPinCopiedSelection": "已复制划选文字",
+  "toolsPinCopiedText": "已复制正文",
+  "toolsPinCopiedValue": "已复制 {value}",
+  "@toolsPinCopiedValue": {
+    "description": "复制色值或格式后的提示，value 为色值或格式名。",
+    "placeholders": {
+      "value": {
+        "type": "String",
+        "example": "#D97706"
+      }
+    }
+  },
+  "toolsPinCopyFormatLabel": "复制 {format}",
+  "@toolsPinCopyFormatLabel": {
+    "description": "复制某种色值格式的按钮。",
+    "placeholders": {
+      "format": {
+        "type": "String",
+        "example": "HEX"
+      }
+    }
+  },
+  "toolsPinCopySelection": "复制选中 ({count, number, ::group-off})",
+  "@toolsPinCopySelection": {
+    "description": "划选文字后的复制按钮，count 为选中的文字块数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsPinCopySelectionLabel": "复制选中文字",
+  "toolsPinExitSelect": "退出划词",
+  "toolsPinFormatsLabel": "色值格式",
+  "toolsPinImageTitle": "图片贴图",
+  "@toolsPinImageTitle": {
+    "description": "来源没有标题时，图片贴图窗口的名称。"
+  },
+  "toolsPinMarqueeLabel": "划选范围",
+  "toolsPinNoText": "未识别到文字",
+  "toolsPinNoticeLabel": "操作提示",
+  "toolsPinOCRBarLabel": "划词工具条",
+  "toolsPinOCRBlockLabel": "文字块 {index, number, ::group-off}",
+  "@toolsPinOCRBlockLabel": {
+    "description": "贴图内部元素的辅助功能名称，由旁白朗读，界面上不显示。",
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "toolsPinOCRLabel": "划词层",
+  "toolsPinRecognizing": "离线识字中…",
+  "toolsPinResizeLabel": "调整贴图大小",
+  "toolsPinRestoreHint": "点击恢复交互",
+  "toolsPinRestoreLabel": "关闭鼠标穿透",
+  "toolsPinScaleLabel": "明暗色阶",
+  "toolsPinSelectHint": "点击或拖选文字",
+  "toolsPinSelectText": "划词",
+  "toolsPinShadeLabel": "色阶 {step, number, ::group-off}",
+  "@toolsPinShadeLabel": {
+    "description": "贴图内部元素的辅助功能名称，由旁白朗读，界面上不显示。",
+    "placeholders": {
+      "step": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "toolsPinSurfaceLabel": "贴图窗口",
+  "toolsPinSwatchLabel": "主色块",
+  "toolsPinTextLabel": "贴图正文",
+  "toolsPinTextLineLabel": "复制正文第 {line, number, ::group-off} 行",
+  "@toolsPinTextLineLabel": {
+    "description": "贴图内部元素的辅助功能名称，由旁白朗读，界面上不显示。",
+    "placeholders": {
+      "line": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "toolsPinToolbarLabel": "贴图工具栏",
+  "toolsPinZoomLabel": "缩放比例",
+  "toolsQueueAutoAdd": "自动入队",
+  "toolsQueueCleared": "已清空顺序队列",
+  "toolsQueueCollapse": "收起队列",
+  "toolsQueueCount": "{count, number, ::group-off} 项",
+  "@toolsQueueCount": {
+    "description": "队列中的条目数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsQueueEmpty": "顺序队列为空",
+  "toolsQueueEmptyHint": "开启自动入队或从主面板多选加入",
+  "toolsQueueEmptyShort": "队列为空",
+  "toolsQueueExpand": "展开队列",
+  "toolsQueueFIFO": "顺序 FIFO",
+  "toolsQueueItemLabel": "队列项-{id}",
+  "@toolsQueueItemLabel": {
+    "description": "队列条目的辅助功能名称，id 为内部编号。",
+    "placeholders": {
+      "id": {
+        "type": "String",
+        "example": "12"
+      }
+    }
+  },
+  "toolsQueueLIFO": "倒序 LIFO",
+  "toolsQueueMergePaste": "合并粘贴",
+  "toolsQueueMerged": "已合并粘贴队列全部内容",
+  "toolsQueueNext": "粘贴下一项",
+  "toolsQueuePanelLabel": "顺序粘贴队列展开面板",
+  "toolsQueuePastedNext": "已出队并粘贴下一项",
+  "toolsQueuePause": "暂停队列",
+  "toolsQueuePausedCount": "暂停 · {count, number, ::group-off}",
+  "@toolsQueuePausedCount": {
+    "description": "收起胶囊中的队列状态，空间很窄。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsQueuePausedDone": "队列已暂停",
+  "toolsQueuePendingItem": "待粘贴项",
+  "@toolsQueuePendingItem": {
+    "description": "队首条目没有可显示的文字时使用。"
+  },
+  "toolsQueuePillLabel": "顺序粘贴队列收起胶囊",
+  "toolsQueueRemoveLabel": "移除队列项-{id}",
+  "@toolsQueueRemoveLabel": {
+    "description": "移除按钮的辅助功能名称，id 为内部编号。",
+    "placeholders": {
+      "id": {
+        "type": "String",
+        "example": "12"
+      }
+    }
+  },
+  "toolsQueueResume": "继续队列",
+  "toolsQueueResumedDone": "队列已恢复",
+  "toolsQueueSuffix": "附加键",
+  "@toolsQueueSuffix": {
+    "description": "每次粘贴后自动按下的键，后接选项。"
+  },
+  "toolsQueueSuffixEnter": "回车 ↵",
+  "toolsQueueSuffixNone": "无附加",
+  "toolsQueueTitle": "顺序队列 · {count, number, ::group-off} 项",
+  "@toolsQueueTitle": {
+    "description": "展开面板的标题。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsQueueUndo": "撤销出队",
+  "toolsQueueUndone": "已撤销上一次出队",
+  "toolsQueueUntitled": "未命名队列项",
+  "toolsScrollAuto": "自动滚动拼接中",
+  "toolsScrollBarLabel": "滚动长截图控制条",
+  "toolsScrollCanvasLabel": "滚动区域选区画布",
+  "toolsScrollCompleted": "拼接完成",
+  "toolsScrollFinishCopy": "完成并复制",
+  "toolsScrollGap": "帧匹配中断 · 请缓慢回滚衔接",
+  "toolsScrollManual": "手动滚动模式 · 缓慢滚动自动拼接",
+  "toolsScrollPause": "暂停滚动",
+  "toolsScrollPaused": "已暂停滚动",
+  "toolsScrollPreviewLabel": "滚动实时预览侧边条",
+  "toolsScrollReady": "准备开始滚动",
+  "toolsScrollResume": "继续滚动",
+  "toolsScrollSavePNG": "另存为 PNG",
+  "toolsScrollStart": "开始滚动",
+  "toolsScrollStats": "{height, number, ::group-off} px · {frames, number, ::group-off} 帧",
+  "@toolsScrollStats": {
+    "description": "长截图已拼接的高度与帧数。",
+    "placeholders": {
+      "height": {
+        "type": "int",
+        "example": "2400"
+      },
+      "frames": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "toolsScrollWaiting": "等待抓帧拼接",
+  "toolsTemplateBuiltins": "自动求值变量",
+  "toolsTemplateBuiltinsLabel": "内置变量预览",
+  "toolsTemplateClose": "关闭模板",
+  "toolsTemplateCopyOnly": "仅复制",
+  "toolsTemplateFieldLabel": "模板参数-{field}",
+  "@toolsTemplateFieldLabel": {
+    "description": "模板字段输入框的辅助功能名称。",
+    "placeholders": {
+      "field": {
+        "type": "String",
+        "example": "姓名"
+      }
+    }
+  },
+  "toolsTemplateInput": "输入 {field}…",
+  "@toolsTemplateInput": {
+    "description": "模板字段的占位文字，field 为用户自己起的字段名。",
+    "placeholders": {
+      "field": {
+        "type": "String",
+        "example": "姓名"
+      }
+    }
+  },
+  "toolsTemplateKeyHint": "Tab 切项 · ↵ 粘贴 · Esc 取消",
+  "toolsTemplateLabel": "动态模板填参预览窗",
+  "toolsTemplatePaste": "粘贴结果",
+  "toolsTemplateTitle": "动态模板填参",
+  "toolsViewerActualDone": "已切换为 1:1 原始大小",
+  "toolsViewerAnnotate": "二次标注",
+  "toolsViewerAnnotateReady": "二次标注已就绪",
+  "toolsViewerCanvasLabel": "看图画布",
+  "toolsViewerClose": "关闭看图",
+  "toolsViewerExtract": "提字",
+  "toolsViewerExtracting": "已触发离线 OCR 提字",
+  "toolsViewerFit": "适配",
+  "@toolsViewerFit": {
+    "description": "缩放比例的位置上显示，表示适配窗口，空间很窄。"
+  },
+  "toolsViewerFitDone": "已适配窗口大小",
+  "toolsViewerFitWindow": "适配窗口",
+  "toolsViewerFlipH": "水平翻转",
+  "toolsViewerFlipV": "垂直翻转",
+  "toolsViewerFlippedH": "已水平翻转",
+  "toolsViewerFlippedV": "已垂直翻转",
+  "toolsViewerLabel": "独立看图预览窗",
+  "toolsViewerLocalImage": "本机图像",
+  "toolsViewerMeta": "{index}/{total} · {source} · {size} · {zoom}",
+  "@toolsViewerMeta": {
+    "description": "看图窗口顶部的图片信息，数字已格式化。",
+    "placeholders": {
+      "index": {
+        "type": "String",
+        "example": "1"
+      },
+      "total": {
+        "type": "String",
+        "example": "8"
+      },
+      "source": {
+        "type": "String",
+        "example": "本机截图"
+      },
+      "size": {
+        "type": "String",
+        "example": "800×600 px"
+      },
+      "zoom": {
+        "type": "String",
+        "example": "100%"
+      }
+    }
+  },
+  "toolsViewerMetaTransformed": "{index}/{total} · {source} · {size} · {zoom} · 已变换",
+  "@toolsViewerMetaTransformed": {
+    "description": "同上，图片有未保存的旋转或翻转。",
+    "placeholders": {
+      "index": {
+        "type": "String",
+        "example": "1"
+      },
+      "total": {
+        "type": "String",
+        "example": "8"
+      },
+      "source": {
+        "type": "String",
+        "example": "本机截图"
+      },
+      "size": {
+        "type": "String",
+        "example": "800×600 px"
+      },
+      "zoom": {
+        "type": "String",
+        "example": "100%"
+      }
+    }
+  },
+  "toolsViewerNext": "下一张",
+  "toolsViewerNoImage": "暂无图片",
+  "toolsViewerNoPixels": "{title} · 暂无像素数据",
+  "@toolsViewerNoPixels": {
+    "description": "图片有标题但没有可显示的内容。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "截图"
+      }
+    }
+  },
+  "toolsViewerOverwrite": "覆盖保存",
+  "toolsViewerOverwritten": "已覆盖保存图片变换",
+  "toolsViewerPinned": "已触发桌面贴图",
+  "toolsViewerPrev": "上一张",
+  "toolsViewerRotateCCW": "逆时针旋转",
+  "toolsViewerRotateCW": "顺时针旋转",
+  "toolsViewerRotatedCCW": "已逆时针旋转至 {degrees, number, ::group-off}°",
+  "@toolsViewerRotatedCCW": {
+    "description": "逆时针旋转后的提示，degrees 为累计角度。",
+    "placeholders": {
+      "degrees": {
+        "type": "int",
+        "example": "270"
+      }
+    }
+  },
+  "toolsViewerRotatedCW": "已顺时针旋转至 {degrees, number, ::group-off}°",
+  "@toolsViewerRotatedCW": {
+    "description": "顺时针旋转后的提示，degrees 为累计角度。",
+    "placeholders": {
+      "degrees": {
+        "type": "int",
+        "example": "90"
+      }
+    }
+  },
+  "toolsViewerSaveAsNew": "另存新卡",
+  "toolsViewerSavedNew": "已另存为新图片记录",
+  "toolsViewerToolbarLabel": "看图工具条",
+  "toolsViewerUnavailable": "图像加载中或本地文件不可用",
+  "toolsViewerUnflippedH": "已取消水平翻转",
+  "toolsViewerUnflippedV": "已取消垂直翻转",
+  "toolsViewerZoomIn": "放大",
+  "toolsViewerZoomOut": "缩小",
+  "toolsWindowQueue": "AmberClipper 顺序粘贴队列",
+  "@toolsWindowQueue": {
+    "description": "顺序队列窗口的标题。"
+  },
+  "toolsWindowViewer": "AmberClipper 图片预览",
+  "@toolsWindowViewer": {
+    "description": "图片查看窗口的标题。"
+  },
+  "toolsWindowWorkshop": "AmberClipper 文本工坊",
+  "@toolsWindowWorkshop": {
+    "description": "文本工坊窗口的标题。"
+  },
+  "toolsWorkshopApplied": "已应用变换",
+  "toolsWorkshopCase": "命名",
+  "toolsWorkshopCategoryLabel": "分类-{category}",
+  "@toolsWorkshopCategoryLabel": {
+    "description": "变换分类按钮的辅助功能名称。",
+    "placeholders": {
+      "category": {
+        "type": "String",
+        "example": "清洗"
+      }
+    }
+  },
+  "toolsWorkshopChanged": "内容已变换",
+  "toolsWorkshopClean": "清洗",
+  "toolsWorkshopCleanCopy": "一键清洗并复制",
+  "toolsWorkshopClose": "关闭工坊",
+  "toolsWorkshopCompare": "实时对比",
+  "toolsWorkshopCopied": "已复制处理结果",
+  "toolsWorkshopCopy": "复制结果",
+  "toolsWorkshopDev": "开发",
+  "toolsWorkshopEdit": "编辑结果",
+  "toolsWorkshopEditLabel": "文本工坊结果编辑框",
+  "toolsWorkshopEditPlaceholder": "在此微调最终处理结果…",
+  "toolsWorkshopFailed": "变换失败：{reason}",
+  "@toolsWorkshopFailed": {
+    "description": "文本变换失败的提示。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "JSON 内容为空"
+      }
+    }
+  },
+  "toolsWorkshopFindLabel": "正则查找输入",
+  "toolsWorkshopFindPlaceholder": "正则查找模式…",
+  "toolsWorkshopKeyHint": "⌘Z 撤销上一步 · Esc 关闭工坊",
+  "toolsWorkshopLabel": "文本工坊主面板",
+  "toolsWorkshopLines": "行提取",
+  "toolsWorkshopMatches": "实时命中 {count, number, ::group-off} 处",
+  "@toolsWorkshopMatches": {
+    "description": "当前正则的命中数量。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsWorkshopNoMatch": "未找到匹配项",
+  "toolsWorkshopPaste": "直接粘贴",
+  "toolsWorkshopPasted": "已直接粘贴处理结果",
+  "toolsWorkshopRegexEmpty": "请输入查找正则表达式",
+  "toolsWorkshopRegexError": "正则语法错误：{reason}",
+  "@toolsWorkshopRegexError": {
+    "description": "正则表达式有误时的提示。",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "missing closing )"
+      }
+    }
+  },
+  "toolsWorkshopRegexLabel": "正则查找替换栏",
+  "toolsWorkshopReplaceAll": "替换全部",
+  "toolsWorkshopReplaceLabel": "正则替换输入",
+  "toolsWorkshopReplacePlaceholder": "替换为…",
+  "toolsWorkshopReplaced": "正则已替换 {count, number, ::group-off} 处匹配",
+  "@toolsWorkshopReplaced": {
+    "description": "正则替换完成的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsWorkshopReset": "重置原文",
+  "toolsWorkshopResetDone": "已重置为原文",
+  "toolsWorkshopSame": "与原文一致",
+  "toolsWorkshopSearch": "搜索内置变换…",
+  "toolsWorkshopSearchLabel": "搜索文本变换",
+  "toolsWorkshopSplit": "拆分入队",
+  "toolsWorkshopSplitComma": "逗号",
+  "toolsWorkshopSplitDone": "已拆分加入顺序粘贴队列",
+  "toolsWorkshopSplitLabel": "拆分-{delimiter}",
+  "@toolsWorkshopSplitLabel": {
+    "description": "拆分分隔符按钮的辅助功能名称。",
+    "placeholders": {
+      "delimiter": {
+        "type": "String",
+        "example": "换行"
+      }
+    }
+  },
+  "toolsWorkshopSplitNewline": "换行",
+  "toolsWorkshopStats": "{chars, number, ::group-off} 字符 · {words, number, ::group-off} 词 · {lines, number, ::group-off} 行",
+  "@toolsWorkshopStats": {
+    "description": "当前文本的统计。",
+    "placeholders": {
+      "chars": {
+        "type": "int",
+        "example": "120"
+      },
+      "words": {
+        "type": "int",
+        "example": "18"
+      },
+      "lines": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsWorkshopTitle": "文本工坊",
+  "toolsWorkshopTransformsLabel": "文本变换栏",
+  "toolsWorkshopUndo": "撤销上一步",
+  "toolsWorkshopUndone": "已撤销上一步变换",
+  "toolsWorkshopWriteBack": "写回原卡片",
+  "toolsWorkshopWroteBack": "已写回原剪贴板卡片",
+  "toolsWorkshopZeroWidthCopied": "已清除全部零宽字符并复制",
+  "toolsWorkshopZeroWidthFound": "检测到 {count, number, ::group-off} 个隐形零宽字符",
+  "@toolsWorkshopZeroWidthFound": {
+    "description": "文本含有零宽字符时的提醒。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "toolsWorkshopZeroWidthLabel": "零宽字符提醒条",
+  "trashBack": "返回历史",
+  "trashDeleteForever": "彻底删除",
+  "trashDeleteLabel": "彻底删除-{id, number, ::group-off}",
+  "@trashDeleteLabel": {
+    "description": "辅助功能名称：彻底删除单条记录。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "trashDeleteMessage": "彻底删除「{title}」后将同步清除本地媒体文件，此操作不可撤销。",
+  "@trashDeleteMessage": {
+    "description": "彻底删除单条记录的确认正文。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "trashDeleteTitle": "确认彻底删除该记录",
+  "trashDeleted": "已彻底删除记录",
+  "trashDialogLabel": "二次确认弹窗",
+  "@trashDialogLabel": {
+    "description": "辅助功能名称：通用二次确认弹窗。"
+  },
+  "trashEmpty": "彻底清空",
+  "trashEmptyMessage": "即将永久删除回收站内全部 {count, number, ::group-off} 条记录及其关联图片文件，此操作不可撤销。",
+  "@trashEmptyMessage": {
+    "description": "清空回收站的确认正文。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "trashExpiring": "即将自动清理",
+  "trashHoursLeft": "剩余 {count, number, ::group-off} 小时",
+  "@trashHoursLeft": {
+    "description": "回收站条目距自动清理的时间。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "trashItemLabel": "回收站条目-{id, number, ::group-off}",
+  "@trashItemLabel": {
+    "description": "辅助功能名称：回收站条目。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "trashLabel": "回收站主容器",
+  "@trashLabel": {
+    "description": "辅助功能名称：回收站视图。"
+  },
+  "trashMinutesLeft": "剩余 {count, number, ::group-off} 分钟",
+  "@trashMinutesLeft": {
+    "description": "回收站条目距自动清理的时间。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "trashNone": "回收站为空",
+  "trashNoneHint": "手动删除或清空未置顶历史时，条目将先暂存于此 24 小时以防误删",
+  "trashRestoreAll": "全部恢复",
+  "trashRestoreLabel": "恢复-{id, number, ::group-off}",
+  "@trashRestoreLabel": {
+    "description": "辅助功能名称：恢复单条记录。",
+    "placeholders": {
+      "id": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "trashRestored": "已恢复：{title}",
+  "@trashRestored": {
+    "description": "恢复单条记录后的提示。",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "会议纪要"
+      }
+    }
+  },
+  "trashRestoredAll": "已恢复全部 {count, number, ::group-off} 条记录",
+  "@trashRestoredAll": {
+    "description": "恢复全部记录后的提示。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "trashRowDelete": "彻底删除",
+  "@trashRowDelete": {
+    "description": "回收站条目行内的按钮，点击后还会再次确认。"
+  },
+  "trashSummary": "共 {count, number, ::group-off} 条 · {hours, number, ::group-off} 小时后自动清理",
+  "@trashSummary": {
+    "description": "回收站标题旁的说明。",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "hours": {
+        "type": "int",
+        "example": "24"
+      }
+    }
+  },
+  "trashTitle": "24 小时回收站",
+  "trayCaptureArea": "区域截图",
+  "trayCaptureDelayed": "延时截图",
+  "trayCaptureIn": "{seconds, number} 秒后截图",
+  "@trayCaptureIn": {
+    "description": "延时截图子菜单的选项。",
+    "placeholders": {
+      "seconds": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "trayCaptureRepeat": "重复上次区域截图",
+  "trayCaptureScroll": "滚动长截图",
+  "trayCheckUpdates": "检查更新",
+  "trayHideNotice": "隐藏状态栏图标后，可随时使用全局快捷键 {shortcut} 呼出剪贴板主面板，并在面板中进入偏好设置恢复图标显示。",
+  "@trayHideNotice": {
+    "description": "隐藏菜单栏图标后的提示。",
+    "placeholders": {
+      "shortcut": {
+        "type": "String",
+        "example": "⌘⇧V"
+      }
+    }
+  },
+  "trayOpenClipboard": "打开剪切板面板",
+  "trayPreferences": "偏好设置",
+  "trayPrivacyBlur": "安全模糊模式",
+  "trayQuit": "退出应用",
+  "trayToolTip": "AmberClipper · 纯本地离线",
+  "@trayToolTip": {
+    "description": "菜单栏图标的悬停提示。"
+  },
+  "vaultAck": "我已离线保存恢复密钥",
+  "@vaultAck": {
+    "description": "复选框。"
+  },
+  "vaultAckBeforeClose": "请先勾选「我已离线保存恢复密钥」后再关闭",
+  "@vaultAckBeforeClose": {
+    "description": "引号内须与 vaultAck 一致。"
+  },
+  "vaultAckRequired": "请先勾选「我已离线保存恢复密钥」",
+  "@vaultAckRequired": {
+    "description": "引号内须与 vaultAck 一致。"
+  },
+  "vaultAutoLock": "自动锁定超时",
+  "vaultAutoLockOnHide": "隐藏面板即锁",
+  "@vaultAutoLockOnHide": {
+    "description": "自动锁定档位，接在 vaultAutoLock 标题下。"
+  },
+  "vaultAutoLockOption": "弹窗锁定-{delay}",
+  "@vaultAutoLockOption": {
+    "description": "辅助功能名称。",
+    "placeholders": {
+      "delay": {
+        "type": "String",
+        "example": "5 minutes"
+      }
+    }
+  },
+  "vaultBusy": "正在执行本地密钥派生…",
+  "vaultBusyChanging": "正在更新口令并重加密主密钥…",
+  "vaultBusyDeriving": "正在通过 Argon2id 派生主密钥…",
+  "vaultBusyRecovering": "正在校验恢复密钥并轮换主密钥…",
+  "vaultBusyUnlocking": "正在校验口令并解锁…",
+  "vaultChangeButton": "更新口令",
+  "@vaultChangeButton": {
+    "description": "按钮。"
+  },
+  "vaultChangeConfirmInput": "确认修改口令输入",
+  "@vaultChangeConfirmInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultChangeConfirmPlaceholder": "确认新口令…",
+  "vaultChangeTitle": "修改口令",
+  "vaultCloseDialog": "关闭私密弹窗",
+  "@vaultCloseDialog": {
+    "description": "辅助功能名称。"
+  },
+  "vaultConfirmInput": "确认私密口令输入",
+  "@vaultConfirmInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultConfirmPlaceholder": "再次输入口令确认…",
+  "vaultCopyRecoveryKey": "复制恢复密钥",
+  "@vaultCopyRecoveryKey": {
+    "description": "按钮。"
+  },
+  "vaultCreateButton": "创建私密分组",
+  "@vaultCreateButton": {
+    "description": "按钮。"
+  },
+  "vaultCurrentInput": "当前口令输入",
+  "@vaultCurrentInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultCurrentPlaceholder": "当前口令…",
+  "vaultCurrentRequired": "请输入当前口令",
+  "vaultDefaultName": "私密保险箱",
+  "@vaultDefaultName": {
+    "description": "没有传入分组名时的替代名称。"
+  },
+  "vaultDialogLabel": "私密分组安全弹窗",
+  "@vaultDialogLabel": {
+    "description": "辅助功能名称。"
+  },
+  "vaultFinishButton": "完成并进入私密分组",
+  "@vaultFinishButton": {
+    "description": "按钮。"
+  },
+  "vaultLockNow": "立即锁定",
+  "@vaultLockNow": {
+    "description": "按钮。"
+  },
+  "vaultLockedNow": "私密分组已立即锁定",
+  "vaultManageTitle": "私密分组管理",
+  "@vaultManageTitle": {
+    "description": "弹窗标题。"
+  },
+  "vaultMismatch": "两次输入的口令不一致",
+  "vaultNewInput": "新口令输入",
+  "@vaultNewInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultNewMismatch": "两次输入的新口令不一致",
+  "vaultNewPlaceholder": "新口令（至少 6 位）…",
+  "vaultNewTooShort": "新口令长度至少需要 6 个字符",
+  "vaultPassphraseRequired": "请输入私密分组口令",
+  "vaultRecoveryAbout": "该恢复密钥仅展示一次，用于在忘记口令时重置访问权限。请抄写或保存在离线安全位置。",
+  "vaultRecoveryInput": "恢复密钥输入",
+  "@vaultRecoveryInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultRecoveryKey": "一次性恢复密钥",
+  "vaultRecoveryPlaceholder": "输入一次性恢复密钥（Base32）…",
+  "vaultRecoveryRequired": "请输入一次性恢复密钥",
+  "vaultRecoveryTitle": "保存一次性恢复密钥",
+  "@vaultRecoveryTitle": {
+    "description": "弹窗标题。"
+  },
+  "vaultResetAbout": "使用一次性恢复密钥验证身份后，将立即设置新口令并生成新的恢复密钥。",
+  "vaultResetButton": "校验并重置口令",
+  "@vaultResetButton": {
+    "description": "按钮。"
+  },
+  "vaultResetConfirmInput": "确认重置新口令输入",
+  "@vaultResetConfirmInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultResetConfirmPlaceholder": "再次确认新口令…",
+  "vaultResetNewInput": "重置新口令输入",
+  "@vaultResetNewInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultResetNewPlaceholder": "输入新口令（至少 6 位）…",
+  "vaultResetTitle": "恢复密钥重置口令",
+  "@vaultResetTitle": {
+    "description": "弹窗标题。"
+  },
+  "vaultSetupAbout": "口令仅在本机通过 Argon2id 与 AES-256-GCM 保护私密记录，不上传任何服务器。请牢记口令并妥善保存随后生成的一次性恢复密钥。",
+  "vaultSetupInput": "设置私密口令输入",
+  "@vaultSetupInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultSetupPlaceholder": "输入至少 6 位口令…",
+  "vaultSetupTitle": "初始化「{name}」",
+  "@vaultSetupTitle": {
+    "description": "弹窗标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Accounts"
+      }
+    }
+  },
+  "vaultStatusLocked": "当前状态 · 已锁定",
+  "vaultStatusUnlocked": "当前状态 · 已解锁",
+  "vaultStrength": "口令强度",
+  "vaultStrengthEmpty": "未输入",
+  "@vaultStrengthEmpty": {
+    "description": "口令强度。"
+  },
+  "vaultStrengthMedium": "中",
+  "@vaultStrengthMedium": {
+    "description": "口令强度。"
+  },
+  "vaultStrengthStrong": "强",
+  "@vaultStrengthStrong": {
+    "description": "口令强度。"
+  },
+  "vaultStrengthWeak": "弱",
+  "@vaultStrengthWeak": {
+    "description": "口令强度。"
+  },
+  "vaultToggleRecovery": "切换恢复密钥重置",
+  "@vaultToggleRecovery": {
+    "description": "辅助功能名称。"
+  },
+  "vaultTooShort": "口令长度至少需要 6 个字符",
+  "vaultUnlockAbout": "私密分组当前已锁定，输入本地口令后方可浏览、搜索或复制组内记录。",
+  "vaultUnlockButton": "解锁",
+  "@vaultUnlockButton": {
+    "description": "按钮。"
+  },
+  "vaultUnlockInput": "解锁口令输入",
+  "@vaultUnlockInput": {
+    "description": "辅助功能名称。"
+  },
+  "vaultUnlockPlaceholder": "输入口令并按回车解锁…",
+  "vaultUnlockTitle": "解锁「{name}」",
+  "@vaultUnlockTitle": {
+    "description": "弹窗标题。",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Accounts"
+      }
+    }
+  },
+  "vaultUsePassphrase": "返回口令解锁",
+  "@vaultUsePassphrase": {
+    "description": "按钮。"
+  },
+  "vaultUseRecoveryKey": "使用恢复密钥重置口令",
+  "@vaultUseRecoveryKey": {
+    "description": "按钮。"
+  },
+  "windowPreferences": "AmberClipper · 偏好设置",
+  "@windowPreferences": {
+    "description": "偏好设置窗口的标题。"
+  }
+}

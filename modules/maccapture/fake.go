@@ -2,6 +2,7 @@ package maccapture
 
 import (
 	"context"
+	"image"
 	"math"
 	"slices"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/native"
 )
 
 /**
@@ -21,6 +23,12 @@ type CallRecord struct {
 	Method string
 	/** DisplayID 为本次调用传入的显示器 ID。 */
 	DisplayID string
+	/** Region 为 OpenRegionGrabber 传入的局部抓帧选区。 */
+	Region ScreenRect
+	/** WindowID 为 CaptureWindowImage 传入的目标窗口 ID。 */
+	WindowID uint32
+	/** IncludeShadow 为 CaptureWindowImage 传入的阴影保留开关。 */
+	IncludeShadow bool
 	/** Bounds 为 PromoteOverlayWindow 传入的叠加窗边界。 */
 	Bounds ScreenRect
 	/** AcrossSpaces 为 ConfigurePinWindowSpaces 传入的跨空间开关。 */
@@ -52,6 +60,8 @@ type FakeCapturer struct {
 	displays               []DisplayInfo
 	cursor                 CursorInfo
 	frames                 map[string]CapturedDisplay
+	virtualScrollCanvases  map[string]*virtualScrollCanvas
+	windowCaptures         map[uint32]CapturedWindow
 	windows                []WindowInfo
 	hasRenderedText        bool
 	renderedText           RenderedText
@@ -115,11 +125,13 @@ func DefaultMixedDisplays() []DisplayInfo {
 func NewFakeCapturer() *FakeCapturer {
 	displays := DefaultMixedDisplays()
 	return &FakeCapturer{
-		displays:       displays,
-		cursor:         CursorInfo{X: 720, Y: 450, DisplayID: displays[0].DisplayID},
-		frames:         make(map[string]CapturedDisplay),
-		windowValid:    true,
-		injectedErrors: make(map[string]error),
+		displays:              displays,
+		cursor:                CursorInfo{X: 720, Y: 450, DisplayID: displays[0].DisplayID},
+		frames:                make(map[string]CapturedDisplay),
+		virtualScrollCanvases: make(map[string]*virtualScrollCanvas),
+		windowCaptures:        make(map[uint32]CapturedWindow),
+		windowValid:           true,
+		injectedErrors:        make(map[string]error),
 	}
 }
 
@@ -200,6 +212,130 @@ func (f *FakeCapturer) SetWindows(windows []WindowInfo) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.windows = slices.Clone(windows)
+}
+
+/**
+ * virtualScrollCanvas 保存单个显示器关联的模拟虚拟长图与当前垂直视口偏移（物理像素），
+ * 用于支持滚动长截图在单元测试中的确定性推进与触底验证。
+ */
+type virtualScrollCanvas struct {
+	image   *image.NRGBA
+	offsetY int
+}
+
+/**
+ * SetVirtualScrollCanvas 为指定显示器绑定一张虚拟长图画布与初始垂直视口偏移（物理像素）。
+ * 传入 nil 画布时清除该显示器的虚拟滚动画布。
+ * @param displayID 目标显示器 ID。
+ * @param canvas 完整的虚拟长图（标准 *image.NRGBA），内部执行深拷贝隔离。
+ * @param initialOffsetY 初始垂直视口像素偏移（自动钳制为非负值）。
+ */
+func (f *FakeCapturer) SetVirtualScrollCanvas(displayID string, canvas *image.NRGBA, initialOffsetY int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	trimmed := strings.TrimSpace(displayID)
+	if canvas == nil || canvas.Bounds().Empty() {
+		delete(f.virtualScrollCanvases, trimmed)
+		return
+	}
+	b := canvas.Bounds()
+	w, h := b.Dx(), b.Dy()
+	cloned := image.NewNRGBA(image.Rect(0, 0, w, h))
+	rowBytes := w * 4
+	for y := range h {
+		srcOff := canvas.PixOffset(b.Min.X, b.Min.Y+y)
+		dstOff := cloned.PixOffset(0, y)
+		copy(cloned.Pix[dstOff:dstOff+rowBytes], canvas.Pix[srcOff:srcOff+rowBytes])
+	}
+	if initialOffsetY < 0 {
+		initialOffsetY = 0
+	}
+	f.virtualScrollCanvases[trimmed] = &virtualScrollCanvas{
+		image:   cloned,
+		offsetY: initialOffsetY,
+	}
+}
+
+/**
+ * AdvanceVirtualScroll 按物理像素增量推进或回滚指定显示器的虚拟长图视口偏移。
+ * 正值表示向下查看更靠后的内容，负值表示向上回滚；结果自动钳制在 [0, maxOffsetY] 区间内。
+ * @param displayID 目标显示器 ID。
+ * @param deltaOffsetY 垂直视口像素偏移增量。
+ * @returns 调整后的最新垂直偏移量。
+ */
+func (f *FakeCapturer) AdvanceVirtualScroll(displayID string, deltaOffsetY int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vc, ok := f.virtualScrollCanvases[strings.TrimSpace(displayID)]
+	if !ok || vc == nil || vc.image == nil {
+		return 0
+	}
+	next := vc.offsetY + deltaOffsetY
+	if next < 0 {
+		next = 0
+	}
+	maxY := max(0, vc.image.Bounds().Dy()-1)
+	if next > maxY {
+		next = maxY
+	}
+	vc.offsetY = next
+	return vc.offsetY
+}
+
+/**
+ * SetVirtualScrollOffset 直接设定指定显示器的虚拟长图垂直视口偏移（物理像素）。
+ * @param displayID 目标显示器 ID。
+ * @param offsetY 目标垂直像素偏移量。
+ */
+func (f *FakeCapturer) SetVirtualScrollOffset(displayID string, offsetY int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	vc, ok := f.virtualScrollCanvases[strings.TrimSpace(displayID)]
+	if !ok || vc == nil || vc.image == nil {
+		return
+	}
+	if offsetY < 0 {
+		offsetY = 0
+	}
+	maxY := max(0, vc.image.Bounds().Dy()-1)
+	if offsetY > maxY {
+		offsetY = maxY
+	}
+	vc.offsetY = offsetY
+}
+
+/**
+ * VirtualScrollOffset 读取指定显示器当前的虚拟长图垂直视口像素偏移。
+ * @param displayID 目标显示器 ID。
+ * @returns 当前垂直像素偏移量。
+ */
+func (f *FakeCapturer) VirtualScrollOffset(displayID string) int {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	vc, ok := f.virtualScrollCanvases[strings.TrimSpace(displayID)]
+	if !ok || vc == nil {
+		return 0
+	}
+	return vc.offsetY
+}
+
+/**
+ * SetWindowCapture 为指定窗口 ID 预设独立窗口捕获结果。
+ * 若未显式填充 Stride 且 Width 大于 0，将自动按 Width * 4 推导。
+ * @param windowID 目标窗口 ID。
+ * @param captured 预设的 CapturedWindow 结果。
+ */
+func (f *FakeCapturer) SetWindowCapture(windowID uint32, captured CapturedWindow) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cloned := cloneCapturedWindow(captured)
+	if cloned.WindowID == 0 {
+		cloned.WindowID = windowID
+	}
+	if cloned.Stride == 0 && cloned.Width > 0 && len(cloned.ImageRGBA) > 0 {
+		cloned.Stride = cloned.Width * 4
+	}
+	f.windowCaptures[windowID] = cloned
 }
 
 /**
@@ -387,6 +523,290 @@ func (f *FakeCapturer) CaptureDisplayFrame(ctx context.Context, displayID string
 	}
 	f.recordLocked(rec)
 	return frame, nil
+}
+
+/**
+ * OpenRegionGrabber 为指定显示器的局部选区打开纯内存模拟抓帧句柄。
+ * 校验录屏权限、显示器存在性与选区交集有效性，支持绑定虚拟长图画布或普通帧裁切。
+ * @param displayID 目标显示器 ID。
+ * @param region 全局逻辑坐标系下的目标抓帧选区。
+ * @returns 实现 RegionGrabber 接口的模拟句柄及可能的错误。
+ */
+func (f *FakeCapturer) OpenRegionGrabber(displayID string, region ScreenRect) (RegionGrabber, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	trimmed := strings.TrimSpace(displayID)
+	rec := CallRecord{
+		Method:    "OpenRegionGrabber",
+		DisplayID: trimmed,
+		Region:    region,
+	}
+
+	if err := f.injectedErrors["OpenRegionGrabber"]; err != nil {
+		rec.Err = err
+		f.recordLocked(rec)
+		return nil, err
+	}
+	if !f.screenRecordingGranted {
+		rec.Err = ErrPermissionDenied
+		f.recordLocked(rec)
+		return nil, ErrPermissionDenied
+	}
+	if trimmed == "" || !isValidScreenRect(region) {
+		rec.Err = ErrInvalidArgument
+		f.recordLocked(rec)
+		return nil, ErrInvalidArgument
+	}
+
+	display, ok := findDisplayByID(f.displays, trimmed)
+	if !ok {
+		rec.Err = ErrDisplayNotFound
+		f.recordLocked(rec)
+		return nil, ErrDisplayNotFound
+	}
+
+	clipped, hasOverlap := intersectScreenRect(region, display.LogicalBounds)
+	if !hasOverlap || clipped.Width < 1.0 || clipped.Height < 1.0 {
+		rec.Err = ErrInvalidArgument
+		f.recordLocked(rec)
+		return nil, ErrInvalidArgument
+	}
+
+	f.recordLocked(rec)
+	return &fakeRegionGrabber{
+		parent:    f,
+		displayID: trimmed,
+		display:   display,
+		region:    clipped,
+	}, nil
+}
+
+/**
+ * CaptureWindowImage 模拟独立窗口透明阴影捕获，支持预设覆盖与自动合成带透明外缘软阴影的 NRGBA 图像。
+ * @param ctx 支持取消的上下文。
+ * @param windowID 目标 CoreGraphics 窗口 ID。
+ * @param includeShadow 是否保留原生软阴影 Alpha 通道。
+ * @returns 独立窗口捕获结果及可能的错误。
+ */
+func (f *FakeCapturer) CaptureWindowImage(ctx context.Context, windowID uint32, includeShadow bool) (CapturedWindow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	rec := CallRecord{
+		Method:        "CaptureWindowImage",
+		WindowID:      windowID,
+		IncludeShadow: includeShadow,
+	}
+
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			rec.Err = err
+			f.recordLocked(rec)
+			return CapturedWindow{}, err
+		}
+	}
+	if err := f.injectedErrors["CaptureWindowImage"]; err != nil {
+		rec.Err = err
+		f.recordLocked(rec)
+		return CapturedWindow{}, err
+	}
+	if !f.screenRecordingGranted {
+		rec.Err = ErrPermissionDenied
+		f.recordLocked(rec)
+		return CapturedWindow{}, ErrPermissionDenied
+	}
+	if windowID == 0 {
+		rec.Err = ErrInvalidArgument
+		f.recordLocked(rec)
+		return CapturedWindow{}, ErrInvalidArgument
+	}
+
+	if preset, ok := f.windowCaptures[windowID]; ok {
+		out := cloneCapturedWindow(preset)
+		if out.CapturedAt.IsZero() {
+			out.CapturedAt = time.Now()
+		}
+		f.recordLocked(rec)
+		return out, nil
+	}
+
+	var matchedWin WindowInfo
+	foundWin := false
+	for _, w := range f.windows {
+		if w.WindowID == windowID {
+			matchedWin = w
+			foundWin = true
+			break
+		}
+	}
+	if !foundWin {
+		rec.Err = ErrWindowNotFound
+		f.recordLocked(rec)
+		return CapturedWindow{}, ErrWindowNotFound
+	}
+
+	displayID := matchedWin.DisplayID
+	if displayID == "" {
+		displayID = findPrimaryDisplayIDForRect(f.displays, matchedWin.Bounds)
+	}
+	scale := 1.0
+	if d, ok := findDisplayByID(f.displays, displayID); ok && d.ScaleFactor > 0 {
+		scale = d.ScaleFactor
+	}
+
+	bodyW := max(8, int(math.Round(matchedWin.Bounds.Width*scale)))
+	bodyH := max(8, int(math.Round(matchedWin.Bounds.Height*scale)))
+	// 防止测试中超大窗口耗费过多分配，将默认合成尺寸钳制在合理单测上限内。
+	bodyW = min(bodyW, 2048)
+	bodyH = min(bodyH, 2048)
+
+	rgba, outW, outH := synthesizeFakeWindowNRGBA(bodyW, bodyH, includeShadow)
+	out := CapturedWindow{
+		WindowID:     windowID,
+		DisplayID:    displayID,
+		WindowBounds: matchedWin.Bounds,
+		ScaleFactor:  scale,
+		ImageRGBA:    rgba,
+		Stride:       outW * 4,
+		Width:        outW,
+		Height:       outH,
+		HasShadow:    includeShadow,
+		CapturedAt:   time.Now(),
+	}
+	f.recordLocked(rec)
+	return out, nil
+}
+
+/**
+ * fakeRegionGrabber 是 RegionGrabber 接口的内存替身，支持上下文取消、关闭后拦截与虚拟长图切片抓取。
+ */
+type fakeRegionGrabber struct {
+	mu        sync.Mutex
+	parent    *FakeCapturer
+	displayID string
+	display   DisplayInfo
+	region    ScreenRect
+	closed    bool
+}
+
+var _ RegionGrabber = (*fakeRegionGrabber)(nil)
+
+func (g *fakeRegionGrabber) Grab(ctx context.Context) (CapturedDisplay, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return CapturedDisplay{}, err
+		}
+	}
+
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return CapturedDisplay{}, native.ErrClosed
+	}
+	parent := g.parent
+	displayID := g.displayID
+	display := g.display
+	region := g.region
+	g.mu.Unlock()
+
+	return parent.grabRegionFrame(ctx, displayID, display, region)
+}
+
+func (g *fakeRegionGrabber) Close() error {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return nil
+	}
+	g.closed = true
+	parent := g.parent
+	displayID := g.displayID
+	g.mu.Unlock()
+
+	parent.mu.Lock()
+	parent.recordLocked(CallRecord{Method: "RegionGrabber.Close", DisplayID: displayID})
+	parent.mu.Unlock()
+	return nil
+}
+
+func (f *FakeCapturer) grabRegionFrame(ctx context.Context, displayID string, display DisplayInfo, region ScreenRect) (CapturedDisplay, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	rec := CallRecord{
+		Method:    "RegionGrabber.Grab",
+		DisplayID: displayID,
+		Region:    region,
+	}
+
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			rec.Err = err
+			f.recordLocked(rec)
+			return CapturedDisplay{}, err
+		}
+	}
+	if err := f.injectedErrors["RegionGrabber.Grab"]; err != nil {
+		rec.Err = err
+		f.recordLocked(rec)
+		return CapturedDisplay{}, err
+	}
+	if !f.screenRecordingGranted {
+		rec.Err = ErrPermissionDenied
+		f.recordLocked(rec)
+		return CapturedDisplay{}, ErrPermissionDenied
+	}
+
+	scaleX := display.ScaleFactor
+	if scaleX <= 0 {
+		scaleX = 1.0
+	}
+	scaleY := scaleX
+	if display.LogicalBounds.Width > 0 && display.PixelWidth > 0 {
+		scaleX = float64(display.PixelWidth) / display.LogicalBounds.Width
+	}
+	if display.LogicalBounds.Height > 0 && display.PixelHeight > 0 {
+		scaleY = float64(display.PixelHeight) / display.LogicalBounds.Height
+	}
+
+	pixelW := max(1, int(math.Round(region.Width*scaleX)))
+	pixelH := max(1, int(math.Round(region.Height*scaleY)))
+
+	var rgba []byte
+	if vc, ok := f.virtualScrollCanvases[displayID]; ok && vc != nil && vc.image != nil {
+		canvasW := vc.image.Bounds().Dx()
+		canvasH := vc.image.Bounds().Dy()
+		cropW := min(pixelW, canvasW)
+		cropH := min(pixelH, canvasH)
+		maxStartY := max(0, canvasH-cropH)
+		startY := min(max(0, vc.offsetY), maxStartY)
+
+		rgba = make([]byte, cropW*cropH*4)
+		rowBytes := cropW * 4
+		for y := range cropH {
+			srcOff := vc.image.PixOffset(0, startY+y)
+			dstOff := y * rowBytes
+			copy(rgba[dstOff:dstOff+rowBytes], vc.image.Pix[srcOff:srcOff+rowBytes])
+		}
+		pixelW = cropW
+		pixelH = cropH
+	} else {
+		rgba = makeSolidNRGBA(pixelW, pixelH, 0xF5, 0xF2, 0xEB, 0xFF)
+	}
+
+	outDisplay := display
+	outDisplay.LogicalBounds = region
+	outDisplay.PixelWidth = pixelW
+	outDisplay.PixelHeight = pixelH
+
+	f.recordLocked(rec)
+	return CapturedDisplay{
+		Display:    outDisplay,
+		ImageRGBA:  rgba,
+		Stride:     pixelW * 4,
+		CapturedAt: time.Now(),
+	}, nil
 }
 
 /**
@@ -665,6 +1085,79 @@ func cloneCapturedDisplay(src CapturedDisplay) CapturedDisplay {
 	dst.ImageRGBA = slices.Clone(src.ImageRGBA)
 	dst.ImagePNG = slices.Clone(src.ImagePNG)
 	return dst
+}
+
+func cloneCapturedWindow(src CapturedWindow) CapturedWindow {
+	dst := src
+	dst.ImageRGBA = slices.Clone(src.ImageRGBA)
+	return dst
+}
+
+func intersectScreenRect(a, b ScreenRect) (ScreenRect, bool) {
+	left := math.Max(a.X, b.X)
+	top := math.Max(a.Y, b.Y)
+	right := math.Min(a.X+a.Width, b.X+b.Width)
+	bottom := math.Min(a.Y+a.Height, b.Y+b.Height)
+	if right <= left || bottom <= top {
+		return ScreenRect{}, false
+	}
+	return ScreenRect{
+		X:      left,
+		Y:      top,
+		Width:  right - left,
+		Height: bottom - top,
+	}, true
+}
+
+/**
+ * synthesizeFakeWindowNRGBA 合成用于单元测试的独立窗口 NRGBA 像素缓冲。
+ * includeShadow 为 true 时在外缘扩展透明柔边阴影区域（0 < A < 255），
+ * 外角保持全透明（A == 0），内部窗口本体保持全不透明（A == 255）。
+ */
+func synthesizeFakeWindowNRGBA(bodyW, bodyH int, includeShadow bool) ([]byte, int, int) {
+	pad := 0
+	if includeShadow {
+		pad = 12
+	}
+	outW := bodyW + pad*2
+	outH := bodyH + pad*2
+	buf := make([]byte, outW*outH*4)
+
+	cx := float64(pad) + float64(bodyW)/2.0
+	cy := float64(pad) + float64(bodyH)/2.0
+	halfW := float64(bodyW) / 2.0
+	halfH := float64(bodyH) / 2.0
+	cornerR := math.Min(8.0, math.Min(halfW, halfH)/2.0)
+
+	for y := range outH {
+		fy := float64(y) + 0.5
+		for x := range outW {
+			fx := float64(x) + 0.5
+			qx := math.Abs(fx-cx) - halfW + cornerR
+			qy := math.Abs(fy-cy) - halfH + cornerR
+			sd := math.Hypot(math.Max(qx, 0), math.Max(qy, 0)) + math.Min(math.Max(qx, qy), 0) - cornerR
+
+			off := (y*outW + x) * 4
+			if sd <= 0 {
+				// 窗口本体区域：温润浅米色不透明像素。
+				buf[off] = 0xFA
+				buf[off+1] = 0xF8
+				buf[off+2] = 0xF4
+				buf[off+3] = 0xFF
+			} else if includeShadow && sd < float64(pad)-1.0 {
+				// 外扩软阴影渐变区域：半透明衰减阴影，最外圈与四角保持全透明。
+				ratio := 1.0 - sd/float64(pad-1)
+				alpha := uint8(math.Round(ratio * ratio * 96.0))
+				if alpha > 0 {
+					buf[off] = 0x1F
+					buf[off+1] = 0x1A
+					buf[off+2] = 0x14
+					buf[off+3] = alpha
+				}
+			}
+		}
+	}
+	return buf, outW, outH
 }
 
 /**

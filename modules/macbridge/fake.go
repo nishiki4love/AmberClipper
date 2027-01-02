@@ -1,6 +1,8 @@
 package macbridge
 
 import (
+	"io"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -25,27 +27,43 @@ type CallRecord struct {
 	Paths []string
 	/** RawURL 记录链接类入参（如 OpenURL）。 */
 	RawURL string
+	/** X 记录坐标类入参的水平位置（如 SimulateScrollWheel）。 */
+	X float64
+	/** Y 记录坐标类入参的垂直位置（如 SimulateScrollWheel）。 */
+	Y float64
+	/** DeltaYPixels 记录 SimulateScrollWheel 传入的垂直像素滚动增量。 */
+	DeltaYPixels int32
+	/** Key 记录 SimulateKey 传入的目标按键名称。 */
+	Key string
 	/** Err 记录本次调用返回给上层的错误。 */
 	Err error
 }
 
 /**
  * FakeBridge 是 Bridge 接口的纯内存线程安全替身实现。
- * 供上层剪贴板监听、隐私拦截与界面层在无 GUI 环境下执行确定性单元测试。
+ * 供上层剪贴板监听、隐私拦截、滚动长截图、顺序粘贴队列与界面层在无 GUI 环境下执行确定性单元测试。
  */
 type FakeBridge struct {
 	mu                       sync.RWMutex
 	snapshot                 PasteboardSnapshot
 	frontmost                AppInfo
+	runningApps              []AppInfo
+	nextWatcherID            uint64
+	workspaceWatchers        map[uint64]func()
 	accessibilityTrusted     bool
 	calls                    []CallRecord
 	simulatePasteCount       int
+	simulateKeyCount         int
+	simulatedKeys            []string
+	simulateScrollWheelCount int
 	openAccessibilityCount   int
 	openScreenRecordingCount int
 	revealedPaths            []string
 	openedURLs               []string
 	injectedErrors           map[string]error
 	missingPaths             map[string]bool
+	onScrollWheel            func(x, y float64, deltaYPixels int32)
+	onSimulateKey            func(key string)
 }
 
 /** 编译期断言 FakeBridge 完整实现 Bridge 接口。 */
@@ -57,8 +75,9 @@ var _ Bridge = (*FakeBridge)(nil)
  */
 func NewFakeBridge() *FakeBridge {
 	return &FakeBridge{
-		injectedErrors: make(map[string]error),
-		missingPaths:   make(map[string]bool),
+		injectedErrors:    make(map[string]error),
+		missingPaths:      make(map[string]bool),
+		workspaceWatchers: make(map[uint64]func()),
 	}
 }
 
@@ -82,6 +101,27 @@ func (f *FakeBridge) SetAccessibility(trusted bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.accessibilityTrusted = trusted
+}
+
+/**
+ * SetOnScrollWheel 注册模拟滚轮事件成功投递后的联动回调（例如驱动 FakeCapturer 推进滚动视口）。
+ * 传入 nil 可取消回调。
+ * @param fn 滚轮联动回调函数。
+ */
+func (f *FakeBridge) SetOnScrollWheel(fn func(x, y float64, deltaYPixels int32)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onScrollWheel = fn
+}
+
+/**
+ * SetOnSimulateKey 注册模拟单键成功投递后的联动回调；传入 nil 可取消回调。
+ * @param fn 单键模拟回调函数（入参为归一化后的 "tab" 或 "return"）。
+ */
+func (f *FakeBridge) SetOnSimulateKey(fn func(key string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onSimulateKey = fn
 }
 
 /**
@@ -403,6 +443,97 @@ func (f *FakeBridge) FrontmostApp() (AppInfo, error) {
 }
 
 /**
+ * SetRunningApps 设置模拟环境下当前正在运行的全部应用列表（深拷贝隔离）。
+ * @param apps 运行应用列表。
+ */
+func (f *FakeBridge) SetRunningApps(apps []AppInfo) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runningApps = slices.Clone(apps)
+}
+
+/**
+ * RunningApps 返回模拟环境下当前正在运行的应用列表副本。
+ * @returns 当前运行应用列表与可能的注入错误。
+ */
+func (f *FakeBridge) RunningApps() ([]AppInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if err := f.injectedErrors["RunningApps"]; err != nil {
+		f.recordLocked(CallRecord{Method: "RunningApps", Err: err})
+		return nil, err
+	}
+	f.recordLocked(CallRecord{Method: "RunningApps"})
+	return slices.Clone(f.runningApps), nil
+}
+
+/**
+ * WatchWorkspaceApps 注册模拟的应用启停事件监听句柄。
+ * 调用 EmitWorkspaceChange 可向所有活跃句柄广播变更通知，调用返回的 io.Closer 可幂等解除监听。
+ * @param onChange 应用启停回调。
+ * @returns 用于解除监听的 io.Closer 句柄。
+ */
+func (f *FakeBridge) WatchWorkspaceApps(onChange func()) io.Closer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.workspaceWatchers == nil {
+		f.workspaceWatchers = make(map[uint64]func())
+	}
+	f.nextWatcherID++
+	id := f.nextWatcherID
+	if onChange != nil {
+		f.workspaceWatchers[id] = onChange
+	}
+	f.recordLocked(CallRecord{Method: "WatchWorkspaceApps"})
+	return &fakeWorkspaceWatcher{bridge: f, id: id}
+}
+
+/**
+ * EmitWorkspaceChange 在锁外向所有已注册且未关闭的 WatchWorkspaceApps 回调派发一次应用启停通知。
+ */
+func (f *FakeBridge) EmitWorkspaceChange() {
+	f.mu.RLock()
+	callbacks := make([]func(), 0, len(f.workspaceWatchers))
+	for _, fn := range f.workspaceWatchers {
+		if fn != nil {
+			callbacks = append(callbacks, fn)
+		}
+	}
+	f.mu.RUnlock()
+
+	for _, fn := range callbacks {
+		fn()
+	}
+}
+
+/**
+ * WorkspaceWatcherCount 返回当前尚未关闭的模拟工作区应用监听句柄数量，便于断言资源释放。
+ * @returns 活跃监听句柄数。
+ */
+func (f *FakeBridge) WorkspaceWatcherCount() int {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return len(f.workspaceWatchers)
+}
+
+type fakeWorkspaceWatcher struct {
+	bridge *FakeBridge
+	id     uint64
+	once   sync.Once
+}
+
+func (w *fakeWorkspaceWatcher) Close() error {
+	w.once.Do(func() {
+		w.bridge.mu.Lock()
+		delete(w.bridge.workspaceWatchers, w.id)
+		w.bridge.mu.Unlock()
+	})
+	return nil
+}
+
+/**
  * CheckAccessibility 返回当前模拟的辅助功能权限状态。
  * @returns 已授权返回 true，未授权返回 false。
  */
@@ -465,6 +596,105 @@ func (f *FakeBridge) SimulatePaste() error {
 	}
 	f.simulatePasteCount++
 	f.recordLocked(CallRecord{Method: "SimulatePaste"})
+	return nil
+}
+
+/**
+ * SimulateKey 模拟发送受支持的单个按键（"tab" 或 "return"/"enter"）。
+ * 未授权辅助功能时返回 ErrAccessibilityDenied，非法按键返回 ErrInvalidArgument，
+ * 成功后记录归一化按键名并在锁外触发 OnSimulateKey 钩子。
+ * @param key 目标按键名称。
+ * @returns 权限缺失、按键非法或注入错误时返回错误。
+ */
+func (f *FakeBridge) SimulateKey(key string) error {
+	f.mu.Lock()
+	trimmed := strings.TrimSpace(key)
+	rec := CallRecord{
+		Method: "SimulateKey",
+		Key:    trimmed,
+	}
+	if err := f.injectedErrors["SimulateKey"]; err != nil {
+		rec.Err = err
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return err
+	}
+	if !f.accessibilityTrusted {
+		rec.Err = ErrAccessibilityDenied
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return ErrAccessibilityDenied
+	}
+
+	var canonical string
+	switch strings.ToLower(trimmed) {
+	case "tab":
+		canonical = "tab"
+	case "return", "enter":
+		canonical = "return"
+	default:
+		rec.Err = ErrInvalidArgument
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return ErrInvalidArgument
+	}
+
+	rec.Key = canonical
+	f.simulateKeyCount++
+	f.simulatedKeys = append(f.simulatedKeys, canonical)
+	f.recordLocked(rec)
+	hook := f.onSimulateKey
+	f.mu.Unlock()
+
+	if hook != nil {
+		hook(canonical)
+	}
+	return nil
+}
+
+/**
+ * SimulateScrollWheel 模拟在指定逻辑坐标处投递像素单位滚轮事件。
+ * 未授权辅助功能时返回 ErrAccessibilityDenied，坐标非有限数时返回 ErrInvalidArgument；
+ * 成功后在锁外触发已注册的 OnScrollWheel 回调。
+ * @param x 水平逻辑坐标。
+ * @param y 垂直逻辑坐标。
+ * @param deltaYPixels 垂直像素滚动增量。
+ * @returns 权限缺失、参数非法或注入错误时返回错误。
+ */
+func (f *FakeBridge) SimulateScrollWheel(x, y float64, deltaYPixels int32) error {
+	f.mu.Lock()
+	rec := CallRecord{
+		Method:       "SimulateScrollWheel",
+		X:            x,
+		Y:            y,
+		DeltaYPixels: deltaYPixels,
+	}
+	if err := f.injectedErrors["SimulateScrollWheel"]; err != nil {
+		rec.Err = err
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return err
+	}
+	if !f.accessibilityTrusted {
+		rec.Err = ErrAccessibilityDenied
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return ErrAccessibilityDenied
+	}
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+		rec.Err = ErrInvalidArgument
+		f.recordLocked(rec)
+		f.mu.Unlock()
+		return ErrInvalidArgument
+	}
+	f.simulateScrollWheelCount++
+	f.recordLocked(rec)
+	hook := f.onScrollWheel
+	f.mu.Unlock()
+
+	if hook != nil && deltaYPixels != 0 {
+		hook(x, y, deltaYPixels)
+	}
 	return nil
 }
 
@@ -572,6 +802,36 @@ func (f *FakeBridge) SimulatePasteCount() int {
 }
 
 /**
+ * SimulateKeyCount 返回成功模拟单键投递的累计次数。
+ * @returns 成功投递次数。
+ */
+func (f *FakeBridge) SimulateKeyCount() int {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.simulateKeyCount
+}
+
+/**
+ * SimulatedKeys 返回按时间顺序成功投递的归一化按键名列表副本（"tab" 或 "return"）。
+ * @returns 按键名切片副本。
+ */
+func (f *FakeBridge) SimulatedKeys() []string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return slices.Clone(f.simulatedKeys)
+}
+
+/**
+ * SimulateScrollWheelCount 返回成功投递模拟滚轮事件的累计次数。
+ * @returns 成功投递次数。
+ */
+func (f *FakeBridge) SimulateScrollWheelCount() int {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.simulateScrollWheelCount
+}
+
+/**
  * OpenAccessibilityCount 返回成功请求打开辅助功能设置面板的累计次数。
  * @returns 调用次数。
  */
@@ -619,6 +879,9 @@ func (f *FakeBridge) ResetCalls() {
 	defer f.mu.Unlock()
 	f.calls = nil
 	f.simulatePasteCount = 0
+	f.simulateKeyCount = 0
+	f.simulatedKeys = nil
+	f.simulateScrollWheelCount = 0
 	f.openAccessibilityCount = 0
 	f.openScreenRecordingCount = 0
 	f.revealedPaths = nil

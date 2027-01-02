@@ -117,14 +117,16 @@ func (q *testUIQueue) WaitUntil(t *testing.T, timeout time.Duration, desc string
  * fakeOverlayWindow 为 window.NativeWindow 的无头测试替身，记录显隐、毛玻璃材质与销毁状态。
  */
 type fakeOverlayWindow struct {
-	mu        sync.Mutex
-	opts      mygo.WindowOptions
-	visible   bool
-	destroyed bool
-	vibrancy  mygo.Vibrancy
-	bounds    window.Rect
-	onClose   []func(bool) bool
-	dispatch  func(func())
+	mu          sync.Mutex
+	opts        mygo.WindowOptions
+	visible     bool
+	destroyed   bool
+	protected   bool
+	vibrancy    mygo.Vibrancy
+	bounds      window.Rect
+	inputRegion []mygo.Rectangle
+	onClose     []func(bool) bool
+	dispatch    func(func())
 }
 
 func (w *fakeOverlayWindow) Show() {
@@ -165,16 +167,50 @@ func (w *fakeOverlayWindow) SetBounds(r window.Rect) {
 	w.mu.Unlock()
 }
 
-func (w *fakeOverlayWindow) SetMinimumSize(_, _ int)     {}
-func (w *fakeOverlayWindow) SetMaximumSize(_, _ int)     {}
-func (w *fakeOverlayWindow) SetOpacity(_ float64)        {}
-func (w *fakeOverlayWindow) SetContentProtection(_ bool) {}
-func (w *fakeOverlayWindow) SetAlwaysOnTop(_ bool)       {}
+func (w *fakeOverlayWindow) SetMinimumSize(_, _ int) {}
+func (w *fakeOverlayWindow) SetMaximumSize(_, _ int) {}
+func (w *fakeOverlayWindow) SetOpacity(_ float64)    {}
+
+func (w *fakeOverlayWindow) SetContentProtection(v bool) {
+	w.mu.Lock()
+	w.protected = v
+	w.mu.Unlock()
+}
+
+/**
+ * ContentProtected 返回窗口当前的防截屏状态，含创建选项给出的初始值。
+ */
+func (w *fakeOverlayWindow) ContentProtected() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.protected
+}
+
+func (w *fakeOverlayWindow) SetAlwaysOnTop(_ bool) {}
 
 func (w *fakeOverlayWindow) SetVibrancy(v mygo.Vibrancy) {
 	w.mu.Lock()
 	w.vibrancy = v
 	w.mu.Unlock()
+}
+
+func (w *fakeOverlayWindow) SetInputRegion(rects []mygo.Rectangle) {
+	w.mu.Lock()
+	if rects == nil {
+		w.inputRegion = nil
+	} else {
+		w.inputRegion = append([]mygo.Rectangle(nil), rects...)
+	}
+	w.mu.Unlock()
+}
+
+func (w *fakeOverlayWindow) InputRegion() []mygo.Rectangle {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.inputRegion == nil {
+		return nil
+	}
+	return append([]mygo.Rectangle(nil), w.inputRegion...)
 }
 
 func (w *fakeOverlayWindow) OnMove(_ func()) func()   { return func() {} }
@@ -218,8 +254,9 @@ type fakeOverlayFactory struct {
 func (f *fakeOverlayFactory) Factory() window.WindowFactory {
 	return func(opts mygo.WindowOptions) window.NativeWindow {
 		w := &fakeOverlayWindow{
-			opts:     opts,
-			vibrancy: opts.Vibrancy,
+			opts:      opts,
+			protected: opts.ContentProtection,
+			vibrancy:  opts.Vibrancy,
 			bounds: window.Rect{
 				Width:  opts.Width,
 				Height: opts.Height,
@@ -300,6 +337,8 @@ func (w *fakePinWindow) SetIgnoreMouseEvents(v bool) {
 	w.clickThrough = v
 	w.mu.Unlock()
 }
+
+func (w *fakePinWindow) SetInputRegion(_ []mygo.Rectangle) {}
 
 func (w *fakePinWindow) SetAlwaysOnTop(_ bool) {}
 
@@ -564,8 +603,8 @@ func TestAmberAppEndToEndLoop(t *testing.T) {
 	if app.state.PermissionGuideKind.Peek() != amberui.PermissionGuideAccessibility {
 		t.Fatalf("降级后应按需展示辅助功能权限引导，实际: %q", app.state.PermissionGuideKind.Peek())
 	}
-	if gotToast := app.state.ToastMessage.Peek(); gotToast != clip.AccessibilityDegradedMessage {
-		t.Fatalf("降级提示文案不符，期望 %q，实际 %q", clip.AccessibilityDegradedMessage, gotToast)
+	if gotToast := app.state.ToastMessage.Peek(); gotToast != clip.AccessibilityDegradedMessage() {
+		t.Fatalf("降级提示文案不符，期望 %q，实际 %q", clip.AccessibilityDegradedMessage(), gotToast)
 	}
 
 	tt.Key(0, mygoui.KeyEscape)
@@ -730,6 +769,7 @@ func TestIteration2PermissionInterceptionAndScrollHint(t *testing.T) {
 		fn   func()
 	}{
 		{"区域截图", func() { app.state.Actions.OnTriggerScreenshot() }},
+		{"滚动长截图", func() { app.state.Actions.OnTriggerScrollCapture() }},
 		{"延时截图", func() { app.startDelayedCapture(3) }},
 		{"重复上次截图", func() { app.startRepeatLastCapture() }},
 		{"截图并离线 OCR", func() {
@@ -746,8 +786,8 @@ func TestIteration2PermissionInterceptionAndScrollHint(t *testing.T) {
 		if got := app.state.PermissionGuideKind.Peek(); got != amberui.PermissionGuideScreenRecording {
 			t.Fatalf("%s 未授权时应弹出屏幕录制权限引导，实际=%q", tc.name, got)
 		}
-		if app.captureOverlayCtrl.IsOpen() || app.countdownCtrl.IsOpen() {
-			t.Fatalf("%s 未授权时禁止创建空黑遮罩窗或倒计时窗", tc.name)
+		if app.captureOverlayCtrl.IsOpen() || app.scrollOverlayCtrl.IsOpen() || app.countdownCtrl.IsOpen() {
+			t.Fatalf("%s 未授权时禁止创建空黑遮罩窗、滚动窗或倒计时窗", tc.name)
 		}
 	}
 
@@ -767,11 +807,26 @@ func TestIteration2PermissionInterceptionAndScrollHint(t *testing.T) {
 		t.Fatalf("请求屏幕录制权限通过后 OnCheckScreenRecording 应返回 true")
 	}
 
-	// 验证滚动长截图保留 P1 阶段提示。
+	// 授权后触发滚动长截图应打开无边框透明叠加窗并应用局部穿透输入区。
+	fakeCapturer.SetDisplays([]maccapture.DisplayInfo{
+		{
+			DisplayID:     "1",
+			Label:         "主屏",
+			LogicalBounds: maccapture.ScreenRect{X: 0, Y: 0, Width: 1280, Height: 800},
+			PixelWidth:    1280,
+			PixelHeight:   800,
+			ScaleFactor:   1.0,
+			IsPrimary:     true,
+		},
+	})
 	app.state.Actions.OnTriggerScrollCapture()
-	if !strings.Contains(app.state.ToastMessage.Peek(), "P1") {
-		t.Fatalf("滚动长截图应提示 P1 阶段启用，实际 Toast=%q", app.state.ToastMessage.Peek())
+	if !app.scrollOverlayCtrl.IsOpen() {
+		t.Fatalf("授权后触发滚动长截图应打开滚动叠加窗")
 	}
+	if regs := app.scrollOverlayCtrl.InputRegion(); regs != nil {
+		t.Fatalf("滚动叠加窗待开始态应保持全窗响应以便拖拽框选，实际 InputRegion=%+v", regs)
+	}
+	app.closeScrollCapture()
 }
 
 /**

@@ -2,8 +2,6 @@ package clip
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +59,13 @@ type ChangeEvent struct {
 }
 
 /**
+ * SmartRuleMatcher 定义新收录非敏感内容自动匹配智能分组的可选评估接口（由 internal/smartrule.Engine 实现）。
+ */
+type SmartRuleMatcher interface {
+	EvaluateFirst(ctx context.Context, item domain.ClipItem) (pinboardID int64, matched bool)
+}
+
+/**
  * MonitorOptions 配置剪贴板低功耗监听引擎的全部依赖与运行参数。
  */
 type MonitorOptions struct {
@@ -70,8 +75,10 @@ type MonitorOptions struct {
 	Repo domain.ClipRepository
 	/** Guard 为剪贴板隐私拦截器；传 nil 时自动使用默认隐私拦截器。 */
 	Guard *privacy.Guard
-	/** Settings 可选的偏好设置服务，用于动态读取敏感凭证销毁时长。 */
+	/** Settings 可选的偏好设置服务，用于动态读取敏感凭证销毁时长与智能分组开关。 */
 	Settings *settings.Service
+	/** SmartRules 可选的智能分组规则评估引擎，注入后接管新收录非敏感内容的自动归类。 */
+	SmartRules SmartRuleMatcher
 	/** MediaSaver 可选的图片落盘回调。 */
 	MediaSaver MediaSaver
 	/** PollInterval 轮询间隔，非正值时默认采用 300ms。 */
@@ -82,6 +89,8 @@ type MonitorOptions struct {
 	Clock func() time.Time
 	/** OnItem 可选的初始事件回调，在监听锁外触发以便上层安全切回 UI 线程。 */
 	OnItem func(ChangeEvent)
+	/** OnItemCaptured 可选的新条目捕获回调（常用于挂载顺序粘贴队列自动入队），自动跳过敏感凭证并在锁外触发。 */
+	OnItemCaptured func(domain.ClipItem)
 	/** OnError 轮询或入库遇到错误时的可选回调。 */
 	OnError func(error)
 }
@@ -93,26 +102,32 @@ type MonitorOptions struct {
  * 3. 串联隐私过滤、10 类自动分类、SHA-256 去重哈希、系统预置分组自动归类、图片落盘与 UI 事件通知。
  */
 type Monitor struct {
-	bridge       macbridge.Bridge
-	repo         domain.ClipRepository
-	guard        *privacy.Guard
-	settings     *settings.Service
-	mediaSaver   MediaSaver
-	pollInterval time.Duration
-	selfWriteTTL time.Duration
-	clock        func() time.Time
-	onError      func(error)
+	bridge         macbridge.Bridge
+	repo           domain.ClipRepository
+	guard          *privacy.Guard
+	settings       *settings.Service
+	smartRules     SmartRuleMatcher
+	mediaSaver     MediaSaver
+	pollInterval   time.Duration
+	selfWriteTTL   time.Duration
+	clock          func() time.Time
+	onItemCaptured func(domain.ClipItem)
+	onError        func(error)
 
 	pollMu            sync.Mutex
 	mu                sync.Mutex
 	lastChangeCount   int64
 	suppressedCounts  map[int64]struct{}
 	recentSelfHashes  map[string]time.Time
+	selfWritesActive  int
+	selfWriteGen      uint64
 	systemPinboardIDs map[string]int64
 	pinboardsLoaded   bool
-	running           bool
-	cancelFunc        context.CancelFunc
-	doneCh            chan struct{}
+	/** failedCount 为最近一次没能入库的剪贴板变更计数，0 表示没有，供 RetryFailed 重新收录。 */
+	failedCount int64
+	running     bool
+	cancelFunc  context.CancelFunc
+	doneCh      chan struct{}
 
 	subMu       sync.RWMutex
 	nextSubID   int
@@ -152,10 +167,12 @@ func NewMonitor(opts MonitorOptions) *Monitor {
 		repo:              opts.Repo,
 		guard:             guard,
 		settings:          opts.Settings,
+		smartRules:        opts.SmartRules,
 		mediaSaver:        opts.MediaSaver,
 		pollInterval:      interval,
 		selfWriteTTL:      selfTTL,
 		clock:             clock,
+		onItemCaptured:    opts.OnItemCaptured,
 		onError:           opts.OnError,
 		lastChangeCount:   initialCount,
 		suppressedCounts:  make(map[int64]struct{}),
@@ -193,6 +210,38 @@ func (m *Monitor) Subscribe(fn func(ChangeEvent)) func() {
 }
 
 /**
+ * SetSmartRuleMatcher 动态注入或替换智能分组自动归类评估引擎（并发安全）。
+ * @param matcher 智能规则匹配器，传 nil 时回退内置系统预置分组匹配。
+ */
+func (m *Monitor) SetSmartRuleMatcher(matcher SmartRuleMatcher) {
+	m.mu.Lock()
+	m.smartRules = matcher
+	m.mu.Unlock()
+}
+
+/**
+ * BeginSelfWrite 在自身写入剪贴板之前登记，返回的函数须在 MarkSelfWrite 之后调用一次（重复调用无效果）。
+ *
+ * 写入与登记变更计数之间存在空隙，后台轮询落在这段时间会把自身写入当成外部复制。私密分组的内容一旦这样被收录，
+ * 就会以明文落盘。图片经系统剪贴板往返后字节可能变化，只靠内容哈希拦不住，所以写入期间的轮询直接作废，
+ * 且不推进游标，下一轮会看到已登记的变更计数。
+ */
+func (m *Monitor) BeginSelfWrite() func() {
+	m.mu.Lock()
+	m.selfWritesActive++
+	m.selfWriteGen++
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			m.selfWritesActive--
+			m.mu.Unlock()
+		})
+	}
+}
+
+/**
  * MarkSelfWrite 记录一次由 AmberClipper 自身执行的剪贴板回写，防止监听引擎将其误采为新的外部复制。
  * @param changeCount 回写完成后系统剪贴板的变更计数（传 <= 0 时仅记录哈希）。
  * @param contentHash 回写内容对应的 SHA-256 哈希（可为空）。
@@ -226,6 +275,14 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 	m.pollMu.Lock()
 	defer m.pollMu.Unlock()
 
+	m.mu.Lock()
+	if m.selfWritesActive > 0 {
+		m.mu.Unlock()
+		return nil, nil
+	}
+	writeGen := m.selfWriteGen
+	m.mu.Unlock()
+
 	cc := m.bridge.PasteboardChangeCount()
 
 	m.mu.Lock()
@@ -254,14 +311,38 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 		effectiveCC = snap.ChangeCount
 	}
 	m.mu.Lock()
+	if m.selfWriteGen != writeGen {
+		// 读取快照期间发生过自身写入，无法确认快照属于谁，留给下一轮按变更计数判断。
+		m.mu.Unlock()
+		return nil, nil
+	}
 	if _, selfWrite := m.suppressedCounts[effectiveCC]; selfWrite {
 		delete(m.suppressedCounts, effectiveCC)
 		m.lastChangeCount = effectiveCC
 		m.mu.Unlock()
 		return nil, nil
 	}
+	prevCC := m.lastChangeCount
 	m.lastChangeCount = effectiveCC
 	m.mu.Unlock()
+	// 监听在入库途中被停止（例如开始迁移资料库）时退回游标，恢复监听后会重新收录，不会漏掉这次复制。
+	rewindIfStopped := func() {
+		if ctx.Err() == nil {
+			return
+		}
+		m.mu.Lock()
+		if m.lastChangeCount == effectiveCC {
+			m.lastChangeCount = prevCC
+		}
+		m.mu.Unlock()
+	}
+
+	noteFailed := func() {
+		m.mu.Lock()
+		m.failedCount = effectiveCC
+		m.mu.Unlock()
+		rewindIfStopped()
+	}
 
 	// 1. 隐私拦截器强制过滤（Concealed / Transient / AutoGenerated / 密码管理器忽略名单）。
 	if decision := m.guard.ShouldIgnore(snap); decision.Blocked {
@@ -326,10 +407,24 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 		item.ExpiresAt = privacy.CalculateSecretExpiry(now, ttl)
 	}
 
-	// 7. 自动归入系统预置分组（链接 -> 网页书签，代码与色值 -> 代码与色值）。
-	if boardID, ok := m.resolveAutoPinboardID(ctx, cls.ContentType); ok {
-		idCopy := boardID
-		item.PinboardID = &idCopy
+	// 7. 自动归入智能分组（强制跳过敏感凭证；受 SmartRuleAutoAssign 开关控制）。
+	autoAssign := true
+	if m.settings != nil {
+		autoAssign = m.settings.Current().SmartRuleAutoAssign
+	}
+	if autoAssign && !item.IsSecret && cls.ContentType != domain.ContentTypeSecret {
+		m.mu.Lock()
+		matcher := m.smartRules
+		m.mu.Unlock()
+		if matcher != nil {
+			if boardID, ok := matcher.EvaluateFirst(ctx, item); ok && boardID > 0 {
+				idCopy := boardID
+				item.PinboardID = &idCopy
+			}
+		} else if boardID, ok := m.resolveAutoPinboardID(ctx, cls.ContentType); ok {
+			idCopy := boardID
+			item.PinboardID = &idCopy
+		}
 	}
 
 	// 8. 若为图片且注入了 MediaSaver，先按哈希检查是否已存在已落盘记录，避免重复编码缩略图与写盘。
@@ -352,6 +447,7 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 		if needSave {
 			saved, saveErr := m.mediaSaver(ctx, snap.ImagePNG, contentHash)
 			if saveErr != nil {
+				noteFailed()
 				if m.onError != nil {
 					m.onError(saveErr)
 				}
@@ -377,6 +473,7 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 	// 9. 按内容哈希去重写入仓储。
 	deduped, err := m.repo.UpsertByHash(ctx, &item)
 	if err != nil {
+		noteFailed()
 		if m.onError != nil {
 			m.onError(err)
 		}
@@ -390,6 +487,27 @@ func (m *Monitor) PollOnce(ctx context.Context) (*ChangeEvent, error) {
 	}
 	m.notifySubscribers(ev)
 	return &ev, nil
+}
+
+/**
+ * RetryFailed 让最近一次没能入库的复制在下一轮重新收录，供资料库恢复可用之后调用。
+ * 剪贴板已经换成别的内容时，原来的内容无从取回。
+ * @returns 是否会重新收录。
+ */
+func (m *Monitor) RetryFailed() bool {
+	if m.bridge == nil {
+		return false
+	}
+	current := m.bridge.PasteboardChangeCount()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	failed := m.failedCount
+	m.failedCount = 0
+	if failed == 0 || m.lastChangeCount != failed || current != failed {
+		return false
+	}
+	m.lastChangeCount = failed - 1
+	return true
 }
 
 /**
@@ -467,24 +585,7 @@ func (m *Monitor) Stop() {
  * @returns 64 位小写十六进制 SHA-256 哈希字符串。
  */
 func ComputeContentHash(contentType domain.ContentType, text, richHTML string, imagePNG []byte, fileURLs []string) string {
-	h := sha256.New()
-	switch contentType {
-	case domain.ContentTypeImage:
-		h.Write([]byte("image:"))
-		h.Write(imagePNG)
-	case domain.ContentTypeFile, domain.ContentTypeFolder:
-		h.Write([]byte("files:"))
-		h.Write([]byte(strings.Join(fileURLs, "\n")))
-	case domain.ContentTypeRichText:
-		h.Write([]byte("richtext:"))
-		h.Write([]byte(text))
-		h.Write([]byte{0})
-		h.Write([]byte(richHTML))
-	default:
-		h.Write([]byte("text:"))
-		h.Write([]byte(text))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return domain.ComputeContentHash(contentType, text, richHTML, imagePNG, fileURLs)
 }
 
 /**
@@ -550,6 +651,10 @@ func (m *Monitor) resolveAutoPinboardID(ctx context.Context, contentType domain.
 
 	m.mu.Lock()
 	for _, b := range boards {
+		// 系统分组也可能被用户改成私密分组，明文内容不得自动归入。
+		if b.IsEncrypted {
+			continue
+		}
 		if b.IsSystem || b.Name == SystemPinboardBookmarks || b.Name == SystemPinboardCodeColor {
 			m.systemPinboardIDs[b.Name] = b.ID
 		}
@@ -575,5 +680,8 @@ func (m *Monitor) notifySubscribers(ev ChangeEvent) {
 
 	for _, fn := range callbacks {
 		fn(ev)
+	}
+	if m.onItemCaptured != nil && !ev.Item.IsSecret && ev.Item.ContentType != domain.ContentTypeSecret {
+		m.onItemCaptured(ev.Item)
 	}
 }

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,15 +19,16 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/clip"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/locales"
 	"github.com/nishiki4love/AmberClipper/modules/macbridge"
 	"github.com/nishiki4love/AmberClipper/modules/maccapture"
 )
 
 const (
 	/** DefaultSourceApp 为本机截图与取色入库记录的固定来源应用名称。 */
-	DefaultSourceApp = "AmberClipper"
+	DefaultSourceApp = domain.SelfAppName
 	/** DefaultSourceBundleID 为本机截图与取色入库记录的固定 Bundle 标识符。 */
-	DefaultSourceBundleID = "com.amberclipper.app"
+	DefaultSourceBundleID = domain.SelfBundleID
 )
 
 var (
@@ -46,7 +50,7 @@ type SaveDialogFunc func(ctx context.Context, defaultDir, defaultFilename string
 type RegionInteractionFunc func(ctx context.Context, session *Session, req domain.CaptureRequest) (*image.NRGBA, domain.Rect, error)
 
 /**
- * CommitSaveOptions 控制 CommitToClipboard 的自动落盘行为覆盖参数。
+ * CommitSaveOptions 控制 CommitToClipboard 的自动落盘行为与来源元数据覆盖参数。
  */
 type CommitSaveOptions struct {
 	/** AutoSave 为非 nil 时显式覆盖全局 AutoSaveScreenshot 设置。 */
@@ -55,6 +59,12 @@ type CommitSaveOptions struct {
 	Format domain.ImageFormat
 	/** AutoSaveDirectory 指定自动保存目录；为空时采用 settings.EffectiveScreenshotSaveDir()。 */
 	AutoSaveDirectory string
+	/** Title 可选覆盖入库卡片标题（如拼图或长截图标题）；留空时默认生成「截图 宽×高」。 */
+	Title string
+	/** SourceApp 可选指定原前台应用展示名称；留空时尝试采样前台应用或回退 DefaultSourceApp。 */
+	SourceApp string
+	/** SourceBundleID 可选指定原前台应用 Bundle ID；留空时尝试采样前台应用或回退 DefaultSourceBundleID。 */
+	SourceBundleID string
 }
 
 /**
@@ -139,9 +149,21 @@ type Service struct {
 
 	mu                sync.RWMutex
 	lastRegion        *domain.LastCaptureRegion
+	captureContext    sourceContext
 	colorPinboardID   int64
 	colorPinboardInit bool
 }
+
+/**
+ * sourceContext 记录遮罩弹出之前的前台应用。遮罩弹出后前台就是本应用，那时再采样已经得不到真实来源。
+ */
+type sourceContext struct {
+	app      string
+	bundleID string
+}
+
+/** contextKey 为在取色调用链上传递 sourceContext 的键，避免为此改动 ColorCommitter 接口。 */
+type contextKey struct{}
 
 /** 编译期断言 Service 完整实现 domain.CaptureService 与 ColorCommitter 接口。 */
 var (
@@ -207,6 +229,10 @@ func (s *Service) PrepareSession(ctx context.Context, req domain.CaptureRequest)
 		return nil, err
 	}
 
+	// 在隐藏主面板或创建叠加窗前提前采样当前真实前台应用，支撑 P2 同应用上下文关联。
+	frontName, frontBundle := s.snapshotFrontmostSource()
+	s.rememberContext(frontName, frontBundle)
+
 	if s.shouldHideMainPanel(req) && s.hideMainPanel != nil {
 		s.hideMainPanel()
 	}
@@ -261,7 +287,68 @@ func (s *Service) PrepareSession(ctx context.Context, req domain.CaptureRequest)
 	if captured.Display.DisplayID == "" {
 		captured.Display = targetDisplay
 	}
-	return NewSession(captured.Display, frame, windows, s), nil
+	sess := NewSession(captured.Display, frame, windows, s)
+	sess.SetSourceAppInfo(frontName, frontBundle)
+
+	// 按请求或全局偏好初始化窗口透明阴影模式与本地截图美化配置。
+	initialWinMode := req.WindowMode
+	if !initialWinMode.Valid() {
+		if req.PreserveShadow || (s.settings != nil && s.settings.DefaultWindowShadowCapture()) {
+			initialWinMode = domain.WindowCaptureModeWindowShadow
+		} else {
+			initialWinMode = domain.WindowCaptureModeRect
+		}
+	}
+	sess.SetWindowMode(initialWinMode)
+	if s.settings != nil {
+		sess.SetBeautifySettings(s.settings.BeautifySettings())
+	}
+	return sess, nil
+}
+
+/**
+ * CaptureWindowWithShadow 在窗口透明阴影模式下调用 maccapture.CaptureWindowImage 捕获单个窗口，
+ * 完整保留 macOS 原生圆角与 Alpha 投影并绑定到 session；
+ * 当系统返回 ErrWindowCaptureFallback 或单窗口捕获失败时平滑回退至冻结帧矩形裁切。
+ * @param ctx 上下文对象。
+ * @param session 当前活跃截图会话。
+ * @param windowID 目标 CoreGraphics 窗口 ID。
+ * @returns 捕获到的窗口图像、是否使用了真实透明阴影（false 表示已回退矩形裁切）及可能的权限/取消错误。
+ */
+func (s *Service) CaptureWindowWithShadow(ctx context.Context, session *Session, windowID uint32) (*image.NRGBA, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if session == nil {
+		return nil, false, fmt.Errorf("%w: session is nil", domain.ErrInvalidArgument)
+	}
+	if err := s.ensureScreenRecordingPermission(); err != nil {
+		return nil, false, err
+	}
+
+	if windowID != 0 {
+		winCap, err := s.capturer.CaptureWindowImage(ctx, windowID, true)
+		if err == nil {
+			img, decErr := decodeCapturedWindowNRGBA(winCap)
+			if decErr == nil {
+				session.SetWindowShadowCapture(windowID, img)
+				return img, true, nil
+			}
+		} else if errors.Is(err, maccapture.ErrPermissionDenied) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, false, err
+		}
+	}
+
+	// 受系统限制（ErrWindowCaptureFallback / ErrWindowNotFound）或解码异常时平滑回退矩形裁切。
+	session.ClearWindowShadowCapture()
+	fallbackImg, _, fbErr := session.SelectionBaseImage()
+	if fbErr != nil {
+		return nil, false, fbErr
+	}
+	return fallbackImg, false, nil
 }
 
 /**
@@ -290,6 +377,20 @@ func (s *Service) CaptureRegion(ctx context.Context, req domain.CaptureRequest) 
 	)
 
 	switch {
+	case req.WindowID != 0 && (req.PreserveShadow || req.WindowMode == domain.WindowCaptureModeWindowShadow):
+		if req.OverrideRegion != nil {
+			finalRegion = session.SetSelection(*req.OverrideRegion)
+		} else {
+			finalRegion = ScreenRectToDomainRect(display.LogicalBounds)
+			session.SetSelection(finalRegion)
+		}
+		if _, _, winErr := s.CaptureWindowWithShadow(ctx, session, req.WindowID); winErr != nil {
+			return domain.CaptureResult{}, winErr
+		}
+		finalImg, err = session.CompositeSelection(s.rasterizer)
+		if err != nil {
+			return domain.CaptureResult{}, err
+		}
 	case req.OverrideRegion != nil:
 		finalRegion = session.SetSelection(*req.OverrideRegion)
 		if finalRegion.Width <= 0 || finalRegion.Height <= 0 {
@@ -327,8 +428,11 @@ func (s *Service) CaptureRegion(ctx context.Context, req domain.CaptureRequest) 
 		}
 	}
 
+	srcApp, srcBundle := session.SourceAppInfo()
 	committed, err := s.CommitToClipboard(ctx, finalImg, finalRegion, display.DisplayID, CommitSaveOptions{
 		AutoSaveDirectory: req.AutoSaveDirectory,
+		SourceApp:         srcApp,
+		SourceBundleID:    srcBundle,
 	})
 	if err != nil {
 		return domain.CaptureResult{}, err
@@ -428,7 +532,7 @@ func (s *Service) RepeatLastCapture(ctx context.Context) (domain.CaptureResult, 
 
 	last := s.loadLastCaptureRegion()
 	if last == nil || !last.Valid() {
-		return s.fallbackRepeatToRegion(ctx, "尚未记录上次截图选区，已切换为普通区域截图")
+		return s.fallbackRepeatToRegion(ctx, locales.DomainRepeatNoRegion())
 	}
 
 	displays, err := s.capturer.ListDisplays()
@@ -452,7 +556,7 @@ func (s *Service) RepeatLastCapture(ctx context.Context) (domain.CaptureResult, 
 			}
 		}
 		if !foundDisplay {
-			return s.fallbackRepeatToRegion(ctx, "上次截图所在显示器已断开，已回退为普通区域截图")
+			return s.fallbackRepeatToRegion(ctx, locales.DomainRepeatDisplayGone())
 		}
 	} else {
 		for _, d := range displays {
@@ -463,14 +567,15 @@ func (s *Service) RepeatLastCapture(ctx context.Context) (domain.CaptureResult, 
 			}
 		}
 		if !foundDisplay {
-			return s.fallbackRepeatToRegion(ctx, "上次截图选区超出当前活跃显示器范围，已回退为普通区域截图")
+			return s.fallbackRepeatToRegion(ctx, locales.DomainRepeatOutsideDisplays())
 		}
 	}
 
 	if !RectWithinBounds(last.Region, ScreenRectToDomainRect(targetDisplay.LogicalBounds)) {
-		return s.fallbackRepeatToRegion(ctx, "上次截图选区超出当前显示器边界，已回退为普通区域截图")
+		return s.fallbackRepeatToRegion(ctx, locales.DomainRepeatOutsideDisplay())
 	}
 
+	s.rememberContext(s.snapshotFrontmostSource())
 	if s.shouldHideMainPanel(domain.CaptureRequest{Mode: domain.CaptureModeRepeatLast}) && s.hideMainPanel != nil {
 		s.hideMainPanel()
 		if s.restoreMainPanel != nil {
@@ -514,13 +619,173 @@ func (s *Service) RepeatLastCapture(ctx context.Context) (domain.CaptureResult, 
 }
 
 /**
- * StartScrollCapture 为 P1 滚动长截图预留入口，在当前版本返回明确未启用提示错误。
+ * NewScrollSession 构造一个受当前服务托管的 F-03 滚动长截图会话，供交互式悬浮控制条直接驱动。
+ * @param opts 目标显示器、选区、最大高度上限与进度回调配置。
+ * @returns 初始化完成的 *ScrollSession 及可能的错误。
+ */
+func (s *Service) NewScrollSession(opts domain.ScrollCaptureOptions) (*ScrollSession, error) {
+	return NewScrollSession(s, opts)
+}
+
+/**
+ * StartScrollCapture 启动 F-03 滚动长截图与实时拼接流程：
+ * 1. 先静默校验屏幕录制权限（未授权返回 ErrPermissionDenied）；
+ * 2. 解析目标显示器与滚动选区（优先使用 req.OverrideRegion，否则采用目标屏幕逻辑边界）；
+ * 3. 启动自动滚动会话（无辅助功能权限时自动平滑降级为手动滚动拼接），等待拼接结束后提交至剪贴板与统一资料库。
  * @param ctx 上下文对象。
  * @param req 捕获请求参数。
- * @returns 恒返回 ErrScrollCaptureNotEnabled。
+ * @returns 拼接完成并入库后的 CaptureResult 及可能的错误。
  */
 func (s *Service) StartScrollCapture(ctx context.Context, req domain.CaptureRequest) (domain.CaptureResult, error) {
-	return domain.CaptureResult{}, ErrScrollCaptureNotEnabled
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.CaptureResult{}, err
+	}
+	if err := s.ensureScreenRecordingPermission(); err != nil {
+		return domain.CaptureResult{}, err
+	}
+
+	displays, err := s.capturer.ListDisplays()
+	if err != nil {
+		return domain.CaptureResult{}, err
+	}
+	if len(displays) == 0 {
+		return domain.CaptureResult{}, maccapture.ErrDisplayNotFound
+	}
+	targetDisplay, err := s.resolveTargetDisplay(displays, req.PreferredDisplay)
+	if err != nil {
+		return domain.CaptureResult{}, err
+	}
+
+	region := ScreenRectToDomainRect(targetDisplay.LogicalBounds)
+	if req.OverrideRegion != nil {
+		region = NormalizeRect(*req.OverrideRegion)
+	}
+
+	sess, err := s.NewScrollSession(domain.ScrollCaptureOptions{
+		DisplayID:  targetDisplay.DisplayID,
+		Region:     region,
+		MaxHeight:  DefaultScrollMaxHeightPx,
+		AutoScroll: true,
+	})
+	if err != nil {
+		return domain.CaptureResult{}, err
+	}
+	defer sess.Cancel()
+
+	if err := sess.StartAuto(ctx); err != nil {
+		return domain.CaptureResult{}, err
+	}
+	sess.Wait()
+	if err := ctx.Err(); err != nil {
+		return domain.CaptureResult{}, err
+	}
+	return sess.FinishAndCommit(ctx)
+}
+
+/**
+ * StitchCollage 对剪贴板多选图片（或显式路径列表）执行一键拼图合成（纵向长图/横向对比/宫格拼接），
+ * 将合成结果自动写入系统剪贴板与统一本地资料库（生成缩略图并标记本机截图）。
+ * @param ctx 上下文对象。
+ * @param items 选中的剪贴板图片条目列表。
+ * @param req 拼图布局、列数、间距、对齐与底色请求参数。
+ * @returns 拼图结果、落库生成的 *domain.ClipItem 指针及可能的错误。
+ */
+func (s *Service) StitchCollage(ctx context.Context, items []domain.ClipItem, req domain.CollageRequest) (domain.CollageResult, *domain.ClipItem, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.CollageResult{}, nil, err
+	}
+
+	paths := make([]string, 0, len(items)+len(req.ImagePaths))
+	for _, it := range items {
+		p := strings.TrimSpace(it.MediaOriginalPath)
+		if p == "" {
+			p = strings.TrimSpace(it.MediaThumbPath)
+		}
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	for _, p := range req.ImagePaths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			paths = append(paths, trimmed)
+		}
+	}
+	if len(paths) < MinCollageImages {
+		return domain.CollageResult{}, nil, fmt.Errorf("%w: collage requires at least %d image items", domain.ErrInvalidArgument, MinCollageImages)
+	}
+
+	loaded := make([]*image.NRGBA, 0, len(paths))
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return domain.CollageResult{}, nil, err
+		}
+		img, err := loadImageFileAsNRGBA(p)
+		if err != nil {
+			return domain.CollageResult{}, nil, fmt.Errorf("capture: load collage source %q: %w", p, err)
+		}
+		loaded = append(loaded, img)
+	}
+
+	stitched, err := BuildCollageImage(loaded, req)
+	if err != nil {
+		return domain.CollageResult{}, nil, err
+	}
+
+	committed, err := s.CommitToClipboard(ctx, stitched, domain.Rect{}, "", CommitSaveOptions{
+		Title: fmt.Sprintf("拼图 · %d 张", len(loaded)),
+	})
+	if err != nil {
+		return domain.CollageResult{}, nil, err
+	}
+
+	itemCopy := committed.Item
+	res := domain.CollageResult{
+		ImagePNG:    committed.ImagePNG,
+		Width:       committed.Width,
+		Height:      committed.Height,
+		SourceCount: len(loaded),
+		Item:        &itemCopy,
+	}
+	return res, &itemCopy, nil
+}
+
+/**
+ * TransformClipImage 对统一资料库中的单张历史图片执行无损翻转或 90 度旋转，并按策略覆盖原卡片或另存为新记录。
+ * @param ctx 上下文对象。
+ * @param original 目标历史图片条目。
+ * @param op 无损变换动作（Rotate90CW / Rotate90CCW / FlipHorizontal / FlipVertical）。
+ * @param overwrite 为 true 时覆盖原记录，为 false 时另存为新历史记录。
+ * @returns 变换并落盘后的最新 ClipItem 及可能的错误。
+ */
+func (s *Service) TransformClipImage(ctx context.Context, original domain.ClipItem, op TransformOp, overwrite bool) (domain.ClipItem, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.ClipItem{}, err
+	}
+	imgPath := strings.TrimSpace(original.MediaOriginalPath)
+	if imgPath == "" {
+		imgPath = strings.TrimSpace(original.MediaThumbPath)
+	}
+	if imgPath == "" {
+		return domain.ClipItem{}, fmt.Errorf("%w: clip item missing image path", domain.ErrInvalidArgument)
+	}
+	src, err := loadImageFileAsNRGBA(imgPath)
+	if err != nil {
+		return domain.ClipItem{}, err
+	}
+	transformed, err := ApplyTransform(src, op)
+	if err != nil {
+		return domain.ClipItem{}, err
+	}
+	return s.CommitEditedClipItem(ctx, original, transformed, overwrite)
 }
 
 /**
@@ -576,22 +841,50 @@ func (s *Service) CommitToClipboard(ctx context.Context, img image.Image, region
 	}
 
 	now := s.clock()
+	title := strings.TrimSpace(saveOpt.Title)
+	if title == "" {
+		title = fmt.Sprintf("截图 %d×%d", w, h)
+	}
+	sourceApp := strings.TrimSpace(saveOpt.SourceApp)
+	sourceBundle := strings.TrimSpace(saveOpt.SourceBundleID)
+	// 带有选区的提交来自屏幕截图，以遮罩弹出之前的应用为准；拼图等没有选区的结果不沿用上一次截图的上下文。
+	origin := sourceContext{app: sourceApp, bundleID: sourceBundle}
+	if origin == (sourceContext{}) && region.Width > 0 && region.Height > 0 && strings.TrimSpace(displayID) != "" {
+		origin = s.rememberedContext()
+	}
+	if domain.IsSelfApp(origin.app, origin.bundleID) {
+		origin = sourceContext{}
+	}
+	if sourceApp == "" && sourceBundle == "" {
+		sourceApp, sourceBundle = s.snapshotFrontmostSource()
+	}
+	if sourceApp == "" {
+		sourceApp = DefaultSourceApp
+	}
+	if sourceBundle == "" {
+		sourceBundle = DefaultSourceBundleID
+	}
 	item := domain.ClipItem{
 		ContentType:    domain.ContentTypeImage,
-		Title:          fmt.Sprintf("截图 %d×%d", w, h),
+		Title:          title,
 		ContentHash:    contentHash,
-		SourceApp:      DefaultSourceApp,
-		SourceBundleID: DefaultSourceBundleID,
+		SourceApp:      sourceApp,
+		SourceBundleID: sourceBundle,
 		SourceType:     domain.SourceTypeLocalScreenshot,
-		ImageWidth:     w,
-		ImageHeight:    h,
-		ByteSize:       int64(len(pngBytes)),
-		CreatedAt:      now,
-		LastCopiedAt:   now,
+
+		ContextApp:      origin.app,
+		ContextBundleID: origin.bundleID,
+
+		ImageWidth:   w,
+		ImageHeight:  h,
+		ByteSize:     int64(len(pngBytes)),
+		CreatedAt:    now,
+		LastCopiedAt: now,
 	}
 
+	var saved clip.SavedMedia
 	if s.mediaSaver != nil {
-		saved, err := s.mediaSaver(ctx, pngBytes, contentHash)
+		saved, err = s.mediaSaver(ctx, pngBytes, contentHash)
 		if err != nil {
 			return CommitResult{}, err
 		}
@@ -612,6 +905,7 @@ func (s *Service) CommitToClipboard(ctx context.Context, img image.Image, region
 	if s.repo != nil {
 		deduped, err = s.repo.UpsertByHash(ctx, &item)
 		if err != nil {
+			s.discardSavedMedia(ctx, saved)
 			return CommitResult{}, err
 		}
 	}
@@ -699,7 +993,55 @@ func (s *Service) SaveToFile(ctx context.Context, img image.Image, format domain
 }
 
 /**
+ * mediaDiscarder 为仓储的可选能力：撤回已经写盘但没有入库的图片。
+ */
+type mediaDiscarder interface {
+	DiscardMedia(ctx context.Context, paths ...string) error
+}
+
+/**
+ * discardSavedMedia 在落库失败后撤回刚写出的图片文件，否则它会成为没有任何条目引用的明文。
+ */
+func (s *Service) discardSavedMedia(ctx context.Context, saved clip.SavedMedia) {
+	if d, ok := s.repo.(mediaDiscarder); ok {
+		_ = d.DiscardMedia(ctx, saved.OriginalPath, saved.ThumbPath)
+	}
+}
+
+/** annotatedTitleSuffix 为另存二次标注结果时附加在原标题之后的说明。 */
+const annotatedTitleSuffix = "（已标注）"
+
+/**
+ * titleRevealsOCR 判断标题是否含有图片中的识别文字。调用方的快照可能早于识别完成，因此 texts 应同时包含库内最新的识别文本。
+ * 无法区分标题是自动生成还是用户抄写，两种情况都会泄露被遮住的内容，一律视为来自识别。
+ */
+func titleRevealsOCR(title string, texts ...string) bool {
+	normalize := func(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), "")) }
+	title = strings.TrimSuffix(strings.TrimSpace(title), annotatedTitleSuffix)
+	title = normalize(strings.TrimRight(title, ".…"))
+	if utf8.RuneCountInString(title) < 2 {
+		return false
+	}
+	for _, text := range texts {
+		if strings.Contains(normalize(text), title) {
+			return true
+		}
+		// 标题也可能在识别文字前后附加了说明，逐行检查较长的识别行。
+		for line := range strings.Lines(text) {
+			if line = normalize(line); utf8.RuneCountInString(line) >= 4 && strings.Contains(title, line) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/**
  * CommitEditedClipItem 处理历史图片二次标注保存，支持「覆盖原卡片」或「另存为新记录」。
+ * 图像内容变化后原有识别文本即告失效：打码遮住的文字不能继续出现在标题、速览或全文检索中，
+ * 因此两种保存方式都不沿用旧的 OCR 文本，来自识别结果的标题也改回默认标题。需要时可对新图重新识别。
+ * 覆盖后不再被引用的旧图由仓储随更新一并删除；落库失败（例如条目期间已移入私密分组）时撤回新写的图片。
+ * 覆盖以 original.ContentHash 为基线，原图期间已被换掉时返回 domain.ErrItemChanged，已删除时返回 domain.ErrNotFound，均不写入。
  * @param ctx 上下文对象。
  * @param original 被二次编辑的原始剪贴板图片卡片。
  * @param img 二次标注合成后的新图像。
@@ -722,6 +1064,8 @@ func (s *Service) CommitEditedClipItem(ctx context.Context, original domain.Clip
 	w, h := bounds.Dx(), bounds.Dy()
 	contentHash := clip.ComputeContentHash(domain.ContentTypeImage, "", "", pngBytes, nil)
 	now := s.clock()
+	imageChanged := contentHash != original.ContentHash
+	fallbackTitle := fmt.Sprintf("截图 %d×%d", w, h)
 
 	var savedMedia clip.SavedMedia
 	if s.mediaSaver != nil {
@@ -732,41 +1076,63 @@ func (s *Service) CommitEditedClipItem(ctx context.Context, original domain.Clip
 	}
 
 	if overwrite {
-		updated := original
-		updated.ContentType = domain.ContentTypeImage
-		updated.ContentHash = contentHash
-		updated.ImageWidth = w
-		updated.ImageHeight = h
-		updated.ByteSize = int64(len(pngBytes))
-		updated.LastCopiedAt = now
-		if strings.TrimSpace(updated.Title) == "" {
-			updated.Title = fmt.Sprintf("截图 %d×%d", w, h)
+		apply := func(updated *domain.ClipItem) {
+			updated.ContentType = domain.ContentTypeImage
+			updated.ContentHash = contentHash
+			updated.ImageWidth = w
+			updated.ImageHeight = h
+			updated.ByteSize = int64(len(pngBytes))
+			updated.LastCopiedAt = now
+			if strings.TrimSpace(updated.Title) == "" || imageChanged && titleRevealsOCR(updated.Title, original.OCRText, updated.OCRText) {
+				updated.Title = fallbackTitle
+			}
+			if imageChanged {
+				updated.OCRText = ""
+			}
+			if s.mediaSaver != nil {
+				updated.MediaOriginalPath = savedMedia.OriginalPath
+				updated.MediaThumbPath = savedMedia.ThumbPath
+				if savedMedia.Width > 0 {
+					updated.ImageWidth = savedMedia.Width
+				}
+				if savedMedia.Height > 0 {
+					updated.ImageHeight = savedMedia.Height
+				}
+				if savedMedia.ByteSize > 0 {
+					updated.ByteSize = savedMedia.ByteSize
+				}
+			}
 		}
-		if s.mediaSaver != nil {
-			updated.MediaOriginalPath = savedMedia.OriginalPath
-			updated.MediaThumbPath = savedMedia.ThumbPath
-			if savedMedia.Width > 0 {
-				updated.ImageWidth = savedMedia.Width
-			}
-			if savedMedia.Height > 0 {
-				updated.ImageHeight = savedMedia.Height
-			}
-			if savedMedia.ByteSize > 0 {
-				updated.ByteSize = savedMedia.ByteSize
-			}
+		if s.repo == nil {
+			updated := original
+			apply(&updated)
+			return updated, nil
 		}
-		if s.repo != nil {
-			if err := s.repo.Update(ctx, &updated); err != nil {
-				return domain.ClipItem{}, err
-			}
+		// 编码与写盘可能需要几秒，期间同步可能换掉原图，因此由仓储在写入的同一事务内核对。
+		updated, err := s.repo.UpdateIfMatch(ctx, original.ID, func(current domain.ClipItem) bool {
+			return current.ContentHash == original.ContentHash
+		}, apply)
+		if err != nil {
+			s.discardSavedMedia(ctx, savedMedia)
+			return domain.ClipItem{}, err
 		}
-		return updated, nil
+		return *updated, nil
 	}
 
-	title := fmt.Sprintf("截图 %d×%d", w, h)
-	if origTitle := strings.TrimSpace(original.Title); origTitle != "" {
-		title = origTitle + "（已标注）"
+	origTitle, texts := strings.TrimSpace(original.Title), []string{original.OCRText}
+	if s.repo != nil && original.ID > 0 {
+		if current, err := s.repo.GetByID(ctx, original.ID); err == nil && current != nil {
+			texts = append(texts, current.OCRText)
+		}
 	}
+	if imageChanged && titleRevealsOCR(origTitle, texts...) {
+		origTitle = ""
+	}
+	title := fallbackTitle
+	if origTitle != "" {
+		title = origTitle + annotatedTitleSuffix
+	}
+	originApp, originBundle := original.EffectiveContext()
 	newItem := domain.ClipItem{
 		ContentType:    domain.ContentTypeImage,
 		Title:          title,
@@ -774,11 +1140,15 @@ func (s *Service) CommitEditedClipItem(ctx context.Context, original domain.Clip
 		SourceApp:      DefaultSourceApp,
 		SourceBundleID: DefaultSourceBundleID,
 		SourceType:     domain.SourceTypeLocalScreenshot,
-		ImageWidth:     w,
-		ImageHeight:    h,
-		ByteSize:       int64(len(pngBytes)),
-		CreatedAt:      now,
-		LastCopiedAt:   now,
+
+		ContextApp:      originApp,
+		ContextBundleID: originBundle,
+
+		ImageWidth:   w,
+		ImageHeight:  h,
+		ByteSize:     int64(len(pngBytes)),
+		CreatedAt:    now,
+		LastCopiedAt: now,
 	}
 	if s.mediaSaver != nil {
 		newItem.MediaOriginalPath = savedMedia.OriginalPath
@@ -795,6 +1165,7 @@ func (s *Service) CommitEditedClipItem(ctx context.Context, original domain.Clip
 	}
 	if s.repo != nil {
 		if _, err := s.repo.UpsertByHash(ctx, &newItem); err != nil {
+			s.discardSavedMedia(ctx, savedMedia)
 			return domain.ClipItem{}, err
 		}
 	}
@@ -836,6 +1207,7 @@ func (s *Service) CommitPickedColor(ctx context.Context, colorText string) (doma
 		}
 	}
 
+	origin, _ := ctx.Value(contextKey{}).(sourceContext)
 	now := s.clock()
 	item := domain.ClipItem{
 		ContentType:    domain.ContentTypeColor,
@@ -845,10 +1217,14 @@ func (s *Service) CommitPickedColor(ctx context.Context, colorText string) (doma
 		SourceApp:      DefaultSourceApp,
 		SourceBundleID: DefaultSourceBundleID,
 		SourceType:     domain.SourceTypeLocalScreenshot,
-		ByteSize:       int64(len(displayText)),
-		CharCount:      utf8.RuneCountInString(displayText),
-		CreatedAt:      now,
-		LastCopiedAt:   now,
+
+		ContextApp:      origin.app,
+		ContextBundleID: origin.bundleID,
+
+		ByteSize:     int64(len(displayText)),
+		CharCount:    utf8.RuneCountInString(displayText),
+		CreatedAt:    now,
+		LastCopiedAt: now,
 	}
 
 	if s.repo != nil {
@@ -875,6 +1251,96 @@ func (s *Service) ensureScreenRecordingPermission() error {
 		return maccapture.ErrPermissionDenied
 	}
 	return nil
+}
+
+/**
+ * snapshotFrontmostSource 读取当前真实前台应用的展示名称与 Bundle ID（过滤本应用自身），
+ * 供截图与滚动长截图入史时保留原前台应用来源上下文。
+ */
+func (s *Service) snapshotFrontmostSource() (string, string) {
+	if s.bridge == nil {
+		return DefaultSourceApp, DefaultSourceBundleID
+	}
+	app, err := s.bridge.FrontmostApp()
+	if err != nil {
+		return DefaultSourceApp, DefaultSourceBundleID
+	}
+	name := strings.TrimSpace(app.Name)
+	bundleID := strings.TrimSpace(app.BundleID)
+	if (name == "" && bundleID == "") || domain.IsSelfApp(name, bundleID) {
+		return DefaultSourceApp, DefaultSourceBundleID
+	}
+	if name == "" {
+		name = DefaultSourceApp
+	}
+	if bundleID == "" {
+		bundleID = DefaultSourceBundleID
+	}
+	return name, bundleID
+}
+
+/**
+ * rememberContext 记录本次截图开始时的前台应用，每次截图都会覆盖上一次的记录。
+ */
+func (s *Service) rememberContext(name, bundleID string) {
+	ctx := sourceContext{app: name, bundleID: bundleID}
+	if domain.IsSelfApp(name, bundleID) {
+		ctx = sourceContext{}
+	}
+	s.mu.Lock()
+	s.captureContext = ctx
+	s.mu.Unlock()
+}
+
+func (s *Service) rememberedContext() sourceContext {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.captureContext
+}
+
+/**
+ * decodeCapturedWindowNRGBA 将 maccapture.CapturedWindow 解码为标准 *image.NRGBA 图像副本。
+ */
+func decodeCapturedWindowNRGBA(winCap maccapture.CapturedWindow) (*image.NRGBA, error) {
+	w, h := winCap.Width, winCap.Height
+	if w <= 0 || h <= 0 || len(winCap.ImageRGBA) == 0 {
+		return nil, fmt.Errorf("%w: captured window buffer is empty", domain.ErrInvalidArgument)
+	}
+	stride := winCap.Stride
+	if stride <= 0 {
+		stride = w * 4
+	}
+	if stride < w*4 || len(winCap.ImageRGBA) < stride*h {
+		return nil, fmt.Errorf("%w: captured window stride/buffer mismatch", domain.ErrInvalidArgument)
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	rowBytes := w * 4
+	for y := range h {
+		srcOff := y * stride
+		dstOff := y * dst.Stride
+		copy(dst.Pix[dstOff:dstOff+rowBytes], winCap.ImageRGBA[srcOff:srcOff+rowBytes])
+	}
+	return dst, nil
+}
+
+/**
+ * loadImageFileAsNRGBA 从本地路径读取并解码 PNG/JPEG/GIF 图像为标准 *image.NRGBA。
+ */
+func loadImageFileAsNRGBA(path string) (*image.NRGBA, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	img, _, err := image.Decode(f)
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode image %q: %v", domain.ErrInvalidArgument, path, err)
+	}
+	out := ImageToNRGBA(img)
+	if out == nil {
+		return nil, fmt.Errorf("%w: empty image %q", domain.ErrInvalidArgument, path)
+	}
+	return out, nil
 }
 
 func (s *Service) shouldHideMainPanel(req domain.CaptureRequest) bool {

@@ -67,6 +67,17 @@ type Theme struct {
 	StatusDanger RGBA
 	/** StatusKeyword 表示代码语法关键词高亮色（紫）。 */
 	StatusKeyword RGBA
+	/** DiffAddBg 表示文本工坊差异对比新增行的低饱和半透明语义底色。 */
+	DiffAddBg RGBA
+	/** DiffDelBg 表示文本工坊差异对比移除行的低饱和半透明语义底色。 */
+	DiffDelBg RGBA
+	/** SelectionRingBg 表示图片划词等选区辅助标识的低饱和微光强调底色，不用于承载文字。 */
+	SelectionRingBg RGBA
+	/**
+	 * MultiSelectBg 叠加在卡片底色上标识多选。卡片内有元信息、成功与危险等全部语义文字，
+	 * 因此取明度接近卡片、只偏移色相的色阶，保证每种文字仍 >= 4.5:1。
+	 */
+	MultiSelectBg RGBA
 
 	Typography TypographyTokens
 	Spacing    SpacingTokens
@@ -109,15 +120,19 @@ var WarmJadeAmber = Theme{
 		MustHex("#855410"),
 		MustHex("#2C1D08"),
 	},
-	StatusSuccess: MustHex("#15803D"),
-	StatusInfo:    MustHex("#0369A1"),
-	StatusDanger:  MustHex("#B91C1C"),
-	StatusKeyword: MustHex("#6D28D9"),
-	Typography:    DefaultTypography,
-	Spacing:       DefaultSpacing,
-	Radius:        DefaultRadius,
-	Blur:          DefaultBlur,
-	Layout:        DefaultLayout,
+	StatusSuccess:   MustHex("#15803D"),
+	StatusInfo:      MustHex("#0369A1"),
+	StatusDanger:    MustHex("#B91C1C"),
+	StatusKeyword:   MustHex("#6D28D9"),
+	DiffAddBg:       MustHex("#DCFCE7").WithAlpha(0.55),
+	DiffDelBg:       MustHex("#FEF2F2").WithAlpha(0.65),
+	SelectionRingBg: MustHex("#C98A2C").WithAlpha(0.22),
+	MultiSelectBg:   MustHex("#E6CB9A").WithAlpha(0.18),
+	Typography:      DefaultTypography,
+	Spacing:         DefaultSpacing,
+	Radius:          DefaultRadius,
+	Blur:            DefaultBlur,
+	Layout:          DefaultLayout,
 }
 
 /**
@@ -154,15 +169,19 @@ var SmokedAmber = Theme{
 		MustHex("#C98A2C"),
 		MustHex("#855410"),
 	},
-	StatusSuccess: MustHex("#4ADE80"),
-	StatusInfo:    MustHex("#60A5FA"),
-	StatusDanger:  MustHex("#F87171"),
-	StatusKeyword: MustHex("#A78BFA"),
-	Typography:    DefaultTypography,
-	Spacing:       DefaultSpacing,
-	Radius:        DefaultRadius,
-	Blur:          DefaultBlur,
-	Layout:        DefaultLayout,
+	StatusSuccess:   MustHex("#4ADE80"),
+	StatusInfo:      MustHex("#60A5FA"),
+	StatusDanger:    MustHex("#F87171"),
+	StatusKeyword:   MustHex("#A78BFA"),
+	DiffAddBg:       MustHex("#15803D").WithAlpha(0.22),
+	DiffDelBg:       MustHex("#B91C1C").WithAlpha(0.22),
+	SelectionRingBg: MustHex("#D6AC63").WithAlpha(0.24),
+	MultiSelectBg:   MustHex("#5E3B0A").WithAlpha(0.32),
+	Typography:      DefaultTypography,
+	Spacing:         DefaultSpacing,
+	Radius:          DefaultRadius,
+	Blur:            DefaultBlur,
+	Layout:          DefaultLayout,
 }
 
 /**
@@ -199,15 +218,19 @@ var IceMistIndigo = Theme{
 		MustHex("#244B70"),
 		MustHex("#10253A"),
 	},
-	StatusSuccess: MustHex("#15803D"),
-	StatusInfo:    MustHex("#244B70"),
-	StatusDanger:  MustHex("#B91C1C"),
-	StatusKeyword: MustHex("#6D28D9"),
-	Typography:    DefaultTypography,
-	Spacing:       DefaultSpacing,
-	Radius:        DefaultRadius,
-	Blur:          DefaultBlur,
-	Layout:        DefaultLayout,
+	StatusSuccess:   MustHex("#15803D"),
+	StatusInfo:      MustHex("#244B70"),
+	StatusDanger:    MustHex("#B91C1C"),
+	StatusKeyword:   MustHex("#6D28D9"),
+	DiffAddBg:       MustHex("#DCFCE7").WithAlpha(0.55),
+	DiffDelBg:       MustHex("#FEF2F2").WithAlpha(0.65),
+	SelectionRingBg: MustHex("#3B6E9C").WithAlpha(0.20),
+	MultiSelectBg:   MustHex("#ACCBE6").WithAlpha(0.16),
+	Typography:      DefaultTypography,
+	Spacing:         DefaultSpacing,
+	Radius:          DefaultRadius,
+	Blur:            DefaultBlur,
+	Layout:          DefaultLayout,
 }
 
 /**
@@ -244,15 +267,19 @@ var PineInkSage = Theme{
 		MustHex("#5E8771"),
 		MustHex("#3B5949"),
 	},
-	StatusSuccess: MustHex("#4ADE80"),
-	StatusInfo:    MustHex("#9BB8A8"),
-	StatusDanger:  MustHex("#F87171"),
-	StatusKeyword: MustHex("#A78BFA"),
-	Typography:    DefaultTypography,
-	Spacing:       DefaultSpacing,
-	Radius:        DefaultRadius,
-	Blur:          DefaultBlur,
-	Layout:        DefaultLayout,
+	StatusSuccess:   MustHex("#4ADE80"),
+	StatusInfo:      MustHex("#9BB8A8"),
+	StatusDanger:    MustHex("#F87171"),
+	StatusKeyword:   MustHex("#A78BFA"),
+	DiffAddBg:       MustHex("#15803D").WithAlpha(0.22),
+	DiffDelBg:       MustHex("#B91C1C").WithAlpha(0.22),
+	SelectionRingBg: MustHex("#7DA38E").WithAlpha(0.24),
+	MultiSelectBg:   MustHex("#3B5949").WithAlpha(0.15),
+	Typography:      DefaultTypography,
+	Spacing:         DefaultSpacing,
+	Radius:          DefaultRadius,
+	Blur:            DefaultBlur,
+	Layout:          DefaultLayout,
 }
 
 /**

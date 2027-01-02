@@ -587,6 +587,7 @@ func buildSecretTitle(match privacy.SecretMatch) string {
 
 /**
  * buildImageTitle 生成图片卡片的简洁尺寸标题。
+ * 标题会入库并随资料库同步，固定使用中文，显示时由界面换成当前语言；改动格式须同步修改显示处的识别。
  */
 func buildImageTitle(w, h int) string {
 	if w > 0 && h > 0 {
@@ -597,6 +598,7 @@ func buildImageTitle(w, h int) string {
 
 /**
  * buildFileTitle 生成文件或文件夹卡片的精简名称标题。
+ * 标题会入库并随资料库同步，固定使用中文，显示时由界面换成当前语言；改动格式须同步修改显示处的识别。
  */
 func buildFileTitle(paths []string) string {
 	if len(paths) == 0 {

@@ -93,6 +93,23 @@ func (r *memoryClipRepo) UpdateTitle(_ context.Context, id int64, title string) 
 	return nil
 }
 
+func (r *memoryClipRepo) UpdateIfMatch(
+	_ context.Context, id int64, match func(domain.ClipItem) bool, edit func(*domain.ClipItem),
+) (*domain.ClipItem, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	it, ok := r.items[id]
+	if !ok || it.DeletedAt != nil {
+		return nil, domain.ErrNotFound
+	}
+	if !match(it) {
+		return nil, domain.ErrItemChanged
+	}
+	edit(&it)
+	r.items[id] = it
+	return &it, nil
+}
+
 func (r *memoryClipRepo) UpdateOCRText(_ context.Context, id int64, ocrText string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -276,6 +293,18 @@ func (r *memoryClipRepo) EmptyTrash(_ context.Context) (domain.CleanupResult, er
 		}
 	}
 	return res, nil
+}
+
+func (r *memoryClipRepo) CountTrash(_ context.Context) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var count int64
+	for _, it := range r.items {
+		if it.DeletedAt != nil {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *memoryClipRepo) PurgeExpiredSecrets(_ context.Context, now time.Time) (domain.CleanupResult, error) {

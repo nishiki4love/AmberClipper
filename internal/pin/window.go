@@ -31,6 +31,8 @@ type NativeWindow interface {
 	SetOpacity(v float64)
 	/** SetIgnoreMouseEvents 切换窗口鼠标事件穿透状态。 */
 	SetIgnoreMouseEvents(v bool)
+	/** SetInputRegion 限制窗口仅在给定局部矩形集合内接收鼠标事件，其余区域穿透到底层；传 nil 恢复全窗接收。 */
+	SetInputRegion(rects []mygo.Rectangle)
 	/** SetAlwaysOnTop 设置窗口置顶悬浮状态。 */
 	SetAlwaysOnTop(v bool)
 	/** SetVisibleOnAllWorkspaces 设置窗口是否跨全屏桌面空间显示。 */
@@ -97,14 +99,15 @@ func (a *mygoPinWindow) SetBounds(r domain.Rect) {
 	})
 }
 
-func (a *mygoPinWindow) SetOpacity(v float64)             { a.w.SetOpacity(v) }
-func (a *mygoPinWindow) SetIgnoreMouseEvents(v bool)      { a.w.SetIgnoreMouseEvents(v) }
-func (a *mygoPinWindow) SetAlwaysOnTop(v bool)            { a.w.SetAlwaysOnTop(v) }
-func (a *mygoPinWindow) SetVisibleOnAllWorkspaces(v bool) { a.w.SetVisibleOnAllWorkspaces(v) }
-func (a *mygoPinWindow) OnMove(fn func()) func()          { return a.w.OnMove(fn) }
-func (a *mygoPinWindow) Update(fn func())                 { a.w.Update(fn) }
-func (a *mygoPinWindow) Destroy()                         { a.w.Destroy() }
-func (a *mygoPinWindow) Raw() *mygo.Window                { return a.w }
+func (a *mygoPinWindow) SetOpacity(v float64)              { a.w.SetOpacity(v) }
+func (a *mygoPinWindow) SetIgnoreMouseEvents(v bool)       { a.w.SetIgnoreMouseEvents(v) }
+func (a *mygoPinWindow) SetInputRegion(r []mygo.Rectangle) { a.w.SetInputRegion(r) }
+func (a *mygoPinWindow) SetAlwaysOnTop(v bool)             { a.w.SetAlwaysOnTop(v) }
+func (a *mygoPinWindow) SetVisibleOnAllWorkspaces(v bool)  { a.w.SetVisibleOnAllWorkspaces(v) }
+func (a *mygoPinWindow) OnMove(fn func()) func()           { return a.w.OnMove(fn) }
+func (a *mygoPinWindow) Update(fn func())                  { a.w.Update(fn) }
+func (a *mygoPinWindow) Destroy()                          { a.w.Destroy() }
+func (a *mygoPinWindow) Raw() *mygo.Window                 { return a.w }
 
 func (a *mygoPinWindow) OnClose(fn func(quitting bool) bool) func() {
 	return a.w.OnClose(func(e *mygo.CloseEvent) {

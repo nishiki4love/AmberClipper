@@ -18,8 +18,10 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/clip"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/privacy"
+	"github.com/nishiki4love/AmberClipper/internal/textlab"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -42,7 +44,10 @@ func clipItemSame(a, b domain.ClipItem) bool {
 		a.CharCount != b.CharCount ||
 		a.OCRText != b.OCRText ||
 		a.IsPinned != b.IsPinned ||
-		a.IsSecret != b.IsSecret {
+		a.IsSecret != b.IsSecret ||
+		a.IsEncrypted != b.IsEncrypted ||
+		a.MediaEncrypted != b.MediaEncrypted ||
+		itemPinboardID(a) != itemPinboardID(b) {
 		return false
 	}
 	if (a.ExpiresAt == nil) != (b.ExpiresAt == nil) {
@@ -88,33 +93,73 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 		return idx >= 0 && idx == state.SelectedIndex.Get()
 	})
 
+	isMultiSelected := ui.NewMemo(func() bool {
+		return state.IsItemMultiSelectedReactive(itemID)
+	})
+
+	skipNextClick := false
+
 	ui.Column().
 		Label(func() string {
 			cur := itemMemo.Get()
-			return fmt.Sprintf("卡片-%d-%s", cur.ID, displayItemTitle(cur))
+			return locales.CardLabel(int(cur.ID), panelItemTitle(cur, state.ItemLockedReactive(cur)))
 		}).
 		OnClick(func() {
+			if skipNextClick {
+				skipNextClick = false
+				return
+			}
 			if idx := idxMemo.Peek(); idx >= 0 {
-				state.SelectedIndex.Set(idx)
+				state.HandleCardSelect(idx, false, false)
 			}
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks >= 2 {
-				if idx := idxMemo.Peek(); idx >= 0 {
-					state.SelectedIndex.Set(idx)
+			if ev.Kind == ui.PointerPress && ev.Button == 0 {
+				// 上一次按下若演变为拖拽就不会有点击事件，标记须在新的按下时复位，否则会吞掉下一次单击。
+				skipNextClick = false
+				if ev.Clicks >= 2 {
+					skipNextClick = true
+					if idx := idxMemo.Peek(); idx >= 0 {
+						state.HandleCardSelect(idx, false, false)
+					}
+					cur := itemMemo.Peek()
+					if cur.ContentType == domain.ContentTypeImage && state.Actions.OnOpenImageViewer != nil {
+						state.OpenImageViewerForItem(cur)
+						return
+					}
+					state.PasteSelected(ev.Mods&ui.Shift != 0)
+					return
 				}
-				state.PasteSelected(ev.Mods&ui.Shift != 0)
+				if ev.Mods&ui.Cmd != 0 || ev.Mods&ui.Shift != 0 {
+					skipNextClick = true
+					if idx := idxMemo.Peek(); idx >= 0 {
+						state.HandleCardSelect(idx, ev.Mods&ui.Cmd != 0, ev.Mods&ui.Shift != 0)
+					}
+				}
 			}
 		}).
+		ContextMenu(func(m *ui.Menu) {
+			buildCardMenu(state, m, itemMemo.Peek())
+		}).
+		// 拖到胶囊条分组标签归类。起拖距离略大于默认值，轻微手抖仍算单击。
+		DragFrom(func() any {
+			return clipDragPayload{items: state.itemsForAction(itemMemo.Peek())}
+		}).
+		DragStartDistance(6).
+		DragLook(s.Opacity(0.55)).
 		Style(
 			s.Dynamic(func() s.Attr {
 				t := state.Theme.Get()
 				mode := state.LayoutMode.Get()
 				selected := isSelected.Get()
+				multi := isMultiSelected.Get()
 
 				bg := t.CardDefault.ToStyleColor()
 				hoverBg := t.CardHover.ToStyleColor()
-				if selected {
+				if multi {
+					bg = t.MultiSelectBg.Over(t.CardDefault).ToStyleColor()
+					hoverBg = bg
+				} else if selected {
 					bg = t.FocusedCardBg.ToStyleColor()
 					hoverBg = t.FocusedCardBg.ToStyleColor()
 				}
@@ -154,8 +199,8 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 			}),
 		).
 		Children(func() {
-			// 第一段：顶部元信息行（等宽“序号 · 来源应用” + 右侧语义单状态词）。
-			cardMetaHeader(state, itemMemo, idxMemo, isSelected)
+			// 第一段：顶部元信息行（等宽“序号 · 来源应用” + 多选圆点与右侧语义单状态词）。
+			cardMetaHeader(state, itemMemo, idxMemo, isSelected, isMultiSelected)
 
 			// 第二段：中部无边框内容呈现块（开启安全模糊时统一遮挡）。
 			ui.Show(state.SafeBlurEnabled, func() {
@@ -174,7 +219,7 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
  * 左侧采用等宽字体展示“序号 · 来源应用”，聚焦卡片着 AccentText 加粗，非聚焦卡片着 TextSecondary；
  * 右侧按语义单状态词着色（6.8:1 绿色、82s 销毁 红色、纯净链接 主题焦点色、其余次级灰）。
  */
-func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMemo *ui.Memo[int], isSelected *ui.Memo[bool]) {
+func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMemo *ui.Memo[int], isSelected *ui.Memo[bool], isMultiSelected *ui.Memo[bool]) {
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
@@ -183,39 +228,59 @@ func cardMetaHeader(state *PanelState, itemMemo *ui.Memo[domain.ClipItem], idxMe
 			s.Gap(8),
 		).
 		Children(func() {
-			ui.Text(func() string {
-				cur := itemMemo.Get()
-				num := idxMemo.Get() + 1
-				if num <= 0 {
-					num = 1
-				}
-				base := fmt.Sprintf("%d%s%s", num, theme.MetaSeparator, displaySourceName(cur))
-				if cur.IsPinned {
-					return base + theme.MetaSeparator + "已置顶"
-				}
-				return base
-			}).Style(
-				monoFontAttr(),
-				s.FontSize(11),
-				s.FontWeight(func() s.Weight {
-					if isSelected.Get() {
-						return s.Semibold
-					}
-					return s.Regular
-				}),
-				s.SingleLine(true),
-				s.Ellipsis("…"),
-				s.TextColor(func() s.Color {
-					t := state.Theme.Get()
-					if isSelected.Get() {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
-			)
+			ui.Row().
+				Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.Overflow(s.Clip)).
+				Children(func() {
+					ui.Show(func() bool {
+						return isMultiSelected.Get()
+					}, func() {
+						ui.Box().
+							Label(locales.CardSelectedLabel).
+							Style(
+								s.Width(7),
+								s.Height(7),
+								s.Radius(4),
+								s.Shrink(0),
+								s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentSwatch })),
+							)
+					})
+					ui.Text(func() string {
+						cur := itemMemo.Get()
+						num := idxMemo.Get() + 1
+						if num <= 0 {
+							num = 1
+						}
+						if cur.IsPinned {
+							return locales.CardHeaderPinned(num, displaySourceName(cur))
+						}
+						return fmt.Sprintf("%d%s%s", num, theme.MetaSeparator, displaySourceName(cur))
+					}).Style(
+						monoFontAttr(),
+						s.FontSize(11),
+						s.FontWeight(func() s.Weight {
+							if isSelected.Get() || isMultiSelected.Get() {
+								return s.Semibold
+							}
+							return s.Regular
+						}),
+						s.SingleLine(true),
+						s.Ellipsis("…"),
+						s.TextColor(func() s.Color {
+							t := state.Theme.Get()
+							if isSelected.Get() || isMultiSelected.Get() {
+								return t.AccentText.ToStyleColor()
+							}
+							return t.TextSecondary.ToStyleColor()
+						}),
+					)
+				})
 
 			ui.Text(func() string {
-				text, _ := computeCardStatus(state, itemMemo.Get())
+				cur := itemMemo.Get()
+				if state.ItemLockedReactive(cur) {
+					return locales.CardLocked()
+				}
+				text, _ := computeCardStatus(state, cur)
 				return text
 			}).Style(
 				sansFontAttr(),
@@ -254,31 +319,31 @@ func computeCardStatus(state *PanelState, item domain.ClipItem) (string, string)
 	switch item.ContentType {
 	case domain.ContentTypeImage:
 		if strings.TrimSpace(item.OCRText) != "" {
-			return "已 OCR", "muted"
+			return locales.CardHasOCR(), "muted"
 		}
 		if item.ImageWidth > 0 && item.ImageHeight > 0 {
 			return fmt.Sprintf("%d×%d", item.ImageWidth, item.ImageHeight), "muted"
 		}
-		return "图片", "muted"
+		return locales.CardImage(), "muted"
 
 	case domain.ContentTypeColor:
 		if analysis, err := clip.InspectColor(item.ContentText); err == nil {
 			return analysis.Contrast.FormattedBestRatio, "success"
 		}
-		return "色值", "muted"
+		return locales.CardColor(), "muted"
 
 	case domain.ContentTypeCode:
-		return fmt.Sprintf("%d 行", countTextLines(item.ContentText)), "muted"
+		return locales.CardLines(countTextLines(item.ContentText)), "muted"
 
 	case domain.ContentTypeLink:
-		return "纯净链接", "accent"
+		return locales.CardCleanLink(), "accent"
 
 	case domain.ContentTypeSecret:
 		now := state.Now.Get()
 		if cd := privacy.FormatCountdown(item.ExpiresAt, now); cd != "" {
 			return cd, "danger"
 		}
-		return "加密暂存", "danger"
+		return locales.CardSecretStored(), "danger"
 
 	case domain.ContentTypeFile, domain.ContentTypeFolder:
 		if item.ByteSize > 0 {
@@ -287,10 +352,10 @@ func computeCardStatus(state *PanelState, item domain.ClipItem) (string, string)
 		return item.ContentType.Label(), "muted"
 
 	case domain.ContentTypeTemplate:
-		return "动态模板", "muted"
+		return locales.CardTemplate(), "muted"
 
 	default:
-		return fmt.Sprintf("%d 字符", effectiveCharCount(item)), "muted"
+		return locales.CardCharacters(effectiveCharCount(item)), "muted"
 	}
 }
 
@@ -310,14 +375,14 @@ func cardSafeBlurBlock(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text("安全模糊保护中").Style(
+			ui.Text(locales.CardBlurred).Style(
 				sansFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 			)
 			ui.Text(func() string {
-				return fmt.Sprintf("%s%s内容细节已遮挡", itemMemo.Get().ContentType.Label(), theme.MetaSeparator)
+				return locales.CardBlurredDetail(itemMemo.Get().ContentType.Label())
 			}).Style(
 				sansFontAttr(),
 				s.FontSize(11),
@@ -330,10 +395,19 @@ func cardSafeBlurBlock(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
  * cardContentBody 按 6 类核心内容卡片规范分发渲染中部无边框内容呈现块。
  */
 func cardContentBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
-	ui.DynamicOn(func() domain.ContentType {
-		return itemMemo.Get().ContentType
-	}, func(ct domain.ContentType) {
-		switch ct {
+	type bodyKey struct {
+		ct     domain.ContentType
+		locked bool
+	}
+	ui.DynamicOn(func() bodyKey {
+		cur := itemMemo.Get()
+		return bodyKey{ct: cur.ContentType, locked: state.ItemLockedReactive(cur)}
+	}, func(key bodyKey) {
+		if key.locked {
+			lockedItemBlock(state)
+			return
+		}
+		switch key.ct {
 		case domain.ContentTypeImage:
 			imageCardBody(state, itemMemo)
 		case domain.ContentTypeColor:
@@ -355,15 +429,39 @@ func cardContentBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 }
 
 /**
+ * lockedItemBlock 渲染加密条目不可读时的统一占位块，供卡片与速览共用。
+ */
+func lockedItemBlock(state *PanelState) {
+	ui.Column().
+		Style(
+			s.Width(s.Fill),
+			s.Grow(1),
+			s.MinHeight(92),
+			s.Radius(12),
+			s.Padding(12),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Gap(6),
+			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
+		).
+		Children(func() {
+			renderSVGIcon(IconLock, 18, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary }))
+			ui.Text(locales.PanelItemLocked).Style(
+				sansFontAttr(),
+				s.FontSize(12),
+				s.FontWeight(s.Medium),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+			)
+		})
+}
+
+/**
  * imageCardBody 渲染本机截图/图片卡片中部柔和微缩容器。
  * 优先通过异步缩略图缓存加载 MediaThumbPath（回退原图）展示真实圆角缩略图；
  * 无图路径或磁盘文件不可用时呈现精致极简线框微缩 UI 预览与主题色标尺线。
  */
 func imageCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
-	thumbBmp := useAsyncThumbnail(func() string {
-		cur := itemMemo.Get()
-		return resolvePreferredThumbPath(cur.MediaThumbPath, cur.MediaOriginalPath)
-	}, cardThumbnailMaxSide)
+	thumbBmp := useItemThumbnail(state, itemMemo.Get, encryptedRoleThumb, cardThumbnailMaxSide)
 
 	ui.Box().
 		Style(
@@ -459,10 +557,13 @@ func imageWireframePlaceholder(state *PanelState, itemMemo *ui.Memo[domain.ClipI
 					)
 					ui.Text(func() string {
 						cur := itemMemo.Get()
+						if cur.IsEncrypted {
+							return locales.CardPrivateImage()
+						}
 						if cur.MediaOriginalPath != "" {
 							return filepath.Base(cur.MediaOriginalPath)
 						}
-						return "界面预览"
+						return locales.CardImagePreview()
 					}).Style(
 						sansFontAttr(),
 						s.FontSize(9.5),
@@ -488,7 +589,7 @@ func imageWireframePlaceholder(state *PanelState, itemMemo *ui.Memo[domain.ClipI
 						if ocr := firstNonEmptyLine(itemMemo.Get().OCRText); ocr != "" {
 							return truncateRunes(ocr, 28)
 						}
-						return "屏幕截图"
+						return locales.CardScreenshot()
 					}).Style(
 						sansFontAttr(),
 						s.FontSize(9),
@@ -507,7 +608,7 @@ func imageWireframePlaceholder(state *PanelState, itemMemo *ui.Memo[domain.ClipI
 						if cur.ImageWidth > 0 && cur.ImageHeight > 0 {
 							return fmt.Sprintf("%d × %d px", cur.ImageWidth, cur.ImageHeight)
 						}
-						return "间距 24px"
+						return locales.CardSpacingSample()
 					}).Style(
 						monoFontAttr(),
 						s.FontSize(9.5),
@@ -742,12 +843,15 @@ func codeCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 					}
 					return highlightCodeSpans(itemMemo.Get().ContentText, t, maxLines, 42)
 				})
-			}).Style(
-				s.Width(s.Fill),
-				monoFontAttr(),
-				s.FontSize(10.5),
-				s.LineHeight(1.48),
-			)
+			}).
+				// 富文本自带指针处理，会截住从正文起手的拖拽，这里让给卡片本身。
+				PassThrough(true).
+				Style(
+					s.Width(s.Fill),
+					monoFontAttr(),
+					s.FontSize(10.5),
+					s.LineHeight(1.48),
+				)
 		})
 }
 
@@ -769,7 +873,7 @@ func linkCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Text(func() string {
 				domainName := clip.URLDomain(itemMemo.Get().ContentText)
 				if domainName == "" {
-					return "网页链接"
+					return locales.CardWebLink()
 				}
 				return domainName
 			}).Style(
@@ -819,9 +923,9 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 		Children(func() {
 			ui.Text(func() string {
 				if state.IsSecretRevealedReactive(itemID) {
-					return "敏感凭证临时明文"
+					return locales.CardSecretVisible()
 				}
-				return "敏感凭证已遮挡"
+				return locales.CardSecretHidden()
 			}).Style(
 				sansFontAttr(),
 				s.FontSize(11),
@@ -851,7 +955,7 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Start)).
 				Children(func() {
 					ui.ButtonBase().
-						Label(fmt.Sprintf("临时显示-%d", itemID)).
+						Label(func() string { return locales.CardRevealLabel(int(itemID)) }).
 						OnClick(func() {
 							state.ToggleSecretReveal(itemID)
 						}).
@@ -864,9 +968,9 @@ func secretCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 						Children(func() {
 							ui.Text(func() string {
 								if state.IsSecretRevealedReactive(itemID) {
-									return "隐藏明文"
+									return locales.CardHideSecret()
 								}
-								return "临时显示"
+								return locales.CardRevealSecret()
 							}).Style(
 								sansFontAttr(),
 								s.FontSize(11),
@@ -927,7 +1031,7 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Text(func() string {
 				paths := splitItemPaths(itemMemo.Get().ContentText)
 				if len(paths) == 0 {
-					return "本地路径"
+					return locales.CardLocalPath()
 				}
 				return shortenDisplayPath(filepath.Dir(paths[0]))
 			}).Style(
@@ -942,7 +1046,7 @@ func fileCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 				return len(splitItemPaths(itemMemo.Get().ContentText)) > 1
 			}, func() {
 				ui.Text(func() string {
-					return fmt.Sprintf("共 %d 个项目", len(splitItemPaths(itemMemo.Get().ContentText)))
+					return locales.CardPathCount(len(splitItemPaths(itemMemo.Get().ContentText)))
 				}).Style(
 					sansFontAttr(),
 					s.FontSize(10.5),
@@ -976,12 +1080,15 @@ func templateCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 					t := state.Theme.Get()
 					return highlightTemplateSpans(itemMemo.Get().ContentText, t, 4, 42)
 				})
-			}).Style(
-				s.Width(s.Fill),
-				sansFontAttr(),
-				s.FontSize(11.5),
-				s.LineHeight(1.5),
-			)
+			}).
+				// 富文本自带指针处理，会截住从正文起手的拖拽，这里让给卡片本身。
+				PassThrough(true).
+				Style(
+					s.Width(s.Fill),
+					sansFontAttr(),
+					s.FontSize(11.5),
+					s.LineHeight(1.5),
+				)
 		})
 }
 
@@ -1025,9 +1132,9 @@ func cardFooterSection(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Text(func() string {
 				cur := itemMemo.Get()
 				if state.SafeBlurEnabled.Get() {
-					return cur.ContentType.Label() + theme.MetaSeparator + "已遮挡"
+					return locales.CardBlurredTitle(cur.ContentType.Label())
 				}
-				return displayItemTitle(cur)
+				return panelItemTitle(cur, state.ItemLockedReactive(cur))
 			}).Style(
 				sansFontAttr(),
 				s.FontSize(13),
@@ -1050,37 +1157,34 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true)).
 		Children(func() {
-			ui.DynamicOn(func() domain.ContentType {
-				return itemMemo.Get().ContentType
-			}, func(ct domain.ContentType) {
-				switch ct {
+			type footerKey struct {
+				ct                domain.ContentType
+				encrypted, locked bool
+			}
+			ui.DynamicOn(func() footerKey {
+				cur := itemMemo.Get()
+				return footerKey{ct: cur.ContentType, encrypted: cur.IsEncrypted, locked: state.ItemLockedReactive(cur)}
+			}, func(key footerKey) {
+				if key.locked || (key.encrypted && key.ct == domain.ContentTypeImage) {
+					// 锁定条目没有可执行动作；私密图片的标注、贴图与提字都会把明文写到分组之外。
+					hint := locales.CardPrivateImageHint
+					if key.locked {
+						hint = locales.CardUnlockHint
+					}
+					ui.Text(hint).Style(
+						sansFontAttr(),
+						s.FontSize(11),
+						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+					)
+					return
+				}
+				switch key.ct {
 				case domain.ContentTypeImage:
-					cardInlineLink(state, "标注", true, func() {
-						cur := itemMemo.Peek()
-						if state.Actions.OnTriggerAnnotate != nil {
-							state.Actions.OnTriggerAnnotate(cur)
-						} else {
-							state.ShowToast("标注功能将于截图画布阶段启用")
-						}
-					})
+					cardInlineLink(state, locales.CardAnnotate, true, func() { state.AnnotateItem(itemMemo.Peek()) })
 					accentMetaDot(state)
-					cardInlineLink(state, "贴图", true, func() {
-						cur := itemMemo.Peek()
-						if state.Actions.OnTriggerPinToScreen != nil {
-							state.Actions.OnTriggerPinToScreen(cur)
-						} else {
-							state.ShowToast("贴图功能将于贴图引擎阶段启用")
-						}
-					})
+					cardInlineLink(state, locales.CardPin, true, func() { state.PinItemToScreen(itemMemo.Peek()) })
 					accentMetaDot(state)
-					cardInlineLink(state, "提字", true, func() {
-						cur := itemMemo.Peek()
-						if state.Actions.OnTriggerOCR != nil {
-							state.Actions.OnTriggerOCR(cur)
-						} else {
-							state.ShowToast("离线 OCR 提字")
-						}
-					})
+					cardInlineLink(state, locales.CardExtractText, true, func() { state.RecognizeItemText(itemMemo.Peek()) })
 
 				case domain.ContentTypeColor:
 					ui.Text("HEX"+theme.MetaSeparator+"RGB"+theme.MetaSeparator+"OKLCH").Style(
@@ -1094,51 +1198,53 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 						cur := itemMemo.Get()
 						lang, ok := clip.DetectCodeLanguage(cur.ContentText)
 						if !ok || lang == "" {
-							lang = "代码"
+							lang = locales.CardCode()
 						}
-						return fmt.Sprintf("%s%s%d 字符", lang, theme.MetaSeparator, effectiveCharCount(cur))
+						return locales.CardCodeSummary(lang, effectiveCharCount(cur))
 					}).Style(
 						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
+					cardZeroWidthCleanAction(state, itemMemo)
 
 				case domain.ContentTypeLink:
 					ui.Text(func() string {
 						_, removed, err := clip.CleanURL(itemMemo.Get().ContentText)
 						if err == nil && removed > 0 {
-							return fmt.Sprintf("已过滤 %d 个追踪参数", removed)
+							return locales.CardTrackersRemoved(removed)
 						}
-						return "已验证纯净链接"
+						return locales.CardLinkVerified()
 					}).Style(
 						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
+					cardZeroWidthCleanAction(state, itemMemo)
 
 				case domain.ContentTypeSecret:
-					ui.Text("仅加密内存暂存").Style(
+					ui.Text(locales.CardMemoryOnly).Style(
 						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
 
 				case domain.ContentTypeFile, domain.ContentTypeFolder:
-					cardInlineLink(state, "复制路径", true, func() {
+					cardInlineLink(state, locales.CardCopyPath, true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnCopyPath != nil {
 							state.Actions.OnCopyPath(cur)
 						} else {
-							state.ShowToast("已复制绝对路径")
+							state.ShowToast(locales.CardPathCopied())
 						}
 					})
 					accentMetaDot(state)
-					cardInlineLink(state, "在访达中显示", true, func() {
+					cardInlineLink(state, locales.CommonShowInFinder, true, func() {
 						cur := itemMemo.Peek()
 						if state.Actions.OnRevealInFinder != nil {
 							state.Actions.OnRevealInFinder(cur)
 						} else {
-							state.ShowToast("已在访达中显示")
+							state.ShowToast(locales.CardShownInFinder())
 						}
 					})
 					ui.Show(func() bool {
@@ -1150,34 +1256,54 @@ func cardFooterActions(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 							Style(s.Align(s.Center)).
 							Children(func() {
 								accentMetaDot(state)
-								cardInlineLink(state, "转为图片本体粘贴", true, func() {
+								cardInlineLink(state, locales.CardPasteAsImage, true, func() {
 									cur := itemMemo.Peek()
 									if state.Actions.OnPasteImageFile != nil {
 										state.Actions.OnPasteImageFile(cur)
 									} else {
-										state.ShowToast("已转为图片本体粘贴")
+										state.ShowToast(locales.CardPastedAsImage())
 									}
 								})
 							})
 					})
 
 				case domain.ContentTypeTemplate:
-					cardInlineLink(state, "插入并替换变量", true, func() {
+					cardInlineLink(state, locales.CardFillTemplate, true, func() {
 						cur := itemMemo.Peek()
-						state.pasteItem(cur, false)
+						state.OpenTemplateModalForItem(cur, textlab.TemplateEvalContext{})
 					})
+					cardZeroWidthCleanAction(state, itemMemo)
 
 				default:
 					ui.Text(func() string {
-						return fmt.Sprintf("%d 字符%s空格速览", effectiveCharCount(itemMemo.Get()), theme.MetaSeparator)
+						return locales.CardTextSummary(effectiveCharCount(itemMemo.Get()))
 					}).Style(
 						sansFontAttr(),
 						s.FontSize(11),
 						s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 					)
+					cardZeroWidthCleanAction(state, itemMemo)
 				}
 			})
 		})
+}
+
+/**
+ * cardZeroWidthCleanAction 在卡片正文检测到隐形零宽字符时，于底部动作行按需呈现焦点色「清除零宽」轻按钮。
+ */
+func cardZeroWidthCleanAction(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
+	ui.Show(func() bool {
+		return CountZeroWidthChars(itemMemo.Get().ContentText) > 0
+	}, func() {
+		ui.Row().
+			Style(s.Align(s.Center)).
+			Children(func() {
+				accentMetaDot(state)
+				cardInlineLink(state, locales.CardStripZeroWidth, true, func() {
+					state.StripZeroWidthForItem(itemMemo.Peek())
+				})
+			})
+	})
 }
 
 /**
@@ -1194,11 +1320,11 @@ func accentMetaDot(state *PanelState) {
 /**
  * cardInlineLink 渲染卡片底部的无边框单行轻文字动作按钮。
  * @param state 主面板状态模型。
- * @param text 按钮文案。
+ * @param text 按钮文案，传入函数时随界面语言更新。
  * @param accent 为 true 时着色为 AccentText，否则着 TextSecondary。
  * @param onClick 点击回调。
  */
-func cardInlineLink(state *PanelState, text string, accent bool, onClick func()) {
+func cardInlineLink[V ui.StringValue](state *PanelState, text V, accent bool, onClick func()) {
 	ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
