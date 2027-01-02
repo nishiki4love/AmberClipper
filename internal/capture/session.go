@@ -130,20 +130,26 @@ func DecodeCapturedFrame(captured maccapture.CapturedDisplay) (*image.NRGBA, err
  * Session 封装单次交互式截图的完整状态机、冻结帧、窗口吸附、选区编辑、放大镜采样与矢量标注画布。
  */
 type Session struct {
-	mu            sync.RWMutex
-	phase         SessionPhase
-	display       maccapture.DisplayInfo
-	frame         *image.NRGBA
-	windows       []maccapture.WindowInfo
-	hoveredWindow *maccapture.WindowInfo
-	selection     domain.Rect
-	hasSelection  bool
-	dragAnchorX   float64
-	dragAnchorY   float64
-	colorFormat   ColorFormat
-	canvas        *AnnotationCanvas
-	committer     ColorCommitter
-	capturedAt    time.Time
+	mu                   sync.RWMutex
+	phase                SessionPhase
+	display              maccapture.DisplayInfo
+	frame                *image.NRGBA
+	windows              []maccapture.WindowInfo
+	hoveredWindow        *maccapture.WindowInfo
+	selection            domain.Rect
+	hasSelection         bool
+	dragAnchorX          float64
+	dragAnchorY          float64
+	colorFormat          ColorFormat
+	windowMode           domain.WindowCaptureMode
+	windowShadowFrame    *image.NRGBA
+	windowShadowWindowID uint32
+	beautify             domain.BeautifySettings
+	sourceApp            string
+	sourceBundleID       string
+	canvas               *AnnotationCanvas
+	committer            ColorCommitter
+	capturedAt           time.Time
 	/** awaitingFrame 表示遮罩已先行弹出，冻结帧仍在抓取途中。 */
 	awaitingFrame bool
 }
@@ -163,6 +169,8 @@ func NewSession(display maccapture.DisplayInfo, frame *image.NRGBA, windows []ma
 		frame:       frame,
 		windows:     slices.Clone(windows),
 		colorFormat: ColorFormatHEX,
+		windowMode:  domain.WindowCaptureModeRect,
+		beautify:    domain.DefaultBeautifySettings(),
 		canvas:      NewAnnotationCanvas(),
 		committer:   committer,
 		capturedAt:  time.Now(),
@@ -305,6 +313,136 @@ func (s *Session) ToggleColorFormat() ColorFormat {
 }
 
 /**
+ * WindowMode 返回当前窗口吸附捕获模式（矩形裁切或窗口透明阴影）。
+ * @returns 当前 domain.WindowCaptureMode。
+ */
+func (s *Session) WindowMode() domain.WindowCaptureMode {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.windowMode
+}
+
+/**
+ * SetWindowMode 设置当前窗口捕获模式；传入非合法枚举时安全回退为矩形裁切。
+ * @param mode 目标窗口捕获模式。
+ */
+func (s *Session) SetWindowMode(mode domain.WindowCaptureMode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !mode.Valid() {
+		mode = domain.WindowCaptureModeRect
+	}
+	s.windowMode = mode
+	if mode != domain.WindowCaptureModeWindowShadow {
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	}
+}
+
+/**
+ * ToggleWindowShadowMode 在窗口吸附悬停态下按空格切换「矩形裁切」与「窗口透明阴影」模式。
+ * 仅当处于 PhaseHover 且当前存在悬停吸附窗口时允许切换；其他状态下保持原模式并返回 false。
+ * @returns 切换后的最新窗口捕获模式以及是否实际发生切换。
+ */
+func (s *Session) ToggleWindowShadowMode() (domain.WindowCaptureMode, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase != PhaseHover || s.hoveredWindow == nil {
+		return s.windowMode, false
+	}
+	if s.windowMode == domain.WindowCaptureModeWindowShadow {
+		s.windowMode = domain.WindowCaptureModeRect
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	} else {
+		s.windowMode = domain.WindowCaptureModeWindowShadow
+	}
+	return s.windowMode, true
+}
+
+/**
+ * SetWindowShadowCapture 绑定通过 CaptureWindowImage 捕获到的独立窗口透明阴影底图。
+ * @param windowID 目标窗口 ID。
+ * @param img 带原生透明圆角与阴影 Alpha 通道的窗口图像。
+ */
+func (s *Session) SetWindowShadowCapture(windowID uint32, img *image.NRGBA) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if img == nil || img.Bounds().Empty() {
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+		s.windowMode = domain.WindowCaptureModeRect
+		return
+	}
+	s.windowShadowFrame = ImageToNRGBA(img)
+	s.windowShadowWindowID = windowID
+	s.windowMode = domain.WindowCaptureModeWindowShadow
+}
+
+/**
+ * HasWindowShadowCapture 判断当前会话是否已加载独立的透明阴影窗口底图。
+ * @returns 已加载且处于窗口透明阴影模式时返回 true。
+ */
+func (s *Session) HasWindowShadowCapture() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.windowMode == domain.WindowCaptureModeWindowShadow && s.windowShadowFrame != nil
+}
+
+/**
+ * ClearWindowShadowCapture 清除独立窗口阴影底图并回退至标准矩形裁切模式。
+ */
+func (s *Session) ClearWindowShadowCapture() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.windowShadowFrame = nil
+	s.windowShadowWindowID = 0
+	s.windowMode = domain.WindowCaptureModeRect
+}
+
+/**
+ * BeautifySettings 返回当前会话生效的本地截图美化配置。
+ * @returns 当前 domain.BeautifySettings。
+ */
+func (s *Session) BeautifySettings() domain.BeautifySettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.beautify
+}
+
+/**
+ * SetBeautifySettings 更新当前会话的本地截图美化配置（自动执行 Normalize）。
+ * @param cfg 新的美化配置。
+ */
+func (s *Session) SetBeautifySettings(cfg domain.BeautifySettings) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beautify = cfg.Normalize()
+}
+
+/**
+ * SourceAppInfo 返回截图冻结瞬间采样到的原前台应用展示名与 Bundle ID。
+ * @returns (sourceApp, sourceBundleID)。
+ */
+func (s *Session) SourceAppInfo() (string, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sourceApp, s.sourceBundleID
+}
+
+/**
+ * SetSourceAppInfo 设置截图关联的原前台应用信息，供统一资料库保留来源上下文。
+ * @param name 原前台应用本地化名称。
+ * @param bundleID 原前台应用 Bundle ID。
+ */
+func (s *Session) SetSourceAppInfo(name, bundleID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sourceApp = name
+	s.sourceBundleID = bundleID
+}
+
+/**
  * HoverAt 在悬停阶段更新光标位置并执行可见窗口 Z-Order 吸附命中检测。
  * @param logicalX 光标全局逻辑水平坐标。
  * @param logicalY 光标全局逻辑垂直坐标。
@@ -369,6 +507,12 @@ func (s *Session) UpdateDrag(logicalX, logicalY float64) domain.Rect {
 	sel = ClampRectToBounds(sel, b)
 	s.selection = sel
 	s.hasSelection = sel.Width >= MinSelectionSize && sel.Height >= MinSelectionSize
+	if s.hasSelection {
+		// 自由拖拽框选出自定义区域后自动退出窗口阴影态，切回矩形裁切。
+		s.windowMode = domain.WindowCaptureModeRect
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	}
 	return sel
 }
 
@@ -439,7 +583,14 @@ func (s *Session) ResizeSelection(handle SelectionHandle, dx, dy float64) domain
 		return s.selection
 	}
 	b := ScreenRectToDomainRect(s.display.LogicalBounds)
-	s.selection = ResizeSelection(s.selection, b, handle, dx, dy)
+	next := ResizeSelection(s.selection, b, handle, dx, dy)
+	if next != s.selection {
+		// 人工调整选区尺寸后平滑回退为矩形裁切模式。
+		s.windowMode = domain.WindowCaptureModeRect
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	}
+	s.selection = next
 	return s.selection
 }
 
@@ -456,7 +607,13 @@ func (s *Session) NudgeSelection(dx, dy float64) domain.Rect {
 		return s.selection
 	}
 	b := ScreenRectToDomainRect(s.display.LogicalBounds)
-	s.selection = NudgeSelection(s.selection, b, dx, dy)
+	next := NudgeSelection(s.selection, b, dx, dy)
+	if next != s.selection {
+		s.windowMode = domain.WindowCaptureModeRect
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	}
+	s.selection = next
 	return s.selection
 }
 
@@ -474,21 +631,14 @@ func (s *Session) NudgeSelectionPhysical(dxPx, dyPx int) domain.Rect {
 	}
 	scaleX, _ := DisplayScale(s.display)
 	b := ScreenRectToDomainRect(s.display.LogicalBounds)
-	s.selection = NudgeSelectionPhysical(s.selection, b, scaleX, dxPx, dyPx)
+	next := NudgeSelectionPhysical(s.selection, b, scaleX, dxPx, dyPx)
+	if next != s.selection {
+		s.windowMode = domain.WindowCaptureModeRect
+		s.windowShadowFrame = nil
+		s.windowShadowWindowID = 0
+	}
+	s.selection = next
 	return s.selection
-}
-
-/**
- * ToolbarRect 计算当前选区对应的悬浮标注工具栏避让坐标。
- * @param barW 工具栏宽度（pt）。
- * @param barH 工具栏高度（pt）。
- * @param gap 工具栏与选区外缘间距（pt）。
- * @returns 计算得到的工具栏全局逻辑矩形。
- */
-func (s *Session) ToolbarRect(barW, barH, gap float64) domain.Rect {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return ComputeToolbarRect(ScreenRectToDomainRect(s.display.LogicalBounds), s.selection, barW, barH, gap)
 }
 
 /**
@@ -553,6 +703,17 @@ func (s *Session) SampleMagnifier(logicalX, logicalY float64, gridRadius int) Ma
 }
 
 /**
+ * withSourceContext 把截图开始时的前台应用附加到取色调用，供入库时记录产生色值的应用。
+ */
+func (s *Session) withSourceContext(ctx context.Context) context.Context {
+	app, bundleID := s.SourceAppInfo()
+	if ctx == nil || (app == "" && bundleID == "") || domain.IsSelfApp(app, bundleID) {
+		return ctx
+	}
+	return context.WithValue(ctx, contextKey{}, sourceContext{app: app, bundleID: bundleID})
+}
+
+/**
  * PickColorAt 读取光标处像素色值，调用注入的 ColorCommitter 写入剪贴板（含防回环）并存入标准色值卡片，
  * 提交成功后立即关闭当前截图会话（对应放大镜按 Q 取色退出）。
  * @param ctx 上下文对象。
@@ -574,7 +735,7 @@ func (s *Session) PickColorAt(ctx context.Context, logicalX, logicalY float64) (
 	}
 
 	sample := s.SampleMagnifier(logicalX, logicalY, 0)
-	item, err := committer.CommitPickedColor(ctx, sample.Formatted)
+	item, err := committer.CommitPickedColor(s.withSourceContext(ctx), sample.Formatted)
 	if err != nil {
 		return domain.ClipItem{}, err
 	}
@@ -604,7 +765,7 @@ func (s *Session) EyedropperAt(ctx context.Context, logicalX, logicalY float64) 
 	}
 
 	sample := s.SampleMagnifier(logicalX, logicalY, 0)
-	item, err := committer.CommitPickedColor(ctx, sample.Formatted)
+	item, err := committer.CommitPickedColor(s.withSourceContext(ctx), sample.Formatted)
 	if err != nil {
 		return domain.ClipItem{}, sample, err
 	}
@@ -612,7 +773,42 @@ func (s *Session) EyedropperAt(ctx context.Context, logicalX, logicalY float64) 
 }
 
 /**
- * CompositeSelection 将当前选区冻结帧与画布全部矢量标注离线合成为最终输出图像。
+ * SelectionBaseImage 返回当前选区未叠加标注的干净基础图像与显示器缩放倍率，
+ * 供本地一键敏感打码等需要扫描原始像素的场景直接复用。
+ * @returns 干净选区 *image.NRGBA、缩放倍率与可能的错误。
+ */
+func (s *Session) SelectionBaseImage() (*image.NRGBA, float64, error) {
+	s.mu.RLock()
+	if s.phase == PhaseClosed {
+		s.mu.RUnlock()
+		return nil, 0, ErrSessionClosed
+	}
+	if !s.hasSelection && s.windowShadowFrame == nil {
+		s.mu.RUnlock()
+		return nil, 0, ErrNoSelection
+	}
+	frame := s.frame
+	shadowFrame := s.windowShadowFrame
+	windowMode := s.windowMode
+	display := s.display
+	sel := s.selection
+	s.mu.RUnlock()
+
+	scaleX, _ := DisplayScale(display)
+	if windowMode == domain.WindowCaptureModeWindowShadow && shadowFrame != nil {
+		return ImageToNRGBA(shadowFrame), scaleX, nil
+	}
+	cropPx := LogicalRectToPixelCrop(display, sel)
+	base, err := CompositeImage(frame, cropPx, nil, scaleX, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	return base, scaleX, nil
+}
+
+/**
+ * CompositeSelection 将当前选区冻结帧（或独立透明阴影窗口底图）与画布全部矢量标注离线合成，
+ * 并在启用本地美化时自动套用预设渐变/纯色留白、微圆角与自然投影后处理。
  * @param rasterizer 可选外部文本光栅化器（为空时使用纯 Go 内置点阵字体）。
  * @returns 合成后的 *image.NRGBA 图像及可能的错误。
  */
@@ -622,26 +818,46 @@ func (s *Session) CompositeSelection(rasterizer TextRasterizer) (*image.NRGBA, e
 		s.mu.RUnlock()
 		return nil, ErrSessionClosed
 	}
-	if !s.hasSelection {
+	if !s.hasSelection && s.windowShadowFrame == nil {
 		s.mu.RUnlock()
 		return nil, ErrNoSelection
 	}
 	frame := s.frame
+	shadowFrame := s.windowShadowFrame
+	windowMode := s.windowMode
+	beautifyCfg := s.beautify
 	display := s.display
 	sel := s.selection
 	anns := s.canvas.Annotations()
 	s.mu.RUnlock()
 
-	cropPx := LogicalRectToPixelCrop(display, sel)
 	scaleX, _ := DisplayScale(display)
-	return CompositeImage(frame, cropPx, anns, scaleX, rasterizer)
+	var (
+		out *image.NRGBA
+		err error
+	)
+	if windowMode == domain.WindowCaptureModeWindowShadow && shadowFrame != nil {
+		out, err = CompositeImage(shadowFrame, shadowFrame.Bounds(), anns, scaleX, rasterizer)
+	} else {
+		cropPx := LogicalRectToPixelCrop(display, sel)
+		out, err = CompositeImage(frame, cropPx, anns, scaleX, rasterizer)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if beautifyCfg.Enabled {
+		return ApplyBeautify(out, beautifyCfg, scaleX)
+	}
+	return out, nil
 }
 
 /**
- * Close 关闭当前截图会话，流转至 PhaseClosed（对应 Esc 取消或提交完成）。
+ * Close 关闭当前截图会话，流转至 PhaseClosed（对应 Esc 取消或提交完成），并释放大像素帧引用。
  */
 func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.phase = PhaseClosed
+	s.frame = nil
+	s.windowShadowFrame = nil
 }

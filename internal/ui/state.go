@@ -13,10 +13,26 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nishiki4love/AmberClipper/internal/clip"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/internal/textlab"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/internal/usertext"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
+)
+
+/**
+ * PanelViewMode 标识主面板当前展示的是常规剪贴板历史还是 24 小时轻量回收站。
+ */
+type PanelViewMode string
+
+const (
+	/** PanelViewHistory 表示常规剪贴板历史卡片流视图。 */
+	PanelViewHistory PanelViewMode = "history"
+	/** PanelViewTrash 表示 24 小时轻量回收站浏览与恢复视图。 */
+	PanelViewTrash PanelViewMode = "trash"
 )
 
 /**
@@ -47,6 +63,8 @@ const (
 	SettingsTabClipboard SettingsTab = "clipboard"
 	/** SettingsTabPrivacy 表示隐私与安全分页（忽略名单、敏感凭证销毁、安全模糊）。 */
 	SettingsTabPrivacy SettingsTab = "privacy"
+	/** SettingsTabSync 表示多设备同步分页。 */
+	SettingsTabSync SettingsTab = "sync"
 	/** SettingsTabShortcuts 表示快捷键与关于分页。 */
 	SettingsTabShortcuts SettingsTab = "shortcuts"
 )
@@ -70,7 +88,11 @@ type Actions struct {
 	OnCopyPath func(item domain.ClipItem)
 	/** OnCopyColor 复制色值指定格式（HEX / RGB / HSL / OKLCH）的文本值。 */
 	OnCopyColor func(item domain.ClipItem, format string, value string)
-	/** OnEditSave 保存空格速览中内联编辑后的新标题与正文。 */
+	/**
+	 * OnEditSave 保存空格速览中内联编辑后的新标题与正文，item 为编辑开始时的条目。
+	 * 上层须以它为基线核对库里的当前内容，已有变化时两份都要保留；结果与界面预期不同时经
+	 * ReplaceQuickLookItem 或 ResumeQuickLookEdit 更新速览，并重新提示。
+	 */
 	OnEditSave func(item domain.ClipItem, newTitle, newContent string)
 	/** OnDelete 删除指定剪贴板记录。 */
 	OnDelete func(item domain.ClipItem)
@@ -114,26 +136,91 @@ type Actions struct {
 	OnCheckScreenRecording func() bool
 	/** OnRequestScreenRecording 主动请求系统屏幕录制权限，返回是否已获授权。 */
 	OnRequestScreenRecording func() bool
-	/** OnPasteMerged 按给定顺序合并粘贴多条文本记录。 */
-	OnPasteMerged func(items []domain.ClipItem)
-	/** OnDeleteMany 批量删除记录。 */
-	OnDeleteMany func(items []domain.ClipItem)
-	/** OnRename 持久化卡片标题。 */
+	/** OnOpenImageViewer 打开独立无边框毛玻璃看图预览窗，传入当前图片列表与起始索引。 */
+	OnOpenImageViewer func(items []domain.ClipItem, initialIndex int)
+	/** OnMergePaste 对多选条目执行合并粘贴。 */
+	OnMergePaste func(items []domain.ClipItem)
+	/** OnAddToQueue 将多选条目批量加入顺序粘贴队列。 */
+	OnAddToQueue func(items []domain.ClipItem)
+	/** OnBatchDelete 对多选条目执行批量软删除入回收站。 */
+	OnBatchDelete func(items []domain.ClipItem)
+	/** OnBuildCollagePreview 在后台线程生成多选拼图的实时缩略预览位图。 */
+	OnBuildCollagePreview func(items []domain.ClipItem, cfg domain.CollageSettings) (*ui.Bitmap, error)
+	/** OnStitchCollage 执行多选图片一键拼图合成；openEditor 为 true 时合成后立即进入标注态。 */
+	OnStitchCollage func(items []domain.ClipItem, req domain.CollageRequest, openEditor bool)
+
+	/** OnOpenTrash 切入主面板 24 小时回收站视图时触发，供上层刷新回收站列表。 */
+	OnOpenTrash func()
+	/** OnRestoreTrashItem 在回收站中恢复单条软删除记录。 */
+	OnRestoreTrashItem func(item domain.ClipItem)
+	/** OnHardDeleteTrashItem 在回收站中彻底物理删除单条记录及媒体。 */
+	OnHardDeleteTrashItem func(item domain.ClipItem)
+	/** OnRestoreAllTrash 在回收站中一键恢复全部记录。 */
+	OnRestoreAllTrash func()
+	/** OnEmptyTrash 经二次确认后彻底清空回收站。 */
+	OnEmptyTrash func()
+	/** OnEmptyTrashFromSettings 在设置页经二次确认后彻底清空回收站。 */
+	OnEmptyTrashFromSettings func()
+	/** OnClearUnpinnedHistory 在设置页经二次确认后清空全部未置顶历史。 */
+	OnClearUnpinnedHistory func()
+	/** OnOpenTextWorkshopItem 携带当前焦点条目打开 ⌘T 双栏文本工坊。 */
+	OnOpenTextWorkshopItem func(item domain.ClipItem)
+	/** OnStripZeroWidth 在卡片直接点击「清除零宽」时触发，传入条目与清洗后的纯文本。 */
+	OnStripZeroWidth func(item domain.ClipItem, cleaned string)
+	/** OnToggleQueueCapsule 点击底栏「顺序队列 N」切换边缘悬浮队列胶囊显隐或展开态时触发。 */
+	OnToggleQueueCapsule func()
+	/** OnEnqueueItem 按 ⌘⇧C 或在速览点击「加入队列」将单条记录送入顺序粘贴队列时触发。 */
+	OnEnqueueItem func(item domain.ClipItem)
+	/** OnEnqueueSplitText 将文本按指定分隔符拆分入队时触发。 */
+	OnEnqueueSplitText func(text string, delimiter domain.QueueSplitDelimiter)
+	/** OnPasteNextQueue 执行顺序粘贴队列下一项出队粘贴。 */
+	OnPasteNextQueue func()
+	/** OnOpenTemplateModal 覆盖默认内置动态模板填参窗开启行为（可选）。 */
+	OnOpenTemplateModal func(item domain.ClipItem)
+	/** OnPasteRenderedTemplate 动态模板填参完成点击「粘贴结果」时触发。 */
+	OnPasteRenderedTemplate func(item domain.ClipItem, rendered string)
+	/** OnCopyRenderedTemplate 动态模板填参完成点击「仅复制」时触发。 */
+	OnCopyRenderedTemplate func(item domain.ClipItem, rendered string)
+
+	/** PinboardEditor 为分组规则编辑器的业务回调（预览计算、保存、删除与取消）。 */
+	PinboardEditor PinboardEditorActions
+	/** Vault 为私密分组弹窗的业务回调（创建、解锁、改口令与锁定）。 */
+	Vault VaultModalActions
+	/** Batch3 为设置页会议保护、私密分组与 OCR 模型区块的业务回调。 */
+	Batch3 Batch3SettingsActions
+	/** OnEditPinboard 请求编辑已有分组，由上层解析规则后调用 st.PinboardEditor.OpenSpec。 */
+	OnEditPinboard func(board domain.Pinboard)
+	/** OnLockedPinboardSelected 进入未解锁的私密分组或点击「解锁」时触发，由上层打开解锁弹窗。 */
+	OnLockedPinboardSelected func(board domain.Pinboard)
+	/** OnAssignPinboard 把条目归入指定分组，pinboardID 为 0 表示移出分组。 */
+	OnAssignPinboard func(items []domain.ClipItem, pinboardID int64)
+	/** OnLoadEncryptedMedia 返回加密条目解密后的图片字节，role 为 "thumb" 或 "original"；在后台 goroutine 调用，实现须并发安全。 */
+	OnLoadEncryptedMedia func(item domain.ClipItem, role string) ([]byte, error)
+	/** OnPrivateActivity 在用户编辑私密条目或填写私密模板时触发，上层据此推迟该分组的空闲锁定。 */
+	OnPrivateActivity func(pinboardID int64)
+
+	/**
+	 * OnLoadNearbyContext 在速览打开普通图片时于 UI 线程触发。上层应先同步读取 NearbyContextGeneration，
+	 * 再到后台查询，最后回到 UI 线程把代次号与结果一并交给 SetNearbyContext。
+	 */
+	OnLoadNearbyContext func(item domain.ClipItem)
+	/** OnCopyItem 把条目按原类型写入系统剪贴板，不触发粘贴，并由上层给出结果提示。 */
+	OnCopyItem func(item domain.ClipItem)
+	/** OnChangeLanguage 在偏好保存后切换界面语言，tag 为空表示跟随系统，否则为 zh-Hans 或 en。 */
+	OnChangeLanguage func(tag string)
+	/** OnLoadLatestItem 读取库里的最新条目，进入编辑之前据此刷新速览，语义见 ItemLoader。 */
+	OnLoadLatestItem ItemLoader
+	/** Sync 为设置页同步分页的业务回调。 */
+	Sync SyncSettingsActions
+	/** StorageMigration 为资料库位置与迁移弹窗的业务回调。 */
+	StorageMigration StorageMigrationActions
+
+	/** OnRename 修改卡片标题。普通条目直接写库，加密条目由上层重新加密后保存，返回的错误可直接展示。 */
 	OnRename func(item domain.ClipItem, title string) error
-	/** OnAssignPinboard 将记录归入分组，boardID 为 0 表示移出分组。 */
-	OnAssignPinboard func(ids []int64, boardID int64) error
-	/** OnCreatePinboard 新建分组并刷新分组列表。 */
-	OnCreatePinboard func(name, colorToken string) (domain.Pinboard, error)
-	/** OnUpdatePinboard 更新分组名称或标识色并刷新分组列表。 */
-	OnUpdatePinboard func(board domain.Pinboard) error
-	/** OnReorderPinboards 按给定 ID 顺序重写分组排序。 */
+	/** OnSetPinboardColor 修改分组标识色并刷新分组列表。 */
+	OnSetPinboardColor func(id int64, token string) error
+	/** OnReorderPinboards 按给定 ID 顺序重写分组排序并刷新分组列表。 */
 	OnReorderPinboards func(ids []int64) error
-	/** OnDeletePinboard 删除分组，deleteItems 为 true 时连同组内记录删除。 */
-	OnDeletePinboard func(board domain.Pinboard, deleteItems bool) error
-	/** OnCountPinboardItems 返回分组内未删除记录数。 */
-	OnCountPinboardItems func(id int64) int
-	/** OnClearUnpinned 清空未置顶且未分组的历史。 */
-	OnClearUnpinned func()
 	/** OnShortcutRecording 在快捷键录制开始与结束时通知宿主暂停或恢复全局热键。 */
 	OnShortcutRecording func(recording bool)
 	/** OnCheckUpdates 由用户主动触发检查更新。 */
@@ -165,6 +252,31 @@ type PanelState struct {
 	SystemDark *ui.Signal[bool]
 	/** Theme 为由 Settings 与 SystemDark 自动派生的响应式语义主题 Token。 */
 	Theme *ui.Memo[theme.Theme]
+	/** subThemeSig 同步主面板最新主题快照，供内置回收站、确认弹窗与动态模板子视图共用。 */
+	subThemeSig *ui.Signal[theme.Theme]
+
+	/** ViewMode 标识主面板当前处于常规剪贴板历史或 24 小时回收站视图。 */
+	ViewMode *ui.Signal[PanelViewMode]
+	/** TrashState 持有内置 24 小时回收站子视图的全部响应式状态。 */
+	TrashState *TrashViewState
+	/** TrashCount 记录当前回收站待清理条数（> 0 时在底栏展示「回收站 N」入口）。 */
+	TrashCount *ui.Signal[int]
+	/** ConfirmDialog 持有主面板与设置页共用的无边框毛玻璃二次确认弹窗状态。 */
+	ConfirmDialog *ConfirmDialogState
+	/** TemplateModal 持有动态模板填参实时预览窗状态。 */
+	TemplateModal *TemplateModalState
+	/** PinboardEditor 持有分组与规则编辑器状态。 */
+	PinboardEditor *PinboardEditorState
+	/** VaultModal 持有私密分组口令弹窗状态。 */
+	VaultModal *VaultModalState
+	/** Batch3 持有会议保护、私密分组与 OCR 模型设置区块状态。 */
+	Batch3 *Batch3SettingsState
+	/** Sync 持有同步分页的状态。 */
+	Sync *SyncSettingsState
+	/** StorageMigration 持有资料库位置与迁移弹窗的状态。 */
+	StorageMigration *StorageMigrationState
+	/** activeTemplateItem 保存当前正在填参的动态模板条目副本。 */
+	activeTemplateItem domain.ClipItem
 
 	/** LayoutMode 表示主面板当前内部卡片排版模式（grid_3x2 / gallery_5 / drawer_list）。 */
 	LayoutMode *ui.Signal[window.PanelLayoutMode]
@@ -190,11 +302,19 @@ type PanelState struct {
 	Pinboards *ui.Signal[[]domain.Pinboard]
 	/** ActivePinboardID 为当前激活分组 ID，0 表示“全部历史”。 */
 	ActivePinboardID *ui.Signal[int64]
+	/** UnlockedPinboards 记录当前会话内已解锁的私密分组 ID 集合，仅经 SetPinboardUnlocked 写入。 */
+	UnlockedPinboards *ui.Signal[map[int64]bool]
 
 	/** Items 保存当前页剪贴板历史条目切片（按 120 条分页）。 */
 	Items *ui.Signal[[]domain.ClipItem]
 	/** SelectedIndex 表示当前聚焦卡片在 Items 中的 0 起始索引。 */
 	SelectedIndex *ui.Signal[int]
+	/** CollageOpen 控制多选图片拼图配置浮层的显隐状态。 */
+	CollageOpen *ui.Signal[bool]
+	/** CollageConfig 保存当前拼图浮层的布局、间距、对齐与底色配置。 */
+	CollageConfig *ui.Signal[domain.CollageSettings]
+	/** CollagePreview 保存异步合成的多选拼图实时缩略预览位图。 */
+	CollagePreview *ui.Signal[*ui.Bitmap]
 	/** Total 表示当前筛选条件下的总记录条数。 */
 	Total *ui.Signal[int]
 	/** PageOffset 表示分页偏移量（120 条每页）。 */
@@ -212,15 +332,35 @@ type PanelState struct {
 	QuickLookDraftTitle *ui.Signal[string]
 	/** QuickLookDraftContent 保存内联编辑中的正文草稿。 */
 	QuickLookDraftContent *ui.Signal[string]
+	/** QuickLookChange 表示编辑期间库里的条目发生的变化，不在编辑时恒为空。 */
+	QuickLookChange *ui.Signal[QuickLookChange]
+	/** quickLookLatest 保存编辑期间到达的新版本，取消编辑后展示，只在 UI 线程读写。 */
+	quickLookLatest *domain.ClipItem
 	/** QuickLookZoom 保存图片速览缩放倍率（1.0 / 1.5 / 2.0）。 */
 	QuickLookZoom *ui.Signal[float64]
+	/** NearbyContext 保存当前图片速览的邻近记录，只经 SetNearbyContext 写入。 */
+	NearbyContext *ui.Signal[[]clip.ContextEntry]
+	/** NearbyExpanded 控制窄窗下邻近记录折叠区的展开状态。 */
+	NearbyExpanded *ui.Signal[bool]
+	/** quickLookOrigin 保存从图片跳到关联记录时的原图，为空表示没有可返回的原图。 */
+	quickLookOrigin *ui.Signal[*domain.ClipItem]
+	/** nearbyGeneration 为邻近查询的代次号，只在 UI 线程读写。 */
+	nearbyGeneration uint64
 
 	/** RevealedSecrets 仅在内存中记录允许临时明文展示的敏感凭证 ID 集合，退出速览或隐藏面板时一键清空。 */
 	RevealedSecrets *ui.Signal[map[int64]bool]
-	/** SafeBlurEnabled 控制全卡片安全模糊隐私保护开关。 */
+	/** SafeBlurEnabled 为实际生效的安全模糊状态，恒等于 Settings.SafeBlurEnabled（手动值）与 AutoSafeBlur 之或，外部只读。 */
 	SafeBlurEnabled *ui.Signal[bool]
+	/** AutoSafeBlur 表示会议或录屏检测触发的自动模糊，经 SetAutoSafeBlur 写入。 */
+	AutoSafeBlur *ui.Signal[bool]
 	/** ToastMessage 保存轻量无边框提示横幅内容。 */
 	ToastMessage *ui.Signal[string]
+	/** SettingsNotice 保存设置界面标题下方的操作结果，内置设置页与独立设置窗共用。 */
+	SettingsNotice *ui.Signal[SettingsNotice]
+	/** LibraryOffline 为资料库暂时不可用的状态，由上层在断开与恢复时写入。 */
+	LibraryOffline *ui.Signal[LibraryOffline]
+	/** preferencesVisible 表示独立设置窗正在显示，经 SetPreferencesVisible 写入，只在 UI 线程读写。 */
+	preferencesVisible bool
 
 	/** SettingsOpen 控制内置偏好设置覆盖层的显隐状态。 */
 	SettingsOpen *ui.Signal[bool]
@@ -237,9 +377,6 @@ type PanelState struct {
 	/** Now 用于计算敏感凭证销毁倒计时的基准时间，支持测试注入确定性时钟。 */
 	Now *ui.Signal[time.Time]
 
-	/** ConfirmOpen 控制二次确认弹窗显隐，Confirm 保存其内容。 */
-	ConfirmOpen *ui.Signal[bool]
-	Confirm     *ui.Signal[*ConfirmRequest]
 	/** MultiSelected 按选择顺序保存多选记录 ID。 */
 	MultiSelected *ui.Signal[[]int64]
 	/** RenamingID 为正在内联重命名的记录 ID，0 表示未编辑。 */
@@ -249,16 +386,8 @@ type PanelState struct {
 
 	/** PinboardManagerOpen 控制分组管理浮层显隐。 */
 	PinboardManagerOpen *ui.Signal[bool]
-	/** PinboardDraft 与 PinboardDraftColor 保存新建分组草稿。 */
-	PinboardDraft      *ui.Signal[string]
-	PinboardDraftColor *ui.Signal[string]
-	/** EditingPinboardID 与 PinboardEditDraft 保存正在重命名的分组及草稿。 */
-	EditingPinboardID *ui.Signal[int64]
-	PinboardEditDraft *ui.Signal[string]
-	/** PinboardError 保存分组表单的内联错误说明。 */
-	PinboardError *ui.Signal[string]
-	/** pendingAssign 保存“新建分组并归入”流程等待归类的记录 ID。 */
-	pendingAssign []int64
+	/** pendingAssign 保存「新建分组并归入」流程等待归类的记录，分组建成后由 TakePendingAssign 取走。 */
+	pendingAssign []domain.ClipItem
 
 	/** BoundItems 保存设置页展示的单条专属快捷键列表。 */
 	BoundItems *ui.Signal[[]BoundItem]
@@ -269,6 +398,9 @@ type PanelState struct {
 
 	/** searchInput 保存顶部搜索框元素句柄，供 ⌘F / 呼出聚焦调用。 */
 	searchInput ui.Element
+
+	/** secureThumbs 缓存加密条目的解密位图，锁定时按分组清空。 */
+	secureThumbs *secureThumbCache
 }
 
 /**
@@ -296,13 +428,19 @@ func NewPanelState(svc *settings.Service, actions Actions) *PanelState {
 		dark := systemDarkSig.Get()
 		return theme.Resolve(curCfg.ThemePack, curCfg.AppearanceMode, dark).ApplyPanelOpacity(curCfg.PanelOpacity)
 	})
+	initTheme := theme.Resolve(cfg.ThemePack, cfg.AppearanceMode, false).ApplyPanelOpacity(cfg.PanelOpacity)
+	subThemeSig := ui.NewSignal(initTheme)
 
-	return &PanelState{
+	st := &PanelState{
 		SettingsService:          svc,
 		Actions:                  actions,
 		Settings:                 settingsSig,
 		SystemDark:               systemDarkSig,
 		Theme:                    themeMemo,
+		subThemeSig:              subThemeSig,
+		ViewMode:                 ui.NewSignal(PanelViewHistory),
+		TrashCount:               ui.NewSignal(0),
+		ConfirmDialog:            NewConfirmDialogState(subThemeSig),
 		LayoutMode:               ui.NewSignal(window.LayoutModeForEdge(dockEdge)),
 		DockEdge:                 ui.NewSignal(dockEdge),
 		SnapPreviewText:          ui.NewSignal(""),
@@ -314,8 +452,12 @@ func NewPanelState(svc *settings.Service, actions Actions) *PanelState {
 		FilterBarExpanded:        ui.NewSignal(false),
 		Pinboards:                ui.NewSignalFunc([]domain.Pinboard{}, nil),
 		ActivePinboardID:         ui.NewSignal[int64](0),
+		UnlockedPinboards:        ui.NewSignalFunc(map[int64]bool{}, nil),
 		Items:                    ui.NewSignalFunc([]domain.ClipItem{}, nil),
 		SelectedIndex:            ui.NewSignal(0),
+		CollageOpen:              ui.NewSignal(false),
+		CollageConfig:            ui.NewSignal(cfg.Collage.Normalize()),
+		CollagePreview:           ui.NewSignal[*ui.Bitmap](nil),
 		Total:                    ui.NewSignal(0),
 		PageOffset:               ui.NewSignal(0),
 		QueueCount:               ui.NewSignal(0),
@@ -324,31 +466,96 @@ func NewPanelState(svc *settings.Service, actions Actions) *PanelState {
 		QuickLookEditMode:        ui.NewSignal(false),
 		QuickLookDraftTitle:      ui.NewSignal(""),
 		QuickLookDraftContent:    ui.NewSignal(""),
+		QuickLookChange:          ui.NewSignal(QuickLookUnchanged),
 		QuickLookZoom:            ui.NewSignal(1.0),
+		NearbyContext:            ui.NewSignalFunc([]clip.ContextEntry{}, nil),
+		NearbyExpanded:           ui.NewSignal(false),
+		quickLookOrigin:          ui.NewSignalFunc[*domain.ClipItem](nil, nil),
 		RevealedSecrets:          ui.NewSignalFunc(map[int64]bool{}, nil),
 		SafeBlurEnabled:          ui.NewSignal(cfg.SafeBlurEnabled),
+		AutoSafeBlur:             ui.NewSignal(false),
 		ToastMessage:             ui.NewSignal(""),
+		SettingsNotice:           ui.NewSignal(SettingsNotice{}),
+		LibraryOffline:           ui.NewSignal(LibraryOffline{}),
 		SettingsOpen:             ui.NewSignal(false),
 		SettingsTab:              ui.NewSignal(SettingsTabGeneral),
 		PermissionGuideKind:      ui.NewSignal(PermissionGuideNone),
 		NewIgnoredBundleDraft:    ui.NewSignal(""),
 		NewForcePlainBundleDraft: ui.NewSignal(""),
 		Now:                      ui.NewSignal(time.Now()),
-		ConfirmOpen:              ui.NewSignal(false),
-		Confirm:                  ui.NewSignalFunc[*ConfirmRequest](nil, nil),
 		MultiSelected:            ui.NewSignalFunc([]int64{}, nil),
 		RenamingID:               ui.NewSignal[int64](0),
 		RenameDraft:              ui.NewSignal(""),
 		PinboardManagerOpen:      ui.NewSignal(false),
-		PinboardDraft:            ui.NewSignal(""),
-		PinboardDraftColor:       ui.NewSignal(theme.PinboardSwatches()[0].Token),
-		EditingPinboardID:        ui.NewSignal[int64](0),
-		PinboardEditDraft:        ui.NewSignal(""),
-		PinboardError:            ui.NewSignal(""),
 		BoundItems:               ui.NewSignalFunc([]BoundItem{}, nil),
 		ShortcutIssues:           ui.NewSignalFunc(map[string]string{}, nil),
 		UpdateStatus:             ui.NewSignal(""),
+		secureThumbs:             newSecureThumbCache(),
 	}
+
+	st.TrashState = NewTrashViewState(subThemeSig, TrashViewActions{
+		OnRestore: func(item domain.ClipItem) {
+			st.TrashCount.Set(len(st.TrashState.Items.Peek()))
+			if st.Actions.OnRestoreTrashItem != nil {
+				st.Actions.OnRestoreTrashItem(item)
+			}
+		},
+		OnHardDelete: func(item domain.ClipItem) {
+			st.TrashCount.Set(len(st.TrashState.Items.Peek()))
+			if st.Actions.OnHardDeleteTrashItem != nil {
+				st.Actions.OnHardDeleteTrashItem(item)
+			}
+		},
+		OnRestoreAll: func() {
+			st.TrashCount.Set(0)
+			if st.Actions.OnRestoreAllTrash != nil {
+				st.Actions.OnRestoreAllTrash()
+			}
+		},
+		OnEmptyTrash: func() {
+			st.TrashCount.Set(0)
+			if st.Actions.OnEmptyTrash != nil {
+				st.Actions.OnEmptyTrash()
+			}
+		},
+		OnBack: func() {
+			st.CloseTrashView()
+		},
+	})
+	st.TrashState.Confirm = st.ConfirmDialog
+	if cfg.TrashRetentionHours > 0 {
+		st.TrashState.RetentionHours.Set(cfg.TrashRetentionHours)
+	}
+
+	st.TemplateModal = NewTemplateModalState(subThemeSig, TemplateModalActions{
+		OnPaste: func(rendered string) {
+			item := st.activeTemplateItem
+			if st.Actions.OnPasteRenderedTemplate != nil {
+				st.Actions.OnPasteRenderedTemplate(item, rendered)
+				return
+			}
+			copied := item
+			copied.ContentText = rendered
+			st.pasteItem(copied, false)
+		},
+		OnCopy: func(rendered string) {
+			item := st.activeTemplateItem
+			if st.Actions.OnCopyRenderedTemplate != nil {
+				st.Actions.OnCopyRenderedTemplate(item, rendered)
+				return
+			}
+			st.ShowToast(locales.PanelTemplateCopied())
+		},
+		OnInput: func() {
+			st.notePrivateActivity(st.activeTemplateItem)
+		},
+	})
+
+	st.initBatch3States(cfg)
+	st.initBatch4States(cfg)
+	st.watchPrivateEditing()
+
+	return st
 }
 
 /**
@@ -374,7 +581,14 @@ func PostUpdate(c *ui.Context, fn func()) {
 func (st *PanelState) SyncFromSettings(cfg domain.AppSettings) {
 	norm := cfg.Normalize()
 	st.Settings.Set(norm)
-	st.SafeBlurEnabled.Set(norm.SafeBlurEnabled)
+	st.recomputeSafeBlur()
+	st.syncBatch3Settings(norm)
+	st.Sync.applySettings(norm)
+	st.CollageConfig.Set(norm.Collage.Normalize())
+	if st.TrashState != nil && norm.TrashRetentionHours > 0 {
+		st.TrashState.RetentionHours.Set(norm.TrashRetentionHours)
+	}
+	st.syncSubTheme()
 	edge := window.DockEdge(norm.DockEdge)
 	if edge.Valid() {
 		st.DockEdge.Set(edge)
@@ -388,6 +602,16 @@ func (st *PanelState) SyncFromSettings(cfg domain.AppSettings) {
  */
 func (st *PanelState) SetSystemDark(dark bool) {
 	st.SystemDark.Set(dark)
+	st.syncSubTheme()
+}
+
+func (st *PanelState) syncSubTheme() {
+	if st.subThemeSig == nil {
+		return
+	}
+	curCfg := st.Settings.Peek()
+	dark := st.SystemDark.Peek()
+	st.subThemeSig.Set(theme.Resolve(curCfg.ThemePack, curCfg.AppearanceMode, dark).ApplyPanelOpacity(curCfg.PanelOpacity))
 }
 
 /**
@@ -404,10 +628,14 @@ func (st *PanelState) SetDockEdge(edge window.DockEdge) {
 
 /**
  * SetItems 拷贝并替换当前展示的历史条目切片与总数，自动将选中索引钳制在有效范围内。
+ * 当前激活分组处于锁定态时忽略传入内容：上层在锁定前发出的检索可能迟到，不能让私密内容回到界面。
  * @param items 新的条目列表。
  * @param total 当前筛选条件下的总条数。
  */
 func (st *PanelState) SetItems(items []domain.ClipItem, total int) {
+	if st.ActivePinboardLocked() {
+		items, total = nil, 0
+	}
 	copied := slices.Clone(items)
 	if copied == nil {
 		copied = []domain.ClipItem{}
@@ -445,6 +673,7 @@ func (st *PanelState) SetPinboards(boards []domain.Pinboard) {
 		copied = []domain.Pinboard{}
 	}
 	st.Pinboards.Set(copied)
+	st.reconcilePinboards(copied)
 }
 
 /**
@@ -486,10 +715,15 @@ func (st *PanelState) CurrentSearchQuery() domain.SearchQuery {
 
 /**
  * TriggerReload 通知外部业务层按最新检索与筛选条件重新加载列表，同时重置临时明文凭证集合。
+ * 当前激活分组处于锁定态时只清空列表，不发起检索。
  */
 func (st *PanelState) TriggerReload() {
 	st.CancelRename()
 	st.ClearRevealedSecrets()
+	if st.ActivePinboardLocked() {
+		st.clearPanelContent()
+		return
+	}
 	if st.Actions.OnReload != nil {
 		st.Actions.OnReload(st.CurrentSearchQuery())
 	}
@@ -615,15 +849,18 @@ func (st *PanelState) SetSourceAppFilter(appName string) {
 }
 
 /**
- * SelectPinboard 切换激活分组（0 表示“全部历史”）并触发重新加载。
+ * SelectPinboard 切换激活分组（0 表示“全部历史”）并触发重新加载，从回收站点选分组时同时回到历史视图。
+ * 目标为未解锁的私密分组时只激活标签并清空列表，随后触发 OnLockedPinboardSelected，不发起检索。
  * @param id 分组主键 ID。
  */
 func (st *PanelState) SelectPinboard(id int64) {
-	st.ClearMultiSelection()
+	st.ClearMultiSelect()
+	st.CloseTrashView()
 	st.ActivePinboardID.Set(id)
 	st.PageOffset.Set(0)
 	st.SelectedIndex.Set(0)
 	st.TriggerReload()
+	st.RequestUnlockActivePinboard()
 }
 
 /**
@@ -631,6 +868,10 @@ func (st *PanelState) SelectPinboard(id int64) {
  * @param delta 切换方向（+1 下一组，-1 上一组）。
  */
 func (st *PanelState) CyclePinboard(delta int) {
+	// 切组快捷键是全局注册的，不受浮层遮挡，迁移期间的检索会一直等到数据库解冻。
+	if st.StorageMigration.Running() {
+		return
+	}
 	boards := st.Pinboards.Peek()
 	ids := make([]int64, 0, len(boards)+1)
 	ids = append(ids, 0)
@@ -691,7 +932,7 @@ func (st *PanelState) SelectedItem() (domain.ClipItem, bool) {
  * @param delta 移动步长。
  */
 func (st *PanelState) MoveSelection(delta int) {
-	st.ClearMultiSelection()
+	st.ClearMultiSelect()
 	items := st.Items.Peek()
 	if len(items) == 0 {
 		st.SelectedIndex.Set(0)
@@ -745,7 +986,7 @@ func (st *PanelState) MoveSelectionByDirection(dx, dy int) {
  */
 func (st *PanelState) PasteSelected(plainText bool) {
 	if len(st.MultiSelected.Peek()) > 1 {
-		st.PasteMerged()
+		st.MergePasteSelected()
 		return
 	}
 	item, ok := st.SelectedItem()
@@ -773,14 +1014,18 @@ func (st *PanelState) PasteAtIndex(index int, plainText bool) {
  * pasteItem 执行单条记录粘贴回调并给出轻提示。
  */
 func (st *PanelState) pasteItem(item domain.ClipItem, plainText bool) {
+	if st.ItemLocked(item) {
+		st.ShowToast(locales.PanelLockedUnlockFirst())
+		return
+	}
 	if st.Actions.OnPaste != nil {
 		st.Actions.OnPaste(item, plainText)
 		return
 	}
 	if plainText {
-		st.ShowToast("已按纯文本粘贴：" + displayItemTitle(item))
+		st.ShowToast(locales.PanelPastedPlain(displayItemTitle(item)))
 	} else {
-		st.ShowToast("已粘贴：" + displayItemTitle(item))
+		st.ShowToast(locales.PanelPasted(displayItemTitle(item)))
 	}
 }
 
@@ -789,13 +1034,22 @@ func (st *PanelState) pasteItem(item domain.ClipItem, plainText bool) {
  * @param item 需要速览的剪贴板记录。
  */
 func (st *PanelState) OpenQuickLook(item domain.ClipItem) {
+	st.showQuickLookItem(item)
+	st.QuickLookOpen.Set(true)
+	st.requestNearbyContext(item)
+}
+
+/**
+ * showQuickLookItem 把速览切换到指定条目并重置编辑草稿与缩放，不改动邻近记录。
+ */
+func (st *PanelState) showQuickLookItem(item domain.ClipItem) {
 	copied := item
 	st.QuickLookItem.Set(&copied)
 	st.QuickLookEditMode.Set(false)
+	st.resetQuickLookChange()
 	st.QuickLookDraftTitle.Set(item.Title)
 	st.QuickLookDraftContent.Set(item.ContentText)
 	st.QuickLookZoom.Set(1.0)
-	st.QuickLookOpen.Set(true)
 }
 
 /**
@@ -819,38 +1073,57 @@ func (st *PanelState) ToggleQuickLook() {
 func (st *PanelState) CloseQuickLook() {
 	st.QuickLookOpen.Set(false)
 	st.QuickLookEditMode.Set(false)
+	st.resetQuickLookChange()
 	st.QuickLookZoom.Set(1.0)
+	st.resetNearbyContext()
 	st.ClearRevealedSecrets()
 }
 
 /**
  * EnterQuickLookEdit 进入空格速览内联编辑模式，并以当前速览条目填充标题与正文草稿。
+ * 速览可能已经打开了很久，先换成库里的最新内容，让编辑从最新版本开始。
  */
 func (st *PanelState) EnterQuickLookEdit() {
 	item := st.QuickLookItem.Peek()
-	if item == nil {
+	if item == nil || st.ItemLocked(*item) || st.QuickLookEditMode.Peek() {
 		return
 	}
+	st.RefreshQuickLook(st.Actions.OnLoadLatestItem)
+	latest := st.QuickLookItem.Peek()
+	if latest == nil || latest.ID != item.ID || !st.QuickLookOpen.Peek() {
+		st.ShowToast(locales.QuicklookDeleted())
+		return
+	}
+	item = latest
+	st.resetQuickLookChange()
 	st.QuickLookDraftTitle.Set(item.Title)
 	st.QuickLookDraftContent.Set(item.ContentText)
 	st.QuickLookEditMode.Set(true)
 }
 
 /**
- * SaveQuickLookEdit 保存速览中编辑的标题与正文，同步更新本地列表与速览快照并触发 OnEditSave 钩子。
+ * SaveQuickLookEdit 保存速览中编辑的标题与正文，先更新本地列表与速览快照，再触发 OnEditSave 钩子。
+ * 钩子在最后执行：上层发现基线已变或写库失败时，可以覆盖这里的界面状态与提示。没有改动时不写库。
  */
 func (st *PanelState) SaveQuickLookEdit() {
 	cur := st.QuickLookItem.Peek()
 	if cur == nil {
 		return
 	}
+	base := *cur
 	newTitle := strings.TrimSpace(st.QuickLookDraftTitle.Peek())
 	newContent := st.QuickLookDraftContent.Peek()
 	if newTitle == "" {
 		newTitle = cur.Title
 	}
 
-	updated := *cur
+	if newTitle == base.Title && newContent == base.ContentText {
+		st.CancelQuickLookEdit()
+		st.ShowToast(locales.PanelNoChanges())
+		return
+	}
+
+	updated := base
 	updated.Title = newTitle
 	updated.ContentText = newContent
 	updated.CharCount = len([]rune(newContent))
@@ -867,12 +1140,21 @@ func (st *PanelState) SaveQuickLookEdit() {
 	}
 	st.Items.Set(items)
 	st.QuickLookItem.Set(&updated)
+	nearby := slices.Clone(st.NearbyContext.Peek())
+	for i := range nearby {
+		if nearby[i].Item.ID == updated.ID {
+			nearby[i].Item = updated
+			st.NearbyContext.Set(nearby)
+			break
+		}
+	}
 	st.QuickLookEditMode.Set(false)
+	st.resetQuickLookChange()
+	st.ShowToast(locales.PanelSaved())
 
 	if st.Actions.OnEditSave != nil {
-		st.Actions.OnEditSave(updated, newTitle, newContent)
+		st.Actions.OnEditSave(base, newTitle, newContent)
 	}
-	st.ShowToast("已保存修改")
 }
 
 /**
@@ -938,37 +1220,67 @@ func (st *PanelState) ClearRevealedSecrets() {
 }
 
 /**
- * ToggleSafeBlur 切换安全模糊模式并通知外部回调与设置状态。
+ * ToggleSafeBlur 翻转安全模糊的手动值并持久化；OnToggleSafeBlur 收到的是叠加自动模糊后的生效值，
+ * 上层据此设置窗口内容保护即可，会议期间关闭手动值不会解除保护。
  */
 func (st *PanelState) ToggleSafeBlur() {
-	next := !st.SafeBlurEnabled.Peek()
-	st.SafeBlurEnabled.Set(next)
+	manual := !st.Settings.Peek().SafeBlurEnabled
 	st.UpdateSettings(func(cfg *domain.AppSettings) {
-		cfg.SafeBlurEnabled = next
+		cfg.SafeBlurEnabled = manual
 	})
-	if st.Actions.OnToggleSafeBlur != nil {
-		st.Actions.OnToggleSafeBlur(next)
+	if st.Settings.Peek().SafeBlurEnabled != manual {
+		// 保存失败时遮挡并未生效，保留已展示的失败原因，不能再提示已开启。
+		return
 	}
-	if next {
-		st.ShowToast("已开启安全模糊保护")
-	} else {
-		st.ShowToast("已关闭安全模糊")
+	if st.Actions.OnToggleSafeBlur != nil {
+		st.Actions.OnToggleSafeBlur(st.SafeBlurEnabled.Peek())
+	}
+	switch {
+	case manual:
+		st.ShowToast(locales.PanelBlurOn())
+	case st.AutoSafeBlur.Peek():
+		st.ShowToast(locales.PanelBlurAuto())
+	default:
+		st.ShowToast(locales.PanelBlurOff())
 	}
 }
 
 /**
- * ShowToast 显示轻量无边框状态提示文案。
+ * ShowToast 显示轻量无边框状态提示文案。设置界面打开时同时显示在设置标题下方：主面板的横幅会被设置浮层盖住，
+ * 独立设置窗则根本没有横幅。
  * @param msg 提示内容。
  */
 func (st *PanelState) ShowToast(msg string) {
-	st.ToastMessage.Set(strings.TrimSpace(msg))
+	msg = strings.TrimSpace(msg)
+	st.ToastMessage.Set(msg)
+	if st.SettingsOpen.Peek() || st.preferencesVisible {
+		st.SettingsNotice.Set(SettingsNotice{Text: msg})
+	}
 }
 
 /**
- * ClearToast 清空当前提示横幅。
+ * clearStaleToast 在界面语言切换后收起旧语言的成功提示。失败原因要等用户处理，由写入方按新语言重写。
+ */
+func (st *PanelState) clearStaleToast() {
+	if !st.SettingsNotice.Peek().Failed {
+		st.ClearToast()
+	}
+}
+
+/**
+ * ShowSettingsError 就地展示设置界面内的操作失败原因。
+ */
+func (st *PanelState) ShowSettingsError(msg string) {
+	st.ShowToast(msg)
+	st.SettingsNotice.Set(SettingsNotice{Text: strings.TrimSpace(msg), Failed: true})
+}
+
+/**
+ * ClearToast 清空当前提示横幅与设置界面内的同一条提示。
  */
 func (st *PanelState) ClearToast() {
 	st.ToastMessage.Set("")
+	st.SettingsNotice.Set(SettingsNotice{})
 }
 
 /**
@@ -979,15 +1291,65 @@ func (st *PanelState) OpenSettings(tab SettingsTab) {
 	if tab == "" {
 		tab = SettingsTabGeneral
 	}
+	if !st.SettingsOpen.Peek() {
+		st.SettingsNotice.Set(SettingsNotice{})
+	}
 	st.SettingsTab.Set(tab)
 	st.SettingsOpen.Set(true)
 }
 
 /**
- * CloseSettings 关闭内置偏好设置覆盖层。
+ * CloseSettings 关闭内置偏好设置覆盖层。已经在设置里看过的提示不再留给主面板的横幅重复一遍。
  */
 func (st *PanelState) CloseSettings() {
 	st.SettingsOpen.Set(false)
+	if n := st.SettingsNotice.Peek(); n.Text != "" && n.Text == st.ToastMessage.Peek() {
+		st.ToastMessage.Set("")
+	}
+	st.SettingsNotice.Set(SettingsNotice{})
+	st.Sync.ClearSecrets()
+}
+
+/**
+ * SetPreferencesVisible 登记独立设置窗的显隐，须在 UI 线程调用。
+ * 该窗口关闭时只是隐藏，不会触发设置关闭流程，没有提交的口令在这里清除。
+ */
+func (st *PanelState) SetPreferencesVisible(visible bool) {
+	if visible != st.preferencesVisible {
+		st.SettingsNotice.Set(SettingsNotice{})
+	}
+	st.preferencesVisible = visible
+	if !visible {
+		st.clearSecretDrafts()
+	}
+}
+
+/**
+ * clearSecretDrafts 清空界面里全部没有提交的密码与口令。恢复密钥页不受影响，用户可能正切去别处保存。
+ */
+func (st *PanelState) clearSecretDrafts() {
+	if st.VaultModal != nil {
+		st.VaultModal.ClearDrafts()
+	}
+	st.Sync.ClearUnsubmittedSecrets()
+}
+
+/**
+ * HandlePanelHidden 在主面板以任何方式隐藏后清理敏感状态，须在 UI 线程调用，不访问资料库。
+ * 多选与标题草稿一并丢弃，避免下次呼出时误触旧操作。
+ * 两处设置界面共用一份草稿，独立设置窗仍然可见时用户可能正在那里填写，草稿留到该窗口关闭时清空。
+ */
+func (st *PanelState) HandlePanelHidden() {
+	st.ClearRevealedSecrets()
+	st.CancelRename()
+	st.ClearMultiSelect()
+	st.parkQuickLookEdit()
+	// 确认弹窗持有旧选区，隐藏时一并收起。通用确认弹窗与独立设置窗共用，设置窗可见时保留。
+	st.PinboardEditor.Confirm.Close()
+	if !st.preferencesVisible {
+		st.ConfirmDialog.Close()
+		st.clearSecretDrafts()
+	}
 }
 
 /**
@@ -1006,23 +1368,44 @@ func (st *PanelState) ClosePermissionGuide() {
 }
 
 /**
- * hasBlockingOverlay 判断是否存在会屏蔽卡片键盘流的浮层或编辑态（不含空格速览）。
- */
-func (st *PanelState) hasBlockingOverlay() bool {
-	return st.ConfirmOpen.Peek() ||
-		st.PermissionGuideKind.Peek() != PermissionGuideNone ||
-		st.SettingsOpen.Peek() ||
-		st.PinboardManagerOpen.Peek() ||
-		st.RenamingID.Peek() != 0
-}
-
-/**
- * HasOpenOverlay 判断当前是否打开任意上层浮窗或内联编辑。
+ * HasOpenOverlay 判断当前是否打开任意上层浮窗（二次确认、资料库迁移、设备配对、权限引导、私密弹窗、分组编辑器、分组管理、偏好设置、模板窗、拼图、卡片重命名或空格速览）。
+ * 主面板键盘快捷键以此为统一守卫。
  * @returns 存在已打开浮窗返回 true。
  */
 func (st *PanelState) HasOpenOverlay() bool {
-	return st.hasBlockingOverlay() ||
-		st.QuickLookOpen.Peek()
+	return st.hasOverlayAboveQuickLook() || st.QuickLookOpen.Peek()
+}
+
+/**
+ * hasOverlayAboveQuickLook 判断速览之外是否有浮窗打开，供速览内的回车粘贴与空格关闭判断自己是否处于最上层。
+ */
+func (st *PanelState) hasOverlayAboveQuickLook() bool {
+	return st.StorageMigration.Open.Peek() ||
+		st.Sync.pairingShown() ||
+		(st.ConfirmDialog != nil && st.ConfirmDialog.Open.Peek()) ||
+		st.PermissionGuideKind.Peek() != PermissionGuideNone ||
+		(st.VaultModal != nil && st.VaultModal.Open.Peek()) ||
+		(st.PinboardEditor != nil && (st.PinboardEditor.Open.Peek() || st.PinboardEditor.Confirm.Open.Peek())) ||
+		st.SettingsOpen.Peek() ||
+		st.PinboardManagerOpen.Peek() ||
+		st.RenamingID.Peek() != 0 ||
+		(st.TemplateModal != nil && st.TemplateModal.Open.Peek()) ||
+		st.CollageOpen.Peek()
+}
+
+/**
+ * CanOperateHistory 判断键盘操作能否作用于历史列表：没有浮窗，且主体区正在展示历史。
+ * 回收站视图会遮住历史列表，此时速贴或切卡会作用到看不见的条目。
+ */
+func (st *PanelState) CanOperateHistory() bool {
+	return !st.HasOpenOverlay() && st.ViewMode.Peek() == PanelViewHistory
+}
+
+/**
+ * canOperateQuickLook 判断速览是否处于最上层的浏览态。
+ */
+func (st *PanelState) canOperateQuickLook() bool {
+	return st.QuickLookOpen.Peek() && !st.QuickLookEditMode.Peek() && !st.hasOverlayAboveQuickLook()
 }
 
 /**
@@ -1034,25 +1417,14 @@ func (st *PanelState) ResetCenter() {
 	if st.Actions.OnResetCenter != nil {
 		st.Actions.OnResetCenter()
 	}
-	st.ShowToast("已复位主面板居中")
-}
-
-/**
- * ResetTransient 在面板隐藏时清空临时明文、编辑草稿、多选与未决确认，避免下次呼出时误触旧操作。
- */
-func (st *PanelState) ResetTransient() {
-	st.ClearRevealedSecrets()
-	st.QuickLookEditMode.Set(false)
-	st.CloseConfirm()
-	st.CancelRename()
-	st.ClearMultiSelection()
+	st.ShowToast(locales.PanelRecentered())
 }
 
 /**
  * HidePanel 清空敏感凭证临时明文态并通知宿主隐藏主面板。
  */
 func (st *PanelState) HidePanel() {
-	st.ResetTransient()
+	st.HandlePanelHidden()
 	if st.Actions.OnHidePanel != nil {
 		st.Actions.OnHidePanel()
 	}
@@ -1060,16 +1432,29 @@ func (st *PanelState) HidePanel() {
 
 /**
  * HandleEscape 执行严格的 Esc 逐层退出逻辑：
- * 确认弹窗 -> 权限引导 -> 偏好设置 -> 分组管理 -> 空格速览 -> 重命名 -> 多选 -> 清空搜索与筛选 -> 隐藏面板。
+ * 二次确认弹窗 -> 资料库迁移弹窗（进行中只消费按键） -> 配对弹窗（视为不一致，取消配对） -> 权限引导 -> 私密分组弹窗 -> 分组编辑器（含内部删除确认） -> 偏好设置 -> 分组管理 -> 动态模板窗 -> 拼图浮层 -> 空格速览（查看关联记录时先返回原图） -> 卡片重命名 -> 回收站返回历史 -> 清空多选 -> 清空筛选 -> 隐藏面板。
  * @returns 总是返回 true 表示已消费 Esc 按键。
  */
 func (st *PanelState) HandleEscape() bool {
-	if st.ConfirmOpen.Peek() {
-		st.CloseConfirm()
+	if st.ConfirmDialog != nil && st.ConfirmDialog.Open.Peek() {
+		st.ConfirmDialog.Cancel()
+		return true
+	}
+	if st.StorageMigration.HandleEscape() {
+		return true
+	}
+	if st.Sync.pairingShown() {
+		st.Sync.cancelPairing()
 		return true
 	}
 	if st.PermissionGuideKind.Peek() != PermissionGuideNone {
 		st.ClosePermissionGuide()
+		return true
+	}
+	if st.VaultModal != nil && st.VaultModal.HandleEscape() {
+		return true
+	}
+	if st.PinboardEditor != nil && st.PinboardEditor.HandleEscape() {
 		return true
 	}
 	if st.SettingsOpen.Peek() {
@@ -1077,17 +1462,23 @@ func (st *PanelState) HandleEscape() bool {
 		return true
 	}
 	if st.PinboardManagerOpen.Peek() {
-		if st.EditingPinboardID.Peek() != 0 {
-			st.EditingPinboardID.Set(0)
-			st.PinboardError.Set("")
-		} else {
-			st.ClosePinboardManager()
-		}
+		st.PinboardManagerOpen.Set(false)
+		return true
+	}
+	if st.TemplateModal != nil && st.TemplateModal.Open.Peek() {
+		st.TemplateModal.Cancel()
+		return true
+	}
+	if st.CollageOpen.Peek() {
+		st.CloseCollageModal()
 		return true
 	}
 	if st.QuickLookOpen.Peek() {
 		if st.QuickLookEditMode.Peek() {
-			st.QuickLookEditMode.Set(false)
+			st.CancelQuickLookEdit()
+			return true
+		}
+		if st.ReturnToQuickLookOrigin() {
 			return true
 		}
 		st.CloseQuickLook()
@@ -1097,8 +1488,12 @@ func (st *PanelState) HandleEscape() bool {
 		st.CancelRename()
 		return true
 	}
+	if st.ViewMode.Peek() == PanelViewTrash {
+		st.CloseTrashView()
+		return true
+	}
 	if len(st.MultiSelected.Peek()) > 0 {
-		st.ClearMultiSelection()
+		st.ClearMultiSelect()
 		return true
 	}
 	if st.HasActiveFilter() {
@@ -1122,13 +1517,19 @@ func (st *PanelState) FocusSearch() {
 	}
 }
 
+/** errLibraryMoving 表示资料库正在迁移，暂时不能保存设置。 */
+var errLibraryMoving = usertext.New("ui: library migration in progress", locales.PanelLibraryMoving)
+
 /**
  * UpdateSettings 更新偏好设置；保存失败时保留原值并以轻提示说明原因。
  * @param mutate 对设置草稿执行修改的闭包。
  */
 func (st *PanelState) UpdateSettings(mutate func(*domain.AppSettings)) {
-	if err := st.TryUpdateSettings(mutate); err != nil {
-		st.ShowToast("设置未保存：" + err.Error())
+	switch err := st.TryUpdateSettings(mutate); {
+	case err == errLibraryMoving:
+		st.ShowToast(locales.PanelLibraryMoving())
+	case err != nil:
+		st.ShowSettingsError(locales.SettingsNotSaved(usertext.Reason(err)))
 	}
 }
 
@@ -1140,6 +1541,10 @@ func (st *PanelState) UpdateSettings(mutate func(*domain.AppSettings)) {
 func (st *PanelState) TryUpdateSettings(mutate func(*domain.AppSettings)) error {
 	if mutate == nil {
 		return nil
+	}
+	if st.StorageMigration != nil && st.StorageMigration.Running() {
+		// 资料库冻结时保存会一直等待，界面线程会随之卡死。
+		return errLibraryMoving
 	}
 	draft := st.Settings.Peek().Clone()
 	mutate(&draft)
@@ -1154,7 +1559,13 @@ func (st *PanelState) TryUpdateSettings(mutate func(*domain.AppSettings)) error 
 	}
 
 	st.Settings.Set(norm)
-	st.SafeBlurEnabled.Set(norm.SafeBlurEnabled)
+	st.recomputeSafeBlur()
+	st.syncBatch3Settings(norm)
+	st.Sync.applySettings(norm)
+	if st.TrashState != nil && norm.TrashRetentionHours > 0 {
+		st.TrashState.RetentionHours.Set(norm.TrashRetentionHours)
+	}
+	st.syncSubTheme()
 	if st.Actions.OnUpdateSettings != nil {
 		st.Actions.OnUpdateSettings(mutate)
 	}
@@ -1188,4 +1599,293 @@ func (st *PanelState) LoadNextPage() {
 	}
 	st.PageOffset.Set(st.PageOffset.Peek() + domain.DefaultSearchPageSize)
 	st.TriggerReload()
+}
+
+/**
+ * OpenCollageModal 校验已选图片 >= 2 张后打开多选拼图配置浮层。
+ */
+func (st *PanelState) OpenCollageModal() {
+	if st.blockEncrypted(st.SelectedImageItems()...) {
+		return
+	}
+	if len(st.SelectedImageItems()) < 2 {
+		st.ShowToast(locales.PanelCollageSelectMore())
+		return
+	}
+	st.CollagePreview.Set(nil)
+	st.CollageOpen.Set(true)
+}
+
+/**
+ * CloseCollageModal 关闭多选拼图配置浮层并释放临时预览位图引用。
+ */
+func (st *PanelState) CloseCollageModal() {
+	st.CollageOpen.Set(false)
+	st.CollagePreview.Set(nil)
+}
+
+/**
+ * UpdateCollageConfig 修改并归一化拼图排版配置，同时持久化至偏好设置。
+ * @param mutate 配置变更闭包。
+ */
+func (st *PanelState) UpdateCollageConfig(mutate func(*domain.CollageSettings)) {
+	if mutate == nil {
+		return
+	}
+	cfg := st.CollageConfig.Peek()
+	mutate(&cfg)
+	norm := cfg.Normalize()
+	st.CollageConfig.Set(norm)
+	st.UpdateSettings(func(s *domain.AppSettings) {
+		s.Collage = norm
+	})
+}
+
+/**
+ * TriggerStitchCollage 构造 domain.CollageRequest 并触发拼图合成回调。
+ * @param openEditor true 表示合成后转入标注编辑器，false 表示合成并复制。
+ */
+func (st *PanelState) TriggerStitchCollage(openEditor bool) {
+	imgs := st.SelectedImageItems()
+	if len(imgs) < 2 {
+		st.ShowToast(locales.PanelCollageNeedTwo())
+		return
+	}
+	if st.blockEncrypted(imgs...) {
+		return
+	}
+	ids := make([]int64, 0, len(imgs))
+	paths := make([]string, 0, len(imgs))
+	for _, it := range imgs {
+		ids = append(ids, it.ID)
+		if p := strings.TrimSpace(it.MediaOriginalPath); p != "" {
+			paths = append(paths, p)
+		} else if p := strings.TrimSpace(it.MediaThumbPath); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	req := domain.CollageRequest{
+		ItemIDs:           ids,
+		ImagePaths:        paths,
+		Settings:          st.CollageConfig.Peek().Normalize(),
+		AutoSaveToHistory: true,
+	}
+	if st.Actions.OnStitchCollage != nil {
+		st.Actions.OnStitchCollage(imgs, req, openEditor)
+	} else if openEditor {
+		st.ShowToast(locales.PanelCollageEditing())
+	} else {
+		st.ShowToast(locales.PanelCollageCopied())
+	}
+	st.ClearMultiSelect()
+}
+
+/**
+ * OpenImageViewerForItem 以当前列表内全部图片构建独立看图序列并定位至目标条目。
+ * @param target 双击或点击预览的图片条目。
+ */
+func (st *PanelState) OpenImageViewerForItem(target domain.ClipItem) {
+	items := st.Items.Peek()
+	imgItems := make([]domain.ClipItem, 0, len(items))
+	targetIdx := 0
+	for _, it := range items {
+		// 锁定条目没有可看的像素，除非它就是用户点开的那一张，否则不进入看图序列。
+		if it.ContentType == domain.ContentTypeImage && (it.ID == target.ID || !st.ItemLocked(it)) {
+			if it.ID == target.ID {
+				targetIdx = len(imgItems)
+			}
+			imgItems = append(imgItems, it)
+		}
+	}
+	if len(imgItems) == 0 {
+		imgItems = []domain.ClipItem{target}
+		targetIdx = 0
+	}
+	if st.Actions.OnOpenImageViewer != nil {
+		st.Actions.OnOpenImageViewer(imgItems, targetIdx)
+	}
+}
+
+/**
+ * SetTrashItems 同步更新内置回收站列表与底栏回收站计数，并对齐基准时钟。
+ * @param items 当前回收站全部软删除条目。
+ */
+func (st *PanelState) SetTrashItems(items []domain.ClipItem) {
+	if st.TrashState != nil {
+		st.TrashState.Now.Set(st.Now.Peek())
+		st.TrashState.SetItems(items)
+	}
+	st.TrashCount.Set(len(items))
+}
+
+/**
+ * OpenTrashView 切换主面板至 24 小时回收站浏览视图并触发外部刷新回调。
+ */
+func (st *PanelState) OpenTrashView() {
+	st.CloseSettings()
+	st.CloseQuickLook()
+	st.ClearMultiSelect()
+	if st.TrashState != nil {
+		st.TrashState.Now.Set(st.Now.Peek())
+	}
+	st.ViewMode.Set(PanelViewTrash)
+	if st.Actions.OnOpenTrash != nil {
+		st.Actions.OnOpenTrash()
+	}
+}
+
+/**
+ * CloseTrashView 从 24 小时回收站返回常规剪贴板历史网格视图。
+ */
+func (st *PanelState) CloseTrashView() {
+	st.ViewMode.Set(PanelViewHistory)
+}
+
+/**
+ * OpenTextWorkshopForSelected 携当前聚焦条目打开 ⌘T 双栏文本工坊。
+ */
+func (st *PanelState) OpenTextWorkshopForSelected() {
+	item, ok := st.SelectedItem()
+	if ok && st.blockEncrypted(item) {
+		return
+	}
+	if ok && st.Actions.OnOpenTextWorkshopItem != nil {
+		st.Actions.OnOpenTextWorkshopItem(item)
+		return
+	}
+	if st.Actions.OnOpenTextWorkshop != nil {
+		st.Actions.OnOpenTextWorkshop()
+		return
+	}
+	st.ShowToast(locales.PanelTextWorkshopHint())
+}
+
+/**
+ * OpenTextWorkshopForItem 携指定条目打开 ⌘T 双栏文本工坊（例如从空格速览直达）。
+ * @param item 目标剪贴板记录。
+ */
+func (st *PanelState) OpenTextWorkshopForItem(item domain.ClipItem) {
+	if st.blockEncrypted(item) {
+		return
+	}
+	if st.Actions.OnOpenTextWorkshopItem != nil {
+		st.Actions.OnOpenTextWorkshopItem(item)
+		return
+	}
+	if st.Actions.OnOpenTextWorkshop != nil {
+		st.Actions.OnOpenTextWorkshop()
+		return
+	}
+	st.ShowToast(locales.PanelTextWorkshopHint())
+}
+
+/**
+ * EnqueueItem 将单条非敏感凭证记录加入顺序粘贴队列（强制跳过 IsSecret）。
+ * @param item 目标剪贴板条目。
+ */
+func (st *PanelState) EnqueueItem(item domain.ClipItem) {
+	if st.blockEncrypted(item) {
+		return
+	}
+	if item.IsSecret || item.ContentType == domain.ContentTypeSecret {
+		st.ShowToast(locales.PanelQueueNoSecrets())
+		return
+	}
+	if st.Actions.OnEnqueueItem != nil {
+		st.Actions.OnEnqueueItem(item)
+		return
+	}
+	st.QueueCount.Set(st.QueueCount.Peek() + 1)
+	st.ShowToast(locales.PanelQueueAdded(displayItemTitle(item)))
+}
+
+/**
+ * EnqueueSelectedItem 将当前选中卡片加入顺序粘贴队列（对应 ⌘⇧C）。
+ */
+func (st *PanelState) EnqueueSelectedItem() {
+	if item, ok := st.SelectedItem(); ok {
+		st.EnqueueItem(item)
+	}
+}
+
+/**
+ * StripZeroWidthForItem 一键清洗条目中的隐形零宽字符并触发复制回调。
+ * @param item 含零宽字符的剪贴板记录。
+ */
+func (st *PanelState) StripZeroWidthForItem(item domain.ClipItem) {
+	cleaned := textlab.StripZeroWidth(item.ContentText)
+	if st.Actions.OnStripZeroWidth != nil {
+		st.Actions.OnStripZeroWidth(item, cleaned)
+	}
+	st.ShowToast(locales.PanelZeroWidthStripped())
+}
+
+/**
+ * OpenTemplateModalForItem 打开动态模板填参实时预览窗；若外部注册了 OnOpenTemplateModal 则优先委托。
+ * @param item 动态模板条目。
+ * @param evalCtx 内置变量求值上下文（时钟/UUID/剪贴板文本）。
+ */
+func (st *PanelState) OpenTemplateModalForItem(item domain.ClipItem, evalCtx textlab.TemplateEvalContext) {
+	st.activeTemplateItem = item
+	if st.Actions.OnOpenTemplateModal != nil {
+		st.Actions.OnOpenTemplateModal(item)
+		return
+	}
+	if evalCtx.Now == nil {
+		evalCtx.Now = func() time.Time { return st.Now.Peek() }
+	}
+	if st.TemplateModal != nil {
+		st.TemplateModal.OpenFromTextlab(displayItemTitle(item), item.ContentText, evalCtx)
+	}
+}
+
+/**
+ * RequestEmptyTrashFromSettings 在偏好设置中经二次确认后彻底清空 24 小时回收站。
+ */
+func (st *PanelState) RequestEmptyTrashFromSettings() {
+	if st.ConfirmDialog == nil {
+		return
+	}
+	st.ConfirmDialog.ShowLive(func() ConfirmDialogSpec {
+		return ConfirmDialogSpec{
+			Title:         locales.PanelEmptyTrashTitle(),
+			Message:       locales.PanelEmptyTrashMessage(),
+			ConfirmLabel:  locales.PanelEmptyTrashConfirm(),
+			ConfirmDanger: true,
+			CancelLabel:   locales.CommonCancel(),
+			OnConfirm: func() {
+				st.SetTrashItems(nil)
+				if st.Actions.OnEmptyTrashFromSettings != nil {
+					st.Actions.OnEmptyTrashFromSettings()
+				} else if st.Actions.OnEmptyTrash != nil {
+					st.Actions.OnEmptyTrash()
+				}
+				st.ShowToast(locales.PanelTrashEmptied())
+			},
+		}
+	})
+}
+
+/**
+ * RequestClearUnpinnedHistory 在偏好设置中经二次确认后清空全部未置顶历史（先进入 24 小时回收站）。
+ */
+func (st *PanelState) RequestClearUnpinnedHistory() {
+	if st.ConfirmDialog == nil {
+		return
+	}
+	st.ConfirmDialog.ShowLive(func() ConfirmDialogSpec {
+		return ConfirmDialogSpec{
+			Title:         locales.PanelClearHistoryTitle(),
+			Message:       locales.PanelClearHistoryMessage(),
+			ConfirmLabel:  locales.PanelClearHistoryConfirm(),
+			ConfirmDanger: true,
+			CancelLabel:   locales.CommonCancel(),
+			OnConfirm: func() {
+				if st.Actions.OnClearUnpinnedHistory != nil {
+					st.Actions.OnClearUnpinnedHistory()
+				}
+				st.ShowToast(locales.PanelHistoryCleared())
+			},
+		}
+	})
 }

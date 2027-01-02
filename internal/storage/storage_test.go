@@ -100,6 +100,7 @@ func assertFileNotExists(t *testing.T, path string) {
  * TestStoreOpenPragmasAndMigrations 验证 WAL/外键/同步/忙等待 PRAGMA、媒体目录初始化及 3 个预置系统分组的幂等迁移。
  */
 func TestStoreOpenPragmasAndMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	baseDir := t.TempDir()
 
@@ -188,6 +189,7 @@ func TestStoreOpenPragmasAndMigrations(t *testing.T) {
  * TestClipUpsertByHashAndOrdering 验证哈希去重刷新时间、前置排序、元数据合并以及置顶优先排序规则。
  */
 func TestClipUpsertByHashAndOrdering(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openTestStore(t)
 	repo := store.Clips()
@@ -291,6 +293,7 @@ func TestClipUpsertByHashAndOrdering(t *testing.T) {
  * TestSearchFiltersTopSourceAppsAndLocateHistory 验证多维组合筛选、分页、高频来源前 6 与完整历史位置定位。
  */
 func TestSearchFiltersTopSourceAppsAndLocateHistory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openTestStore(t)
 	repo := store.Clips()
@@ -479,6 +482,7 @@ func TestSearchFiltersTopSourceAppsAndLocateHistory(t *testing.T) {
  * TestMediaStoreAndDeletionConsistency 验证图片哈希去重落盘、缩略图等比缩放、共享引用保护、硬删除与保留清理同步删盘、敏感凭证无条件销毁。
  */
 func TestMediaStoreAndDeletionConsistency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openTestStore(t)
 	repo := store.Clips()
@@ -800,6 +804,7 @@ func TestMediaStoreAndDeletionConsistency(t *testing.T) {
  * TestPinboardCRUDAndDeleteModes 验证分组新建、修改排序、系统分组删除保护以及删除分组时保留/删除历史两种策略。
  */
 func TestPinboardCRUDAndDeleteModes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openTestStore(t)
 	repo := store.Clips()
@@ -881,6 +886,7 @@ func TestPinboardCRUDAndDeleteModes(t *testing.T) {
  * TestClipMutationsClearUnpinnedAndEmptyTrash 验证单条编辑、内联改标题、OCR 回写索引同步、归组、清空未置顶与彻底清空回收站。
  */
 func TestClipMutationsClearUnpinnedAndEmptyTrash(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := openTestStore(t)
 	repo := store.Clips()
@@ -1001,6 +1007,7 @@ func TestClipMutationsClearUnpinnedAndEmptyTrash(t *testing.T) {
  * TestSettingsRepositoryAndServiceIntegration 验证 app_settings 持久化读写及与 settings.Service 的端到端集成。
  */
 func TestSettingsRepositoryAndServiceIntegration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	baseDir := t.TempDir()
 
@@ -1070,7 +1077,11 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 	store := openTestStore(t)
 	repo := store.Clips()
 
-	const totalRecords = 10000
+	// 竞态检测器下耗时没有性能含义，只核对检索结果，语料缩小到仍能覆盖全部查询的规模；万条与耗时红线由常规运行把关。
+	totalRecords, anchors := 10000, [3]int{1357, 4242, 8888}
+	if raceEnabled {
+		totalRecords, anchors = 1000, [3]int{137, 422, 888}
+	}
 	baseTime := time.Now().UTC().Add(-10 * time.Hour)
 	apps := []struct {
 		name   string
@@ -1141,17 +1152,17 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 
 		// 注入若干精确锚点记录用于精准命中校验。
 		switch i {
-		case 1357:
+		case anchors[0]:
 			ct = domain.ContentTypeImage
 			title = "琥珀截图性能报告"
 			ocr = "离线视觉引擎识别：琥珀毛玻璃检索延迟监控指标 P99 达标"
 			app = apps[5]
-		case 4242:
+		case anchors[1]:
 			ct = domain.ContentTypeCode
 			title = "sqlite_wal_benchmark.go"
 			body = "func EnforceRetentionPolicy(maxCount int) error { // 琥珀剪贴板核心引擎 }"
 			app = apps[0]
-		case 8888:
+		case anchors[2]:
 			ct = domain.ContentTypeText
 			title = "稀缺单字锚点 饕"
 			body = "用于验证一万条中文单字倒排索引极速命中：饕餮架构评审"
@@ -1177,7 +1188,7 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 	if err := repo.CreateBatch(ctx, items); err != nil {
 		t.Fatalf("CreateBatch 10k records failed: %v", err)
 	}
-	t.Logf("10,000 条模拟记录批量写入与 FTS5 建索引用时: %v", time.Since(insertStart))
+	t.Logf("%d 条模拟记录批量写入与 FTS5 建索引用时: %v", totalRecords, time.Since(insertStart))
 
 	queries := []struct {
 		name      string
@@ -1218,7 +1229,7 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 		{
 			name:      "高频英文函数前缀检索",
 			query:     domain.SearchQuery{Keyword: "HandlePasteboard"},
-			wantMin:   100,
+			wantMin:   totalRecords / 100,
 			wantTitle: "",
 		},
 	}
@@ -1251,7 +1262,7 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 		}
 
 		t.Logf("[10k FTS5] %-24s -> total=%d, elapsed=%v", tc.name, res.Total, elapsed)
-		if elapsed >= maxAllowed {
+		if !raceEnabled && elapsed >= maxAllowed {
 			t.Fatalf("[%s] search elapsed %v exceeded hard limit %v", tc.name, elapsed, maxAllowed)
 		}
 		totalDuration += elapsed
@@ -1262,7 +1273,7 @@ func TestFTS5Performance10kMixedCorpus(t *testing.T) {
 
 	avgDuration := totalDuration / time.Duration(len(queries))
 	t.Logf("[10k FTS5 汇总] 查询次数=%d, 平均耗时=%v, 最大单次耗时=%v (红线 < 50ms)", len(queries), avgDuration, maxDuration)
-	if avgDuration >= maxAllowed {
+	if !raceEnabled && avgDuration >= maxAllowed {
 		t.Fatalf("average FTS5 latency %v exceeded limit %v", avgDuration, maxAllowed)
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 const (
@@ -205,7 +207,7 @@ func (c *CursorListController) ensureWindow(bounds Rect) NativeWindow {
 		return win
 	}
 	opts := mygo.WindowOptions{
-		Title:             "AmberClipper 极速列表",
+		Title:             locales.QuickListWindow(),
 		Width:             bounds.Width,
 		Height:            bounds.Height,
 		Position:          &mygo.Point{X: bounds.X, Y: bounds.Y},

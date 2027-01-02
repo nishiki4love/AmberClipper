@@ -481,3 +481,87 @@ func TestExpirySchedulerDynamicTTLAndAutoPurge(t *testing.T) {
 		t.Fatalf("expected OnError callback to be invoked")
 	}
 }
+
+/**
+ * TestDetectRedactionTargetsPhoneEmailAndSecretIsolation 验证画布一键敏感打码的扩展检测：
+ * 1. 默认 DetectSecret 与 DetectAllSecrets 绝不对普通手机号与邮箱误触发自动销毁；
+ * 2. DetectRedactionTargets 在启用选项时准确提取手机号、邮箱与原有 6 类高危凭证的精确字节偏移区间且无重叠；
+ * 3. 长串数字、身份证号与银行卡号不会被重复拆分误判为手机号。
+ */
+func TestDetectRedactionTargetsPhoneEmailAndSecretIsolation(t *testing.T) {
+	if SecretKindPhone.Label() != "手机号" || SecretKindEmail.Label() != "邮箱" {
+		t.Fatalf("unexpected labels: phone=%q email=%q", SecretKindPhone.Label(), SecretKindEmail.Label())
+	}
+
+	// 普通手机号与邮箱不得触发默认剪贴板敏感凭证自动销毁规则。
+	plainContact := "联系人：张三，手机 13812345678 / +86 186-0001-2233，邮箱 alice.chen+dev@example.co.uk"
+	if match, ok := DetectSecret(plainContact); ok {
+		t.Fatalf("DetectSecret 不应对普通手机号和邮箱误触发自动销毁，实际命中: %+v", match)
+	}
+	if secrets := DetectAllSecrets(plainContact); len(secrets) != 0 {
+		t.Fatalf("DetectAllSecrets 不应包含手机号或邮箱，实际命中: %+v", secrets)
+	}
+
+	// 开启默认打码选项时应精确提取全部 2 个手机号与 1 个邮箱，且 Start/End 字节区间严格对应原文本。
+	matches := DetectRedactionTargets(plainContact, DefaultRedactionOptions())
+	if len(matches) != 3 {
+		t.Fatalf("期望命中 3 处打码目标，实际命中 %d: %+v", len(matches), matches)
+	}
+
+	wantKinds := []SecretKind{SecretKindPhone, SecretKindPhone, SecretKindEmail}
+	wantValues := []string{"13812345678", "+86 186-0001-2233", "alice.chen+dev@example.co.uk"}
+	for i, m := range matches {
+		if m.Kind != wantKinds[i] || m.Value != wantValues[i] {
+			t.Errorf("第 %d 处打码目标不符: got=(%s, %q) want=(%s, %q)", i, m.Kind, m.Value, wantKinds[i], wantValues[i])
+		}
+		if plainContact[m.Start:m.End] != m.Value {
+			t.Errorf("第 %d 处字节偏移不精确: slice=%q value=%q [%d:%d]", i, plainContact[m.Start:m.End], m.Value, m.Start, m.End)
+		}
+		if m.Masked == "" || m.Masked == m.Value {
+			t.Errorf("第 %d 处脱敏文本异常: %q", i, m.Masked)
+		}
+		if i > 0 && m.Start < matches[i-1].End {
+			t.Errorf("打码目标区间存在重叠: prev=%+v curr=%+v", matches[i-1], m)
+		}
+	}
+
+	// 单独启用邮箱或手机号时精准过滤。
+	onlyEmail := DetectRedactionTargets(plainContact, RedactionOptions{IncludeEmail: true})
+	if len(onlyEmail) != 1 || onlyEmail[0].Kind != SecretKindEmail {
+		t.Fatalf("仅开启邮箱打码时结果异常: %+v", onlyEmail)
+	}
+	onlyPhone := DetectRedactionTargets(plainContact, RedactionOptions{IncludePhone: true})
+	if len(onlyPhone) != 2 || onlyPhone[0].Kind != SecretKindPhone || onlyPhone[1].Kind != SecretKindPhone {
+		t.Fatalf("仅开启手机号打码时结果异常: %+v", onlyPhone)
+	}
+
+	// 高危凭证与手机号、邮箱混排：合并去重且高危凭证（API 密钥、身份证、银行卡）保持完整优先级。
+	validID := makeValidChineseID("13910519900307123")
+	validCard := makeValidLuhnNumber("622202138123456789")
+	mixed := "API: sk-live-9a8b7c6d5e4f3a2b1c0d7a9f | 邮箱 ops@amber.dev | 电话 139 8888 6666 | 证件 " + validID + " | 银行卡 " + validCard
+	mixedMatches := DetectRedactionTargets(mixed, DefaultRedactionOptions())
+	if len(mixedMatches) != 5 {
+		t.Fatalf("混排场景期望 5 处非重叠打码目标，实际得到 %d: %+v", len(mixedMatches), mixedMatches)
+	}
+	gotKindSet := make(map[SecretKind]int, len(mixedMatches))
+	for i, m := range mixedMatches {
+		gotKindSet[m.Kind]++
+		if mixed[m.Start:m.End] != m.Value {
+			t.Errorf("混排第 %d 处字节偏移不精确: slice=%q value=%q", i, mixed[m.Start:m.End], m.Value)
+		}
+		if i > 0 && m.Start < mixedMatches[i-1].End {
+			t.Errorf("混排结果存在区间重叠: prev=%+v curr=%+v", mixedMatches[i-1], m)
+		}
+	}
+	for _, k := range []SecretKind{SecretKindAPIKey, SecretKindEmail, SecretKindPhone, SecretKindChineseID, SecretKindBankCard} {
+		if gotKindSet[k] != 1 {
+			t.Errorf("混排场景缺少或重复命中类别 %q: counts=%+v", k, gotKindSet)
+		}
+	}
+
+	// 反例校验：长订单号、非 1[3-9] 号段、无效邮箱后缀不应误判。
+	nonSensitive := "订单号 138123456789012、固定编号 12012345678、假邮箱 test@localhost 与 bad..dot@example.com 与 foo@bar.123"
+	if falsePositives := DetectRedactionTargets(nonSensitive, DefaultRedactionOptions()); len(falsePositives) != 0 {
+		t.Fatalf("反例文本不应触发打码误报，实际命中: %+v", falsePositives)
+	}
+}

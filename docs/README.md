@@ -17,3 +17,10 @@
 | 2027-01-01 | 原生 Go UI 像素级视觉还原与质感打磨 | [2027-01-01-ui-visual-redesign.md](./2027-01-01-ui-visual-redesign.md) |
 | 2027-01-01 | P0 缺口补齐与 MVP 收口验收（含性能实测与公证清单） | [2027-01-01-mvp-p0-closure.md](./2027-01-01-mvp-p0-closure.md) |
 | 2027-01-01 | macOS 真窗口端到端测试与开发规范 | [2027-01-01-desktop-e2e.md](./2027-01-01-desktop-e2e.md) |
+| 2027-01-01 | 批次 1（P1）截图进阶、独立看图窗与多选拼图落地 | [2027-01-01-batch1-capture-viewer-collage.md](./2027-01-01-batch1-capture-viewer-collage.md) |
+| 2027-01-01 | 批次 2（P1）贴图进阶、24 小时回收站、顺序粘贴队列与本地文本工坊落地 | [2027-01-01-batch2-pin-trash-queue-textlab.md](./2027-01-01-batch2-pin-trash-queue-textlab.md) |
+| 2027-01-01 | 批次 3（P1）智能分组、屏幕共享自动模糊、加密私密分组与增强 OCR 框架落地 | [2027-01-01-batch3-smartrule-vault-ocr.md](./2027-01-01-batch3-smartrule-vault-ocr.md) |
+| 2027-01-01 | P1 + P2 研发交接文档（含历史断点现场与待用户决定的事项） | [2027-01-01-handoff-p1-p2.md](./2027-01-01-handoff-p1-p2.md) |
+| 2027-01-02 | 批次 4（P2）上下文关联、端到端加密同步、资料库迁移与中英文切换落地 | [2027-01-02-batch4-context-sync-migration-i18n.md](./2027-01-02-batch4-context-sync-migration-i18n.md) |
+| 2027-01-02 | 跨平台适配评估（Windows 11、Linux X11、Linux Wayland） | [2027-01-02-cross-platform-assessment.md](./2027-01-02-cross-platform-assessment.md) |
+| 2027-01-02 | P1 + P2 功能分支合并回 feat/v0.1.0-init（重复功能取舍、审查修复与性能复测） | [2027-01-02-merge-p1-p2-into-v0.1.0.md](./2027-01-02-merge-p1-p2-into-v0.1.0.md) |

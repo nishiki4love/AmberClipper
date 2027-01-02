@@ -54,6 +54,21 @@ type NativeWindow interface {
 }
 
 /**
+ * InputRegionSetter 为可选的窗口局部输入区接口，支持将无边框透明窗口的大部分区域穿透给底层应用，
+ * 仅保留指定矩形集合接收鼠标点击与悬停事件（用于滚动长截图采集态与桌面贴图穿透恢复点）。
+ */
+type InputRegionSetter interface {
+	SetInputRegion(rects []mygo.Rectangle)
+}
+
+/**
+ * TitleSetter 为可选的标题更新接口，界面语言切换后用来重新设置窗口标题。
+ */
+type TitleSetter interface {
+	SetTitle(title string)
+}
+
+/**
  * 创建原生窗口的工厂函数签名。
  */
 type WindowFactory func(opts mygo.WindowOptions) NativeWindow
@@ -835,10 +850,11 @@ type mygoWindowAdapter struct {
 	w *mygo.Window
 }
 
-func (a *mygoWindowAdapter) Show()         { a.w.Show() }
-func (a *mygoWindowAdapter) ShowInactive() { a.w.ShowInactive() }
-func (a *mygoWindowAdapter) Hide()         { a.w.Hide() }
-func (a *mygoWindowAdapter) Focus()        { a.w.Focus() }
+func (a *mygoWindowAdapter) SetTitle(title string) { a.w.SetTitle(title) }
+func (a *mygoWindowAdapter) Show()                 { a.w.Show() }
+func (a *mygoWindowAdapter) ShowInactive()         { a.w.ShowInactive() }
+func (a *mygoWindowAdapter) Hide()                 { a.w.Hide() }
+func (a *mygoWindowAdapter) Focus()                { a.w.Focus() }
 func (a *mygoWindowAdapter) IsVisible() bool {
 	return a.w.IsVisible()
 }
@@ -855,11 +871,14 @@ func (a *mygoWindowAdapter) SetOpacity(v float64)        { a.w.SetOpacity(v) }
 func (a *mygoWindowAdapter) SetContentProtection(v bool) { a.w.SetContentProtection(v) }
 func (a *mygoWindowAdapter) SetAlwaysOnTop(v bool)       { a.w.SetAlwaysOnTop(v) }
 func (a *mygoWindowAdapter) SetVibrancy(v mygo.Vibrancy) { a.w.SetVibrancy(v) }
-func (a *mygoWindowAdapter) OnMove(fn func()) func()     { return a.w.OnMove(fn) }
-func (a *mygoWindowAdapter) OnResize(fn func()) func()   { return a.w.OnResize(fn) }
-func (a *mygoWindowAdapter) OnBlur(fn func()) func()     { return a.w.OnBlur(fn) }
-func (a *mygoWindowAdapter) Update(fn func())            { a.w.Update(fn) }
-func (a *mygoWindowAdapter) Destroy()                    { a.w.Destroy() }
+func (a *mygoWindowAdapter) SetInputRegion(rects []mygo.Rectangle) {
+	a.w.SetInputRegion(rects)
+}
+func (a *mygoWindowAdapter) OnMove(fn func()) func()   { return a.w.OnMove(fn) }
+func (a *mygoWindowAdapter) OnResize(fn func()) func() { return a.w.OnResize(fn) }
+func (a *mygoWindowAdapter) OnBlur(fn func()) func()   { return a.w.OnBlur(fn) }
+func (a *mygoWindowAdapter) Update(fn func())          { a.w.Update(fn) }
+func (a *mygoWindowAdapter) Destroy()                  { a.w.Destroy() }
 func (a *mygoWindowAdapter) OnClose(fn func(bool) bool) func() {
 	return a.w.OnClose(func(e *mygo.CloseEvent) {
 		if fn != nil && fn(e.Quitting) {

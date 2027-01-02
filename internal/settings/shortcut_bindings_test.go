@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
+	"github.com/nishiki4love/AmberClipper/internal/usertext"
 )
 
 /**
@@ -45,8 +46,8 @@ func TestValidateShortcutCandidate(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, tc.cause) || !strings.Contains(err.Error(), tc.message) {
-				t.Fatalf("错误不符：%v", err)
+			if !errors.Is(err, tc.cause) || !strings.Contains(usertext.Reason(err), tc.message) {
+				t.Fatalf("错误不符：%v，展示=%q", err, usertext.Reason(err))
 			}
 		})
 	}

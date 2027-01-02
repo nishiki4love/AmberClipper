@@ -15,6 +15,7 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -25,6 +26,7 @@ import (
  */
 func PanelView(state *PanelState) func() {
 	return func() {
+		onLanguageSwitch(state.clearStaleToast)
 		RenderPanel(state)
 	}
 }
@@ -85,17 +87,41 @@ func RenderPanel(state *PanelState) {
 			// 浮层 1：空格速览弹窗。
 			QuickLookOverlay(state)
 
+			// 浮层 1.5：多选图片一键拼图配置浮层。
+			CollageModalOverlay(state)
+
+			// 浮层 1.8：动态模板填参实时预览窗。
+			if state.TemplateModal != nil {
+				TemplateModalOverlay(state.TemplateModal)
+			}
+
 			// 浮层 2：偏好设置内置覆盖层。
 			SettingsOverlay(state)
 
-			// 浮层 3：分组管理。
+			// 浮层 2.3：分组管理，新建与编辑分组时编辑器盖在它上面。
 			PinboardManagerOverlay(state)
 
-			// 浮层 4：按需权限引导浮层。
+			// 浮层 2.5：分组与规则编辑器，以及私密分组口令弹窗（后打开者在上）。
+			if state.PinboardEditor != nil {
+				PinboardEditorOverlay(state.PinboardEditor)
+			}
+			if state.VaultModal != nil {
+				VaultModalOverlay(state.VaultModal)
+			}
+
+			// 浮层 3：按需权限引导浮层。
 			PermissionGuideOverlay(state)
 
-			// 浮层 5：不可撤销操作二次确认（最高层级，Esc 优先关闭）。
-			ConfirmOverlay(state)
+			// 浮层 3.2：设备配对弹窗，有时限，盖在设置与引导之上。
+			SyncPairingOverlay(state)
+
+			// 浮层 3.5：资料库迁移锁定弹窗，进行中遮住全部操作。
+			StorageMigrationOverlay(state.StorageMigration)
+
+			// 浮层 4：通用不可撤销二次确认浮层（最高优先级，Esc 优先关闭）。
+			if state.ConfirmDialog != nil {
+				ConfirmDialogOverlay(state.ConfirmDialog)
+			}
 		})
 }
 
@@ -131,58 +157,27 @@ func quickPasteDigit(state *PanelState, mods ui.Modifiers, key ui.Key) (index in
 /**
  * registerPanelShortcuts 绑定剪切板主面板全部键盘操控快捷键：
  * 方向键切卡、1 至 9 速贴（含 ⇧ 纯文本）、↵ 与 ⇧↵ 粘贴、空格速览、⌘T 文本工坊、
- * ⌘[ / ⌘] 切组、⌘\ 居中、⌘F / 搜索与 Esc 逐层退出。
+ * ⌘[ / ⌘] 切组、⌘\ 居中、⌘F 或 / 搜索与 Esc 逐层退出。
+ * 作用于历史列表的键统一经 CanOperateHistory 守卫；回车与空格额外允许速览处于最上层时使用。
  */
 func registerPanelShortcuts(state *PanelState) {
-	// 方向键切卡（仅在无模态浮层打开时生效）。
-	ui.Shortcut(0, ui.KeyLeft, func() {
-		if !state.HasOpenOverlay() {
-			state.MoveSelectionByDirection(-1, 0)
-		}
-	})
-	ui.Shortcut(0, ui.KeyRight, func() {
-		if !state.HasOpenOverlay() {
-			state.MoveSelectionByDirection(1, 0)
-		}
-	})
-	ui.Shortcut(0, ui.KeyUp, func() {
-		if !state.HasOpenOverlay() {
-			state.MoveSelectionByDirection(0, -1)
-		}
-	})
-	ui.Shortcut(0, ui.KeyDown, func() {
-		if !state.HasOpenOverlay() {
-			state.MoveSelectionByDirection(0, 1)
-		}
-	})
+	onHistory := func(mods ui.Modifiers, key ui.Key, fn func()) {
+		ui.Shortcut(mods, key, func() {
+			if state.CanOperateHistory() {
+				fn()
+			}
+		})
+	}
 
-	// 回车直接粘贴与 ⇧↵ 纯文本粘贴（速览浏览态下同样支持直接回车粘贴）。
-	ui.Shortcut(0, ui.KeyEnter, func() {
-		if state.hasBlockingOverlay() ||
-			state.QuickLookEditMode.Peek() {
-			return
-		}
-		if state.QuickLookOpen.Peek() {
-			if item := state.QuickLookItem.Peek(); item != nil {
-				state.pasteItem(*item, false)
-				return
-			}
-		}
-		state.PasteSelected(false)
-	})
-	ui.Shortcut(ui.Shift, ui.KeyEnter, func() {
-		if state.hasBlockingOverlay() ||
-			state.QuickLookEditMode.Peek() {
-			return
-		}
-		if state.QuickLookOpen.Peek() {
-			if item := state.QuickLookItem.Peek(); item != nil {
-				state.pasteItem(*item, true)
-				return
-			}
-		}
-		state.PasteSelected(true)
-	})
+	// 方向键切卡。
+	onHistory(0, ui.KeyLeft, func() { state.MoveSelectionByDirection(-1, 0) })
+	onHistory(0, ui.KeyRight, func() { state.MoveSelectionByDirection(1, 0) })
+	onHistory(0, ui.KeyUp, func() { state.MoveSelectionByDirection(0, -1) })
+	onHistory(0, ui.KeyDown, func() { state.MoveSelectionByDirection(0, 1) })
+
+	// 回车直接粘贴与 ⇧↵ 纯文本粘贴，速览浏览态粘贴速览中的条目。
+	ui.Shortcut(0, ui.KeyEnter, func() { state.handlePasteKey(false) })
+	ui.Shortcut(ui.Shift, ui.KeyEnter, func() { state.handlePasteKey(true) })
 
 	// 数字键 1 至 9 速贴（含 ⇧1~⇧9 纯文本，修饰键组合见下方动态注册）。
 	digitKeys := []ui.Key{
@@ -190,18 +185,9 @@ func registerPanelShortcuts(state *PanelState) {
 		ui.Key4, ui.Key5, ui.Key6,
 		ui.Key7, ui.Key8, ui.Key9,
 	}
-	for i, key := range digitKeys {
-		idx := i
-		ui.Shortcut(0, key, func() {
-			if !state.HasOpenOverlay() {
-				state.PasteAtIndex(idx, false)
-			}
-		})
-		ui.Shortcut(ui.Shift, key, func() {
-			if !state.HasOpenOverlay() {
-				state.PasteAtIndex(idx, true)
-			}
-		})
+	for idx, key := range digitKeys {
+		onHistory(0, key, func() { state.PasteAtIndex(idx, false) })
+		onHistory(ui.Shift, key, func() { state.PasteAtIndex(idx, true) })
 	}
 
 	// 修饰键速贴随偏好设置重新注册：切换后旧组合立即失效，不会残留两套键位。
@@ -209,80 +195,75 @@ func registerPanelShortcuts(state *PanelState) {
 		return state.Settings.Get().QuickPasteModifier
 	}, func(m domain.QuickPasteModifier) {
 		mod := quickPasteMods(m)
-		for i, key := range digitKeys {
-			ui.Shortcut(mod, key, func() {
-				if !state.HasOpenOverlay() {
-					state.PasteAtIndex(i, false)
-				}
-			})
-			ui.Shortcut(mod|ui.Shift, key, func() {
-				if !state.HasOpenOverlay() {
-					state.PasteAtIndex(i, true)
-				}
-			})
+		for idx, key := range digitKeys {
+			onHistory(mod, key, func() { state.PasteAtIndex(idx, false) })
+			onHistory(mod|ui.Shift, key, func() { state.PasteAtIndex(idx, true) })
 		}
 	})
 
 	// ⌘⌫ 删除选中记录（多选时先确认）。
-	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() {
-		if !state.HasOpenOverlay() {
-			state.RequestDelete(state.SelectedItems())
-		}
-	})
+	onHistory(ui.Cmd, ui.KeyBackspace, func() { state.RequestDelete(state.actionItems()) })
 
-	// Space 打开或关闭空格速览（在权限引导、偏好设置与速览编辑态不拦截）。
-	ui.Shortcut(0, ui.KeySpace, func() {
-		if state.hasBlockingOverlay() ||
-			state.QuickLookEditMode.Peek() {
-			return
-		}
-		state.ToggleQuickLook()
-	})
+	// Space 打开或关闭空格速览。
+	ui.Shortcut(0, ui.KeySpace, func() { state.handleQuickLookKey() })
 
-	// ⌘T 文本工坊入口。
-	ui.Shortcut(ui.Cmd, ui.KeyT, func() {
-		if !state.HasOpenOverlay() {
-			if state.Actions.OnOpenTextWorkshop != nil {
-				state.Actions.OnOpenTextWorkshop()
-			} else {
-				state.ShowToast("文本工坊（⌘T）")
-			}
-		}
-	})
+	// ⌘T 文本工坊入口（携带当前聚焦条目）。
+	onHistory(ui.Cmd, ui.KeyT, state.OpenTextWorkshopForSelected)
+
+	// ⌘⇧C 将当前选中条目加入顺序粘贴队列。
+	onHistory(ui.Cmd|ui.Shift, ui.KeyC, state.EnqueueSelectedItem)
 
 	// ⌘[ 与 ⌘] 切换上一个 / 下一个分组。
-	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() {
-		if !state.SettingsOpen.Peek() && state.PermissionGuideKind.Peek() == PermissionGuideNone {
-			state.CyclePinboard(-1)
-		}
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, func() {
-		if !state.SettingsOpen.Peek() && state.PermissionGuideKind.Peek() == PermissionGuideNone {
-			state.CyclePinboard(1)
-		}
-	})
+	onHistory(ui.Cmd, ui.KeyBracketLeft, func() { state.CyclePinboard(-1) })
+	onHistory(ui.Cmd, ui.KeyBracketRight, func() { state.CyclePinboard(1) })
 
-	// ⌘\ 复位主面板居中。
-	ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() {
-		state.ResetCenter()
-	})
-
-	// ⌘F 与 / 聚焦顶部搜索框。
-	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
-		if !state.HasOpenOverlay() {
-			state.FocusSearch()
+	// ⌘\ 复位主面板居中，⌘F 与 / 聚焦顶部搜索框，回收站视图内同样可用。
+	withoutOverlay := func(fn func()) func() {
+		return func() {
+			if !state.HasOpenOverlay() {
+				fn()
+			}
 		}
-	})
-	ui.Shortcut(0, ui.KeySlash, func() {
-		if !state.HasOpenOverlay() {
-			state.FocusSearch()
-		}
-	})
+	}
+	ui.Shortcut(ui.Cmd, ui.KeyBackslash, withoutOverlay(state.ResetCenter))
+	ui.Shortcut(ui.Cmd, ui.KeyF, withoutOverlay(state.FocusSearch))
+	ui.Shortcut(0, ui.KeySlash, withoutOverlay(state.FocusSearch))
 
-	// Esc 逐层退出（权限引导 -> 偏好设置 -> 速览 -> 清空搜索/筛选 -> 收起筛选栏 -> 隐藏面板）。
+	// Esc 逐层退出。
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		state.HandleEscape()
 	})
+}
+
+/**
+ * handlePasteKey 处理回车粘贴：速览处于最上层时粘贴速览条目，否则粘贴列表选中条目。
+ * @returns 是否消费了按键。
+ */
+func (st *PanelState) handlePasteKey(plainText bool) bool {
+	if st.canOperateQuickLook() {
+		if item := st.QuickLookItem.Peek(); item != nil {
+			st.pasteItem(*item, plainText)
+			return true
+		}
+		return false
+	}
+	if !st.CanOperateHistory() {
+		return false
+	}
+	st.PasteSelected(plainText)
+	return true
+}
+
+/**
+ * handleQuickLookKey 处理空格：速览浏览态关闭速览，历史列表可操作时打开速览。
+ * @returns 是否消费了按键。
+ */
+func (st *PanelState) handleQuickLookKey() bool {
+	if st.canOperateQuickLook() || st.CanOperateHistory() {
+		st.ToggleQuickLook()
+		return true
+	}
+	return false
 }
 
 /**
@@ -321,9 +302,15 @@ func mainGlassPanel(state *PanelState) {
 			// 顶部隐形拖拽与双击复位热区（不占据文档流空间，悬停柔和浮现 36×4 半透明抓手条）。
 			panelHiddenDragHandle(state)
 
+			// 资料库暂时不可用时常驻，直到恢复：此时列表是旧内容，新复制的也存不进来。
+			ui.Show(func() bool { return state.LibraryOffline.Get().Active }, func() {
+				settingsErrorBar(state, func() string { return libraryOfflineText(state.LibraryOffline.Get()) })
+			})
+
 			// 轻量状态提示横幅（无边框微光底）。
 			ui.Show(func() bool {
-				return strings.TrimSpace(state.ToastMessage.Get()) != ""
+				// 设置浮层打开时提示改在设置标题下方显示，这里不再从浮层边缘露出半截。
+				return strings.TrimSpace(state.ToastMessage.Get()) != "" && !state.SettingsOpen.Get()
 			}, func() {
 				ui.Row().
 					Style(
@@ -341,52 +328,66 @@ func mainGlassPanel(state *PanelState) {
 							s.FontWeight(s.Medium),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 						)
-						borderlessActionButton(state, "关闭提示", false, func() {
+						borderlessActionButton(state, locales.PanelDismissNotice, false, func() {
 							state.ClearToast()
 						})
 					})
 			})
 
-			// 主体卡片区：依据当前 LayoutMode 自适应切换 3×2 网格 / 5 卡横向画廊 / 纵向单列抽屉。
-			ui.Box().
-				Style(
-					s.Width(s.Fill),
-					s.Grow(1),
-					s.MinHeight(160),
-				).
-				Children(func() {
-					ui.Show(func() bool {
-						return len(state.Items.Get()) == 0
-					}, func() {
-						emptyHistoryState(state)
-					}, func() {
-						ui.DynamicOn(func() window.PanelLayoutMode {
-							return state.LayoutMode.Get()
-						}, func(mode window.PanelLayoutMode) {
-							renderCardsForLayout(state, mode)
+			// 主体区域：按 ViewMode 在常规历史卡片流与 24 小时回收站视图之间切换。
+			ui.Show(func() bool {
+				return state.ViewMode.Get() == PanelViewTrash && state.TrashState != nil
+			}, func() {
+				ui.Column().
+					Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(160), s.Gap(10)).
+					Children(func() {
+						RenderTrashContent(state.TrashState)
+					})
+			}, func() {
+				// 主体卡片区：依据当前 LayoutMode 自适应切换 3×2 网格 / 5 卡横向画廊 / 纵向单列抽屉。
+				ui.Box().
+					Style(
+						s.Width(s.Fill),
+						s.Grow(1),
+						s.MinHeight(160),
+					).
+					Children(func() {
+						ui.Show(func() bool {
+							return len(state.Items.Get()) == 0
+						}, func() {
+							ui.Show(state.ActivePinboardLockedReactive, func() {
+								lockedPinboardPlaceholder(state)
+							}, func() {
+								emptyHistoryState(state)
+							})
+						}, func() {
+							ui.DynamicOn(func() window.PanelLayoutMode {
+								return state.LayoutMode.Get()
+							}, func(mode window.PanelLayoutMode) {
+								renderCardsForLayout(state, mode)
+							})
 						})
 					})
+
+				// 120 条分页懒加载入口（仍有更多历史时展示）。
+				ui.Show(func() bool {
+					return len(state.Items.Get()) > 0 && len(state.Items.Get()) < state.Total.Get()
+				}, func() {
+					ui.Row().
+						Style(s.Width(s.Fill), s.Justify(s.Center)).
+						Children(func() {
+							borderlessActionButton(state, locales.PanelLoadMore, true, func() {
+								state.LoadNextPage()
+							})
+						})
 				})
 
-			// 120 条分页懒加载入口（仍有更多历史时展示）。
-			ui.Show(func() bool {
-				return len(state.Items.Get()) > 0 && len(state.Items.Get()) < state.Total.Get()
-			}, func() {
-				ui.Row().
-					Style(s.Width(s.Fill), s.Justify(s.Center)).
-					Children(func() {
-						borderlessActionButton(state, "加载更多历史", true, func() {
-							state.LoadNextPage()
-						})
-					})
+				// 多选 >= 2 项时展开的无边框批量操作条（含 >= 2 张图片凸显「拼图」入口）。
+				BatchSelectionBar(state)
 			})
 
 			// 底部键盘流指令条。
-			ui.Show(func() bool { return len(state.MultiSelected.Get()) > 1 }, func() {
-				bulkActionBar(state)
-			}, func() {
-				FooterBar(state)
-			})
+			FooterBar(state)
 		})
 }
 
@@ -396,7 +397,7 @@ func mainGlassPanel(state *PanelState) {
  */
 func panelHiddenDragHandle(state *PanelState) {
 	ui.Row().
-		Label("拖拽区").
+		Label(locales.PanelDragArea).
 		Group().
 		DragWindow().
 		OnWindowDoubleClick(func() {
@@ -520,9 +521,9 @@ func emptyHistoryState(state *PanelState) {
 		Children(func() {
 			ui.Text(func() string {
 				if state.HasActiveFilterReactive() {
-					return "未找到匹配的剪贴板记录"
+					return locales.PanelNoMatches()
 				}
-				return "暂无剪贴板历史"
+				return locales.PanelEmpty()
 			}).Style(
 				sansFontAttr(),
 				s.FontSize(14),
@@ -532,10 +533,11 @@ func emptyHistoryState(state *PanelState) {
 
 			ui.Text(func() string {
 				if state.HasActiveFilterReactive() {
-					return "尝试更换关键词，或按 Esc 清空当前筛选"
+					return locales.PanelNoMatchesHint()
 				}
-				return "复制任意文本、链接、代码、色值或截图后将自动收录于此"
+				return locales.PanelEmptyHint()
 			}).Style(
+				s.TextAlign(s.Center),
 				sansFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
@@ -544,9 +546,48 @@ func emptyHistoryState(state *PanelState) {
 			ui.Show(func() bool {
 				return state.HasActiveFilterReactive()
 			}, func() {
-				borderlessPillButton(state, "清空筛选条件", nil, func() {
+				borderlessPillButton(state, locales.PanelClearFilters, nil, func() {
 					state.ClearSearchAndFilters()
 				})
 			})
+		})
+}
+
+/**
+ * lockedPinboardPlaceholder 渲染未解锁私密分组的安静占位：锁图标、说明与解锁入口。
+ */
+func lockedPinboardPlaceholder(state *PanelState) {
+	ui.Column().
+		Label(locales.PanelLockedGroupLabel).
+		Style(
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.MinHeight(220),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Gap(10),
+		).
+		Children(func() {
+			renderSVGIcon(IconLock, 26, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary }))
+			ui.Text(func() string {
+				if board, ok := findPinboard(state.Pinboards.Get(), state.ActivePinboardID.Get()); ok {
+					return locales.PanelGroupLocked(board.DisplayName())
+				}
+				return locales.PanelPrivateGroupLocked()
+			}).Style(
+				sansFontAttr(),
+				s.MaxWidth(420),
+				s.FontSize(14),
+				s.FontWeight(s.Semibold),
+				s.SingleLine(true),
+				s.Ellipsis("…"),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+			)
+			ui.Text(locales.PanelUnlockHint).Style(
+				sansFontAttr(),
+				s.FontSize(12),
+				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
+			)
+			borderlessPillButton(state, locales.PanelUnlockGroup, func() bool { return true }, state.RequestUnlockActivePinboard)
 		})
 }

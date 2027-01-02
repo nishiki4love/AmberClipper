@@ -7,13 +7,18 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nishiki4love/AmberClipper/internal/domain"
 )
 
 const (
@@ -92,6 +97,43 @@ func (tc *thumbnailCache) put(key string, bmp *ui.Bitmap) {
 }
 
 /**
+ * evictPaths 移除指定路径的全部尺寸位图与失败标记。
+ */
+func (tc *thumbnailCache) evictPaths(paths []string) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	drop := func(key string) bool {
+		return slices.ContainsFunc(paths, func(p string) bool {
+			p = strings.TrimSpace(p)
+			return p != "" && strings.HasPrefix(key, p+"#")
+		})
+	}
+	tc.order = slices.DeleteFunc(tc.order, drop)
+	maps.DeleteFunc(tc.entries, func(key string, _ *ui.Bitmap) bool { return drop(key) })
+	maps.DeleteFunc(tc.failed, func(key string, _ bool) bool { return drop(key) })
+}
+
+/**
+ * EvictThumbnails 清除指定磁盘路径的明文缩略图位图。条目移入私密分组后明文文件已删除，
+ * 已解码的像素也不应继续留在内存里。
+ */
+func EvictThumbnails(paths ...string) {
+	globalThumbCache.evictPaths(paths)
+}
+
+/**
+ * ClearThumbnails 清空全部按路径缓存的位图与失败标记。资料库换到新目录后，旧路径的缓存不会再被命中，只会占用内存。
+ */
+func ClearThumbnails() {
+	tc := globalThumbCache
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	clear(tc.entries)
+	clear(tc.failed)
+	tc.order = tc.order[:0]
+}
+
+/**
  * markFailed 记录读取或解码失败的路径键，避免重复触发无效磁盘 I/O。
  * @param key 缓存键。
  */
@@ -127,63 +169,224 @@ func resolvePreferredThumbPath(thumbPath, originalPath string) string {
  */
 func useAsyncThumbnail(pathFn func() string, maxSide int) *ui.Signal[*ui.Bitmap] {
 	c := ui.Current()
-	initialPath := ui.Untrack(func() string {
-		return strings.TrimSpace(pathFn())
-	})
-	var initialBmp *ui.Bitmap
-	if initialPath != "" {
-		if bmp, hit, _ := globalThumbCache.get(thumbCacheKey(initialPath, maxSide)); hit {
-			initialBmp = bmp
-		}
-	}
-	bmpSig := ui.NewSignal[*ui.Bitmap](initialBmp)
+	bmpSig := ui.NewSignal(cachedPathThumbnail(ui.Untrack(pathFn), maxSide))
 
 	ui.Effect(func() {
 		path := strings.TrimSpace(pathFn())
-		var canceled atomic.Bool
+		canceled := new(atomic.Bool)
+		ui.OnCleanup(func() {
+			canceled.Store(true)
+		})
+		loadPathThumbnail(c, bmpSig, path, maxSide, canceled)
+	})
+
+	return bmpSig
+}
+
+/**
+ * cachedPathThumbnail 同步查询已缓存位图，让重建的卡片首帧即可显示。
+ */
+func cachedPathThumbnail(path string, maxSide int) *ui.Bitmap {
+	if path = strings.TrimSpace(path); path == "" {
+		return nil
+	}
+	bmp, _, _ := globalThumbCache.get(thumbCacheKey(path, maxSide))
+	return bmp
+}
+
+/**
+ * postThumbnail 把位图写回信号，取消后丢弃。
+ */
+func postThumbnail(c *ui.Context, sig *ui.Signal[*ui.Bitmap], bmp *ui.Bitmap, canceled *atomic.Bool) {
+	PostUpdate(c, func() {
+		if !canceled.Load() && sig.Peek() != bmp {
+			sig.Set(bmp)
+		}
+	})
+}
+
+/**
+ * loadPathThumbnail 读取磁盘图片并解码，命中缓存时直接回写。须在 UI 线程的 Effect 内调用。
+ */
+func loadPathThumbnail(c *ui.Context, sig *ui.Signal[*ui.Bitmap], path string, maxSide int, canceled *atomic.Bool) {
+	if path == "" {
+		postThumbnail(c, sig, nil, canceled)
+		return
+	}
+	key := thumbCacheKey(path, maxSide)
+	if cached, hit, failed := globalThumbCache.get(key); hit || failed {
+		postThumbnail(c, sig, cached, canceled)
+		return
+	}
+
+	go func() {
+		if canceled.Load() {
+			return
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			globalThumbCache.markFailed(key)
+			postThumbnail(c, sig, nil, canceled)
+			return
+		}
+		if canceled.Load() {
+			return
+		}
+		bmp, err := ui.DecodeBitmapScaled(data, maxSide)
+		if err != nil || bmp == nil {
+			globalThumbCache.markFailed(key)
+			postThumbnail(c, sig, nil, canceled)
+			return
+		}
+		globalThumbCache.put(key, bmp)
+		postThumbnail(c, sig, bmp, canceled)
+	}()
+}
+
+/**
+ * secureThumbKey 标识一张加密条目的解密位图。
+ */
+type secureThumbKey struct {
+	itemID  int64
+	role    string
+	maxSide int
+}
+
+/**
+ * secureThumbEntry 记录位图及其所属私密分组，锁定时据此清除。
+ */
+type secureThumbEntry struct {
+	board int64
+	bmp   *ui.Bitmap
+}
+
+/**
+ * secureThumbCache 是加密条目专用的内存位图缓存，与按路径索引的普通缓存隔离。
+ * 每个分组维护一个纪元号，锁定时递增：解码任务在启动时记下纪元，写回时纪元不符即丢弃，
+ * 这样锁定之后才完成的解码既进不了缓存，也进不了界面信号。
+ */
+type secureThumbCache struct {
+	mu      sync.Mutex
+	epochs  map[int64]uint64
+	entries map[secureThumbKey]secureThumbEntry
+	order   []secureThumbKey
+}
+
+func newSecureThumbCache() *secureThumbCache {
+	return &secureThumbCache{epochs: map[int64]uint64{}, entries: map[secureThumbKey]secureThumbEntry{}}
+}
+
+/**
+ * begin 返回缓存位图与当前纪元，未命中时调用方应带着该纪元启动解码。
+ */
+func (sc *secureThumbCache) begin(board int64, key secureThumbKey) (*ui.Bitmap, uint64) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.entries[key].bmp, sc.epochs[board]
+}
+
+/**
+ * put 仅在纪元未变时写入位图，返回是否写入成功。
+ */
+func (sc *secureThumbCache) put(board int64, epoch uint64, key secureThumbKey, bmp *ui.Bitmap) bool {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.epochs[board] != epoch {
+		return false
+	}
+	if _, exists := sc.entries[key]; !exists {
+		if len(sc.order) >= maxThumbnailCacheEntries {
+			delete(sc.entries, sc.order[0])
+			sc.order = sc.order[1:]
+		}
+		sc.order = append(sc.order, key)
+	}
+	sc.entries[key] = secureThumbEntry{board: board, bmp: bmp}
+	return true
+}
+
+/**
+ * current 判断纪元是否仍然有效。
+ */
+func (sc *secureThumbCache) current(board int64, epoch uint64) bool {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.epochs[board] == epoch
+}
+
+/**
+ * purge 清除指定分组的全部位图并使在途解码失效。
+ */
+func (sc *secureThumbCache) purge(board int64) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.epochs[board]++
+	for key, entry := range sc.entries {
+		if entry.board == board {
+			delete(sc.entries, key)
+		}
+	}
+	sc.order = slices.DeleteFunc(sc.order, func(key secureThumbKey) bool {
+		_, ok := sc.entries[key]
+		return !ok
+	})
+}
+
+/**
+ * useItemThumbnail 为条目创建异步位图信号：普通条目按磁盘路径加载，加密条目经 OnLoadEncryptedMedia 取得解密字节。
+ * @param state 主面板状态。
+ * @param itemFn 响应式返回条目的函数。
+ * @param role 加密媒体角色（thumb / original）。
+ * @param maxSide 解码最长边。
+ */
+func useItemThumbnail(state *PanelState, itemFn func() domain.ClipItem, role string, maxSide int) *ui.Signal[*ui.Bitmap] {
+	pathOf := func(item domain.ClipItem) string {
+		if role == encryptedRoleOriginal {
+			return resolvePreferredThumbPath(item.MediaOriginalPath, item.MediaThumbPath)
+		}
+		return resolvePreferredThumbPath(item.MediaThumbPath, item.MediaOriginalPath)
+	}
+
+	c := ui.Current()
+	initial := ui.Untrack(itemFn)
+	var initialBmp *ui.Bitmap
+	if initial.IsEncrypted {
+		initialBmp, _ = state.secureThumbs.begin(itemPinboardID(initial), secureThumbKey{initial.ID, role, maxSide})
+	} else {
+		initialBmp = cachedPathThumbnail(pathOf(initial), maxSide)
+	}
+	sig := ui.NewSignal(initialBmp)
+
+	ui.Effect(func() {
+		item := itemFn()
+		// 锁定与解锁都要重新求值：前者撤下位图，后者重新加载。
+		unlocked := state.UnlockedPinboards.Get()
+		canceled := new(atomic.Bool)
 		ui.OnCleanup(func() {
 			canceled.Store(true)
 		})
 
-		if path == "" {
-			if bmpSig.Peek() != nil {
-				PostUpdate(c, func() {
-					if !canceled.Load() {
-						bmpSig.Set(nil)
-					}
-				})
-			}
+		if !item.IsEncrypted {
+			loadPathThumbnail(c, sig, pathOf(item), maxSide, canceled)
 			return
 		}
 
-		key := thumbCacheKey(path, maxSide)
-		if cached, hit, failed := globalThumbCache.get(key); hit {
-			if bmpSig.Peek() != cached {
-				PostUpdate(c, func() {
-					if !canceled.Load() {
-						bmpSig.Set(cached)
-					}
-				})
-			}
-			return
-		} else if failed {
-			if bmpSig.Peek() != nil {
-				PostUpdate(c, func() {
-					if !canceled.Load() {
-						bmpSig.Set(nil)
-					}
-				})
-			}
+		board := itemPinboardID(item)
+		loader := state.Actions.OnLoadEncryptedMedia
+		if loader == nil || itemLockedIn(item, unlocked) || (board > 0 && !unlocked[board]) {
+			postThumbnail(c, sig, nil, canceled)
 			return
 		}
-
-		go func(targetPath, cacheKey string) {
-			if canceled.Load() {
-				return
-			}
-			data, err := os.ReadFile(targetPath)
-			if err != nil || len(data) == 0 {
-				globalThumbCache.markFailed(cacheKey)
+		key := secureThumbKey{item.ID, role, maxSide}
+		cached, epoch := state.secureThumbs.begin(board, key)
+		if cached != nil {
+			postThumbnail(c, sig, cached, canceled)
+			return
+		}
+		go func() {
+			data, err := loadEncryptedMedia(loader, item, role)
+			if err != nil {
+				postThumbnail(c, sig, nil, canceled)
 				return
 			}
 			if canceled.Load() {
@@ -191,20 +394,44 @@ func useAsyncThumbnail(pathFn func() string, maxSide int) *ui.Signal[*ui.Bitmap]
 			}
 			bmp, err := ui.DecodeBitmapScaled(data, maxSide)
 			if err != nil || bmp == nil {
-				globalThumbCache.markFailed(cacheKey)
+				postThumbnail(c, sig, nil, canceled)
 				return
 			}
-			globalThumbCache.put(cacheKey, bmp)
-			if canceled.Load() {
+			if !state.secureThumbs.put(board, epoch, key, bmp) {
 				return
 			}
 			PostUpdate(c, func() {
-				if !canceled.Load() {
-					bmpSig.Set(bmp)
+				if !canceled.Load() && state.secureThumbs.current(board, epoch) {
+					sig.Set(bmp)
 				}
 			})
-		}(path, key)
+		}()
 	})
 
-	return bmpSig
+	return sig
+}
+
+/**
+ * loadEncryptedMedia 加载指定角色的解密字节，该角色缺失时回退到另一角色。
+ */
+func loadEncryptedMedia(loader func(domain.ClipItem, string) ([]byte, error), item domain.ClipItem, role string) ([]byte, error) {
+	data, err := loader(item, role)
+	if err == nil && len(data) > 0 {
+		return data, nil
+	}
+	fallback := encryptedRoleOriginal
+	if role == encryptedRoleOriginal {
+		fallback = encryptedRoleThumb
+	}
+	data, fallbackErr := loader(item, fallback)
+	if fallbackErr == nil && len(data) > 0 {
+		return data, nil
+	}
+	if err == nil {
+		err = fallbackErr
+	}
+	if err == nil {
+		err = errors.New("ui: encrypted media is empty")
+	}
+	return nil, err
 }

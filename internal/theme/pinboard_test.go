@@ -16,8 +16,8 @@ func TestPinboardColorsContrast(t *testing.T) {
 		}
 		for _, sw := range PinboardSwatches() {
 			for name, bg := range surfaces {
-				if ratio := ContrastRatio(th.PinboardColor(sw.Token), bg); ratio < minGraphicContrast {
-					t.Errorf("主题 %s 分组色 %s 在 %s 上对比度 %.2f:1 低于 3:1", th.ID, sw.Token, name, ratio)
+				if ratio := ContrastRatio(th.PinboardColor(sw), bg); ratio < minGraphicContrast {
+					t.Errorf("主题 %s 分组色 %s 在 %s 上对比度 %.2f:1 低于 3:1", th.ID, sw, name, ratio)
 				}
 			}
 		}

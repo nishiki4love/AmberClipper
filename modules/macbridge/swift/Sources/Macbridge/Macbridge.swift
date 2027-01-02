@@ -40,6 +40,10 @@ private enum MacBridgeConstants {
 
     /** macOS ANSI 键盘布局中字母 V 对应的虚拟键码（kVK_ANSI_V）。 */
     static let virtualKeyCodeV: CGKeyCode = 0x09
+    /** macOS Tab 键对应的虚拟键码（kVK_Tab = 48）。 */
+    static let virtualKeyCodeTab: CGKeyCode = 48
+    /** macOS Return 回车键对应的虚拟键码（kVK_Return = 36）。 */
+    static let virtualKeyCodeReturn: CGKeyCode = 36
 
     /** 除 PNG 之外尝试转码为 PNG 的常见剪贴板图像 UTI 顺序。 */
     static let fallbackImageTypes: [NSPasteboard.PasteboardType] = [
@@ -217,6 +221,36 @@ final class NativeBridge: Bridge {
     }
 
     /**
+     * 低功耗枚举当前正在运行的全部 macOS 应用（去重保留有效名称或 Bundle ID 项）。
+     * 单次调用仅访问内存中的 NSWorkspace.shared.runningApplications，不派生任何子进程。
+     * @returns 当前运行应用列表。
+     */
+    func runningApps() throws -> [AppInfo] {
+        let apps = NSWorkspace.shared.runningApplications
+        var result: [AppInfo] = []
+        result.reserveCapacity(apps.count)
+        for app in apps where !app.isTerminated {
+            let name = app.localizedName ?? ""
+            let bundleID = app.bundleIdentifier ?? ""
+            if name.isEmpty && bundleID.isEmpty {
+                continue
+            }
+            result.append(AppInfo(name: name, bundleID: bundleID))
+        }
+        return result
+    }
+
+    /**
+     * 订阅 NSWorkspace 应用启动与退出通知，实现零轮询、0% 空闲 CPU 的会议与录屏进程感知。
+     * 返回的观察者句柄在 close() 时立即移除全部通知监听并释放闭包引用。
+     * @param onChange 任意应用启动或退出时触发的通知闭包。
+     * @returns 实现 Closer 协议的监听句柄。
+     */
+    func watchWorkspaceApps(onChange: @escaping @Sendable () -> Void) -> any Closer {
+        WorkspaceAppWatcher(onChange: onChange)
+    }
+
+    /**
      * 静默检查当前进程是否具备辅助功能权限，绝不主动弹出系统授权对话框。
      * @returns 已授权返回 true，未授权返回 false。
      */
@@ -264,6 +298,76 @@ final class NativeBridge: Bridge {
         // 留出极短间隔，确保目标应用完整接收按下与抬起两个独立事件。
         usleep(5_000)
         keyUp.post(tap: .cgSessionEventTap)
+    }
+
+    /**
+     * 通过 CoreGraphics 向当前焦点应用发送单个受支持按键（tab=48，return/enter=36）。
+     * 先静默检查辅助功能权限，未授权立即返回 accessibilityDenied；不支持的按键名返回 invalidArgument。
+     * @param key 目标按键名称（大小写不敏感）。
+     */
+    func simulateKey(key: String) throws {
+        guard AXIsProcessTrusted() else {
+            throw MacbridgeError.accessibilityDenied
+        }
+
+        let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let keyCode: CGKeyCode
+        switch normalized {
+        case "tab":
+            keyCode = MacBridgeConstants.virtualKeyCodeTab
+        case "return", "enter":
+            keyCode = MacBridgeConstants.virtualKeyCodeReturn
+        default:
+            throw MacbridgeError.invalidArgument
+        }
+
+        let source = CGEventSource(stateID: .hidSystemState) ?? CGEventSource(stateID: .combinedSessionState)
+        guard
+            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        else {
+            throw MacbridgeError.eventPostFailed
+        }
+
+        keyDown.flags = []
+        keyUp.flags = []
+        keyDown.post(tap: .cgSessionEventTap)
+        usleep(5_000)
+        keyUp.post(tap: .cgSessionEventTap)
+    }
+
+    /**
+     * 通过 CoreGraphics 在指定全局逻辑坐标处投递像素单位滚轮事件，驱动滚动容器平滑滚动。
+     * 先静默检查辅助功能权限，未授权立即返回 accessibilityDenied 供上层降级为手动滚动拼接。
+     * @param x 目标点在主屏左上角逻辑坐标系中的水平位置（pt）。
+     * @param y 目标点在主屏左上角逻辑坐标系中的垂直位置（pt）。
+     * @param deltaYPixels 垂直滚动像素增量（负值向下滚动，正值向上回滚）。
+     */
+    func simulateScrollWheel(x: Double, y: Double, deltaYPixels: Int32) throws {
+        guard AXIsProcessTrusted() else {
+            throw MacbridgeError.accessibilityDenied
+        }
+        guard x.isFinite, y.isFinite else {
+            throw MacbridgeError.invalidArgument
+        }
+        if deltaYPixels == 0 {
+            return
+        }
+
+        let source = CGEventSource(stateID: .hidSystemState) ?? CGEventSource(stateID: .combinedSessionState)
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 1,
+            wheel1: deltaYPixels,
+            wheel2: 0,
+            wheel3: 0
+        ) else {
+            throw MacbridgeError.eventPostFailed
+        }
+
+        event.location = CGPoint(x: x, y: y)
+        event.post(tap: .cgSessionEventTap)
     }
 
     /**
@@ -448,6 +552,56 @@ final class NativeBridge: Bridge {
         guard NSWorkspace.shared.open(url) else {
             throw MacbridgeError.openFailed
         }
+    }
+}
+
+/**
+ * WorkspaceAppWatcher 封装 NSWorkspace 应用启动与退出通知观察者，
+ * 保证多线程并发关闭的幂等性与观察者资源的彻底释放。
+ */
+private final class WorkspaceAppWatcher: Closer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [NSObjectProtocol] = []
+    private var closed = false
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        let center = NSWorkspace.shared.notificationCenter
+        let launchToken = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            onChange()
+        }
+        let terminateToken = center.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            onChange()
+        }
+        self.tokens = [launchToken, terminateToken]
+    }
+
+    func close() throws {
+        lock.lock()
+        if closed {
+            lock.unlock()
+            return
+        }
+        closed = true
+        let pending = tokens
+        tokens.removeAll()
+        lock.unlock()
+
+        let center = NSWorkspace.shared.notificationCenter
+        for token in pending {
+            center.removeObserver(token)
+        }
+    }
+
+    deinit {
+        try? close()
     }
 }
 #endif

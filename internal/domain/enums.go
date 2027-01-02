@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/nishiki4love/AmberClipper/locales"
+)
 
 /**
  * ContentType 表示剪贴板与截图资料库支持的 10 类标准内容类型。
@@ -70,32 +74,32 @@ func (t ContentType) Valid() bool {
 }
 
 /**
- * Label 返回内容类型对应的简体中文展示名称。
+ * Label 返回内容类型对应的展示名称。，随界面语言变化，不可用于存储或比较
  */
 func (t ContentType) Label() string {
 	switch t {
 	case ContentTypeText:
-		return "文本"
+		return locales.DomainTypeText()
 	case ContentTypeRichText:
-		return "富文本"
+		return locales.DomainTypeRichText()
 	case ContentTypeCode:
-		return "代码"
+		return locales.DomainTypeCode()
 	case ContentTypeLink:
-		return "链接"
+		return locales.DomainTypeLink()
 	case ContentTypeImage:
-		return "图片"
+		return locales.DomainTypeImage()
 	case ContentTypeColor:
-		return "色值"
+		return locales.DomainTypeColor()
 	case ContentTypeFile:
-		return "文件"
+		return locales.DomainTypeFile()
 	case ContentTypeFolder:
-		return "文件夹"
+		return locales.DomainTypeFolder()
 	case ContentTypeTemplate:
-		return "模板"
+		return locales.DomainTypeTemplate()
 	case ContentTypeSecret:
-		return "敏感凭证"
+		return locales.DomainTypeSecret()
 	default:
-		return "未知"
+		return locales.CommonUnknown()
 	}
 }
 
@@ -119,16 +123,16 @@ func (s SourceType) Valid() bool {
 }
 
 /**
- * Label 返回来源类型的简体中文展示名称。
+ * Label 返回来源类型的展示名称，随界面语言变化，不可用于存储或比较。
  */
 func (s SourceType) Label() string {
 	switch s {
 	case SourceTypeLocalScreenshot:
-		return "本机截图"
+		return locales.DomainSourceScreenshot()
 	case SourceTypeSystemCopy:
-		return "系统复制"
+		return locales.DomainSourceSystemCopy()
 	default:
-		return "未知来源"
+		return locales.DomainSourceUnknown()
 	}
 }
 
@@ -413,30 +417,30 @@ func (a ShortcutAction) Valid() bool {
 }
 
 /**
- * Label 返回全局快捷键动作的简体中文名称，供设置页与冲突提示统一使用。
+ * Label 返回全局快捷键动作在当前语言下的名称，供设置页与冲突提示统一使用。
  */
 func (a ShortcutAction) Label() string {
 	switch a {
 	case ShortcutCaptureRegion:
-		return "区域截图"
+		return locales.SettingsKeyCapture()
 	case ShortcutCaptureRepeat:
-		return "重复上次区域截图"
+		return locales.SettingsKeyRepeat()
 	case ShortcutCaptureScroll:
-		return "滚动长截图"
+		return locales.SettingsKeyScroll()
 	case ShortcutCaptureOCR:
-		return "截图并离线 OCR"
+		return locales.SettingsKeyOCR()
 	case ShortcutTogglePanel:
-		return "呼出 / 隐藏主面板"
+		return locales.SettingsKeyPanel()
 	case ShortcutDirectPlainPaste:
-		return "无面板纯文本直贴"
+		return locales.SettingsKeyPlainPaste()
 	case ShortcutQuickList:
-		return "光标极速列表"
+		return locales.SettingsKeyQuickList()
 	case ShortcutResetPanel:
-		return "复位面板居中"
+		return locales.SettingsKeyResetPanel()
 	case ShortcutPrevPinboard:
-		return "上一个分组"
+		return locales.SettingsKeyPrevGroup()
 	case ShortcutNextPinboard:
-		return "下一个分组"
+		return locales.SettingsKeyNextGroup()
 	default:
 		return string(a)
 	}
@@ -463,17 +467,17 @@ func (f ImageFormat) Valid() bool {
 }
 
 /**
- * Label 返回截图图片格式对应的简体中文展示标签。
- * @returns 中文展示名称。
+ * Label 返回截图图片格式对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
  */
 func (f ImageFormat) Label() string {
 	switch f {
 	case ImageFormatPNG:
-		return "PNG 无损"
+		return locales.DomainImagePNG()
 	case ImageFormatJPG:
-		return "JPG 压缩"
+		return locales.DomainImageJPG()
 	default:
-		return "未知格式"
+		return locales.DomainImageUnknown()
 	}
 }
 
@@ -498,16 +502,567 @@ func (m ManualSaveMode) Valid() bool {
 }
 
 /**
- * Label 返回手动保存方式对应的简体中文展示标签。
- * @returns 中文展示名称。
+ * Label 返回手动保存方式对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
  */
 func (m ManualSaveMode) Label() string {
 	switch m {
 	case ManualSaveFixedDir:
-		return "固定目录"
+		return locales.DomainSaveFixedFolder()
 	case ManualSaveAskEachTime:
-		return "每次弹窗"
+		return locales.DomainSaveAskEachTime()
 	default:
-		return "未知方式"
+		return locales.DomainSaveUnknown()
 	}
+}
+
+/**
+ * WindowCaptureMode 表示窗口吸附截图时的捕获模式（矩形裁切或独立窗口透明阴影）。
+ */
+type WindowCaptureMode string
+
+const (
+	/** WindowCaptureModeRect 表示按窗口外接矩形裁切当前冻结画面。 */
+	WindowCaptureModeRect WindowCaptureMode = "rect"
+	/** WindowCaptureModeWindowShadow 表示独立捕获目标窗口并保留原生透明圆角与阴影。 */
+	WindowCaptureModeWindowShadow WindowCaptureMode = "window_shadow"
+)
+
+/**
+ * Valid 判断窗口捕获模式是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (m WindowCaptureMode) Valid() bool {
+	return m == WindowCaptureModeRect || m == WindowCaptureModeWindowShadow
+}
+
+/**
+ * Label 返回窗口捕获模式对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (m WindowCaptureMode) Label() string {
+	switch m {
+	case WindowCaptureModeRect:
+		return locales.DomainWindowCaptureRect()
+	case WindowCaptureModeWindowShadow:
+		return locales.DomainWindowCaptureShadow()
+	default:
+		return locales.DomainWindowCaptureUnknown()
+	}
+}
+
+/**
+ * ScrollCaptureState 表示滚动长截图会话当前的运行状态机阶段。
+ */
+type ScrollCaptureState string
+
+const (
+	/** ScrollCaptureStateIdle 表示尚未开始滚动采集的空闲或框选态。 */
+	ScrollCaptureStateIdle ScrollCaptureState = "idle"
+	/** ScrollCaptureStateAutoRunning 表示正在自动模拟滚轮抓帧拼接。 */
+	ScrollCaptureStateAutoRunning ScrollCaptureState = "auto_running"
+	/** ScrollCaptureStateManualRunning 表示缺少辅助功能权限时降级为手动缓慢滚动拼接。 */
+	ScrollCaptureStateManualRunning ScrollCaptureState = "manual_running"
+	/** ScrollCaptureStatePaused 表示用户主动暂停滚动采集。 */
+	ScrollCaptureStatePaused ScrollCaptureState = "paused"
+	/** ScrollCaptureStateGapWarning 表示帧重叠匹配中断，等待用户缓慢回滚衔接。 */
+	ScrollCaptureStateGapWarning ScrollCaptureState = "gap_warning"
+	/** ScrollCaptureStateCompleted 表示拼接完成并等待或已完成输出。 */
+	ScrollCaptureStateCompleted ScrollCaptureState = "completed"
+	/** ScrollCaptureStateCanceled 表示滚动长截图已被取消。 */
+	ScrollCaptureStateCanceled ScrollCaptureState = "canceled"
+)
+
+/**
+ * Valid 判断滚动长截图状态枚举是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (s ScrollCaptureState) Valid() bool {
+	switch s {
+	case ScrollCaptureStateIdle,
+		ScrollCaptureStateAutoRunning,
+		ScrollCaptureStateManualRunning,
+		ScrollCaptureStatePaused,
+		ScrollCaptureStateGapWarning,
+		ScrollCaptureStateCompleted,
+		ScrollCaptureStateCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * Label 返回滚动长截图状态对应的展示名称。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (s ScrollCaptureState) Label() string {
+	switch s {
+	case ScrollCaptureStateIdle:
+		return locales.DomainScrollIdle()
+	case ScrollCaptureStateAutoRunning:
+		return locales.DomainScrollAuto()
+	case ScrollCaptureStateManualRunning:
+		return locales.DomainScrollManual()
+	case ScrollCaptureStatePaused:
+		return locales.DomainScrollPaused()
+	case ScrollCaptureStateGapWarning:
+		return locales.DomainScrollGap()
+	case ScrollCaptureStateCompleted:
+		return locales.DomainScrollCompleted()
+	case ScrollCaptureStateCanceled:
+		return locales.DomainScrollCanceled()
+	default:
+		return locales.DomainScrollUnknown()
+	}
+}
+
+const (
+	/** BeautifyPresetWarmAmber 表示默认暖玉琥珀柔和渐变美化预设。 */
+	BeautifyPresetWarmAmber = "warm_amber"
+	/** BeautifyPresetIceMist 表示冰雾浅蓝清冷柔和渐变美化预设。 */
+	BeautifyPresetIceMist = "ice_mist"
+	/** BeautifyPresetSmokedSlate 表示烟熏岩灰深色沉静美化预设。 */
+	BeautifyPresetSmokedSlate = "smoked_slate"
+	/** BeautifyPresetPurePaper 表示素雅纸白纯色留白美化预设。 */
+	BeautifyPresetPurePaper = "pure_paper"
+
+	/** CollageModeVertical 表示多图纵向拼接长图模式。 */
+	CollageModeVertical = "vertical"
+	/** CollageModeHorizontal 表示多图横向对比拼接模式。 */
+	CollageModeHorizontal = "horizontal"
+	/** CollageModeGrid 表示多图宫格排版拼接模式。 */
+	CollageModeGrid = "grid"
+
+	/** CollageAlignStart 表示拼图子图靠起始边（左或顶）对齐。 */
+	CollageAlignStart = "start"
+	/** CollageAlignCenter 表示拼图子图居中对齐（默认）。 */
+	CollageAlignCenter = "center"
+	/** CollageAlignEnd 表示拼图子图靠末尾边（右或底）对齐。 */
+	CollageAlignEnd = "end"
+)
+
+/**
+ * AllBeautifyPresetIDs 返回全部内置截图美化预设标识的固定有序切片。
+ * @returns 内置美化预设 ID 切片。
+ */
+func AllBeautifyPresetIDs() []string {
+	return []string{
+		BeautifyPresetWarmAmber,
+		BeautifyPresetIceMist,
+		BeautifyPresetSmokedSlate,
+		BeautifyPresetPurePaper,
+	}
+}
+
+/**
+ * IsValidBeautifyPresetID 判断给定美化预设标识是否属于受支持的内置预设。
+ * @param id 候选预设 ID。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func IsValidBeautifyPresetID(id string) bool {
+	switch id {
+	case BeautifyPresetWarmAmber,
+		BeautifyPresetIceMist,
+		BeautifyPresetSmokedSlate,
+		BeautifyPresetPurePaper:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * IsValidCollageMode 判断给定多图拼接模式是否合法。
+ * @param mode 候选拼接模式。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func IsValidCollageMode(mode string) bool {
+	switch mode {
+	case CollageModeVertical, CollageModeHorizontal, CollageModeGrid:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * IsValidCollageAlign 判断给定拼图对齐方式是否合法。
+ * @param align 候选对齐方式。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func IsValidCollageAlign(align string) bool {
+	switch align {
+	case CollageAlignStart, CollageAlignCenter, CollageAlignEnd:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * PasteQueueOrder 表示顺序粘贴队列的出队顺序策略（先进先出或后进先出）。
+ */
+type PasteQueueOrder string
+
+const (
+	/** PasteQueueOrderFIFO 表示按入队先后顺序依次出队（默认）。 */
+	PasteQueueOrderFIFO PasteQueueOrder = "fifo"
+	/** PasteQueueOrderLIFO 表示按后进先出倒序依次出队。 */
+	PasteQueueOrderLIFO PasteQueueOrder = "lifo"
+)
+
+/**
+ * Valid 判断顺序粘贴队列出队方向是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (o PasteQueueOrder) Valid() bool {
+	return o == PasteQueueOrderFIFO || o == PasteQueueOrderLIFO
+}
+
+/**
+ * Label 返回顺序粘贴队列出队方向对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (o PasteQueueOrder) Label() string {
+	switch o {
+	case PasteQueueOrderFIFO:
+		return locales.DomainQueueFIFO()
+	case PasteQueueOrderLIFO:
+		return locales.DomainQueueLIFO()
+	default:
+		return locales.DomainQueueUnknown()
+	}
+}
+
+/**
+ * PasteQueueSuffixKey 表示队列每次出队粘贴后可选自动附加发送的键盘按键。
+ */
+type PasteQueueSuffixKey string
+
+const (
+	/** PasteQueueSuffixNone 表示出队粘贴后不附加任何按键（默认）。 */
+	PasteQueueSuffixNone PasteQueueSuffixKey = "none"
+	/** PasteQueueSuffixTab 表示出队粘贴后自动发送 Tab 键，适配表格横向连续填写。 */
+	PasteQueueSuffixTab PasteQueueSuffixKey = "tab"
+	/** PasteQueueSuffixEnter 表示出队粘贴后自动发送回车键（↵），适配表单或纵向连续填写。 */
+	PasteQueueSuffixEnter PasteQueueSuffixKey = "enter"
+)
+
+/**
+ * Valid 判断队列附加按键枚举是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (k PasteQueueSuffixKey) Valid() bool {
+	return k == PasteQueueSuffixNone || k == PasteQueueSuffixTab || k == PasteQueueSuffixEnter
+}
+
+/**
+ * Label 返回队列附加按键对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (k PasteQueueSuffixKey) Label() string {
+	switch k {
+	case PasteQueueSuffixNone:
+		return locales.DomainSuffixNone()
+	case PasteQueueSuffixTab:
+		return "Tab"
+	case PasteQueueSuffixEnter:
+		return locales.DomainSuffixReturn()
+	default:
+		return locales.DomainSuffixUnknown()
+	}
+}
+
+/**
+ * PasteQueueStatus 表示顺序粘贴队列条目的当前流转状态。
+ */
+type PasteQueueStatus string
+
+const (
+	/** PasteQueueStatusPending 表示待出队粘贴状态。 */
+	PasteQueueStatusPending PasteQueueStatus = "pending"
+	/** PasteQueueStatusDequeued 表示已出队粘贴且支持撤销回退状态。 */
+	PasteQueueStatusDequeued PasteQueueStatus = "dequeued"
+)
+
+/**
+ * Valid 判断队列条目状态是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (s PasteQueueStatus) Valid() bool {
+	return s == PasteQueueStatusPending || s == PasteQueueStatusDequeued
+}
+
+/**
+ * QueueSplitDelimiter 表示将单段文本拆分为多条入队时采用的分隔符策略。
+ */
+type QueueSplitDelimiter string
+
+const (
+	/** QueueSplitNewline 表示按换行符（\r\n 或 \n）逐行拆分入队。 */
+	QueueSplitNewline QueueSplitDelimiter = "newline"
+	/** QueueSplitComma 表示按中英文逗号（, 或 ，）拆分入队。 */
+	QueueSplitComma QueueSplitDelimiter = "comma"
+	/** QueueSplitTab 表示按制表符（\t）拆分入队。 */
+	QueueSplitTab QueueSplitDelimiter = "tab"
+)
+
+/**
+ * Valid 判断拆分入队分隔符是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (d QueueSplitDelimiter) Valid() bool {
+	return d == QueueSplitNewline || d == QueueSplitComma || d == QueueSplitTab
+}
+
+/**
+ * Label 返回拆分入队分隔符对应的展示标签。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (d QueueSplitDelimiter) Label() string {
+	switch d {
+	case QueueSplitNewline:
+		return locales.DomainSplitNewline()
+	case QueueSplitComma:
+		return locales.DomainSplitComma()
+	case QueueSplitTab:
+		return locales.DomainSplitTab()
+	default:
+		return locales.DomainSplitUnknown()
+	}
+}
+
+/**
+ * RuleMatchMode 表示智能分组规则树多个条件之间的组合逻辑（全部满足或任一满足）。
+ */
+type RuleMatchMode string
+
+const (
+	/** RuleMatchAll 表示规则树内全部条件均须满足（逻辑与 AND）。 */
+	RuleMatchAll RuleMatchMode = "all"
+	/** RuleMatchAny 表示规则树内满足任意一条条件即可命中（逻辑或 OR）。 */
+	RuleMatchAny RuleMatchMode = "any"
+)
+
+/**
+ * Valid 判断智能分组组合模式是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (m RuleMatchMode) Valid() bool {
+	return m == RuleMatchAll || m == RuleMatchAny
+}
+
+/**
+ * Label 返回智能分组组合模式对应的展示名称。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (m RuleMatchMode) Label() string {
+	switch m {
+	case RuleMatchAll:
+		return locales.DomainRuleMatchAll()
+	case RuleMatchAny:
+		return locales.DomainRuleMatchAny()
+	default:
+		return locales.DomainRuleMatchUnknown()
+	}
+}
+
+/**
+ * RuleField 表示智能分组单条规则条件所匹配的剪贴板条目属性字段。
+ */
+type RuleField string
+
+const (
+	/** RuleFieldContentType 表示按内容类型匹配（如 link、code、color）。 */
+	RuleFieldContentType RuleField = "content_type"
+	/** RuleFieldSourceApp 表示按来源应用名或 Bundle ID 匹配。 */
+	RuleFieldSourceApp RuleField = "source_app"
+	/** RuleFieldDomain 表示按正文或链接中的主机域名匹配。 */
+	RuleFieldDomain RuleField = "domain"
+	/** RuleFieldRegex 表示按正则表达式匹配标题或正文。 */
+	RuleFieldRegex RuleField = "regex"
+	/** RuleFieldCharCount 表示按正文字符数区间匹配。 */
+	RuleFieldCharCount RuleField = "char_count"
+)
+
+/**
+ * Valid 判断智能分组匹配字段枚举是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (f RuleField) Valid() bool {
+	switch f {
+	case RuleFieldContentType,
+		RuleFieldSourceApp,
+		RuleFieldDomain,
+		RuleFieldRegex,
+		RuleFieldCharCount:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * Label 返回智能分组匹配字段对应的展示名称。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (f RuleField) Label() string {
+	switch f {
+	case RuleFieldContentType:
+		return locales.DomainRuleFieldContentType()
+	case RuleFieldSourceApp:
+		return locales.DomainRuleFieldSourceApp()
+	case RuleFieldDomain:
+		return locales.DomainRuleFieldDomain()
+	case RuleFieldRegex:
+		return locales.DomainRuleFieldRegex()
+	case RuleFieldCharCount:
+		return locales.DomainRuleFieldCharCount()
+	default:
+		return locales.DomainRuleFieldUnknown()
+	}
+}
+
+/**
+ * RuleOperator 表示智能分组单条规则条件支持的比较运算符。
+ */
+type RuleOperator string
+
+const (
+	/** RuleOpIn 表示属性值属于给定候选集合之一。 */
+	RuleOpIn RuleOperator = "in"
+	/** RuleOpEq 表示属性值精确匹配目标值（文本类大小写不敏感）。 */
+	RuleOpEq RuleOperator = "eq"
+	/** RuleOpContains 表示属性值包含目标子串（大小写不敏感）。 */
+	RuleOpContains RuleOperator = "contains"
+	/** RuleOpMatches 表示属性值匹配给定正则表达式。 */
+	RuleOpMatches RuleOperator = "matches"
+	/** RuleOpGTE 表示数值大于等于下界。 */
+	RuleOpGTE RuleOperator = "gte"
+	/** RuleOpLTE 表示数值小于等于上界。 */
+	RuleOpLTE RuleOperator = "lte"
+	/** RuleOpBetween 表示数值位于闭区间 [Min, Max] 内。 */
+	RuleOpBetween RuleOperator = "between"
+)
+
+/**
+ * Valid 判断智能分组比较运算符枚举是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (o RuleOperator) Valid() bool {
+	switch o {
+	case RuleOpIn,
+		RuleOpEq,
+		RuleOpContains,
+		RuleOpMatches,
+		RuleOpGTE,
+		RuleOpLTE,
+		RuleOpBetween:
+		return true
+	default:
+		return false
+	}
+}
+
+/**
+ * Label 返回智能分组比较运算符对应的展示名称。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (o RuleOperator) Label() string {
+	switch o {
+	case RuleOpIn:
+		return locales.DomainRuleOpIn()
+	case RuleOpEq:
+		return locales.DomainRuleOpEquals()
+	case RuleOpContains:
+		return locales.DomainRuleOpContains()
+	case RuleOpMatches:
+		return locales.DomainRuleOpMatches()
+	case RuleOpGTE:
+		return locales.DomainRuleOpAtLeast()
+	case RuleOpLTE:
+		return locales.DomainRuleOpAtMost()
+	case RuleOpBetween:
+		return locales.DomainRuleOpBetween()
+	default:
+		return locales.DomainRuleOpUnknown()
+	}
+}
+
+/**
+ * OCREngine 表示截图与图片离线文字识别所使用的本地引擎后端。
+ */
+type OCREngine string
+
+const (
+	/** OCREngineAppleVision 表示默认零依赖 macOS 原生 Vision 离线识别引擎。 */
+	OCREngineAppleVision OCREngine = "apple_vision"
+	/** OCREngineLocalONNX 表示按需手动下载并经 SHA-256 校验的本地增强 ONNX 识别引擎。 */
+	OCREngineLocalONNX OCREngine = "local_onnx"
+)
+
+/**
+ * Valid 判断离线 OCR 引擎枚举是否合法。
+ * @returns 合法返回 true，否则返回 false。
+ */
+func (e OCREngine) Valid() bool {
+	return e == OCREngineAppleVision || e == OCREngineLocalONNX
+}
+
+/**
+ * Label 返回离线 OCR 引擎对应的展示名称。，随界面语言变化，不可用于存储或比较
+ * @returns 展示名称。
+ */
+func (e OCREngine) Label() string {
+	switch e {
+	case OCREngineAppleVision:
+		return locales.DomainOCRAppleVision()
+	case OCREngineLocalONNX:
+		return locales.DomainOCRLocalONNX()
+	default:
+		return locales.DomainOCRUnknown()
+	}
+}
+
+/**
+ * SyncTransport 表示多设备同步使用的传输方式。
+ */
+type SyncTransport string
+
+const (
+	/** SyncTransportNone 表示未选择传输方式，此时不会产生任何同步流量。 */
+	SyncTransportNone SyncTransport = "none"
+	/** SyncTransportWebDAV 表示经用户自备的 WebDAV 服务同步。 */
+	SyncTransportWebDAV SyncTransport = "webdav"
+	/** SyncTransportLAN 表示在局域网内与已配对设备直接同步。 */
+	SyncTransportLAN SyncTransport = "lan"
+)
+
+/**
+ * Valid 判断同步传输方式是否合法。
+ */
+func (t SyncTransport) Valid() bool {
+	return t == SyncTransportNone || t == SyncTransportWebDAV || t == SyncTransportLAN
+}
+
+/**
+ * InterfaceLanguage 表示界面显示语言，空值表示跟随系统。
+ */
+type InterfaceLanguage string
+
+const (
+	/** InterfaceLanguageSystem 表示跟随系统语言。 */
+	InterfaceLanguageSystem InterfaceLanguage = ""
+	/** InterfaceLanguageZhHans 表示简体中文。 */
+	InterfaceLanguageZhHans InterfaceLanguage = "zh-Hans"
+	/** InterfaceLanguageEn 表示英文。 */
+	InterfaceLanguageEn InterfaceLanguage = "en"
+)
+
+/**
+ * Valid 判断界面语言是否为受支持的取值。
+ */
+func (l InterfaceLanguage) Valid() bool {
+	return l == InterfaceLanguageSystem || l == InterfaceLanguageZhHans || l == InterfaceLanguageEn
 }

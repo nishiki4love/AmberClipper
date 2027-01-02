@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -21,6 +22,7 @@ func PermissionGuideOverlay(state *PanelState) {
 				OnClick(func() {
 					state.ClosePermissionGuide()
 				}).
+				Modal().
 				Style(
 					s.Position(s.Absolute),
 					s.Insets(0),
@@ -30,6 +32,8 @@ func PermissionGuideOverlay(state *PanelState) {
 					s.Background(bindBackdropScrim(state)),
 				).
 				Children(func() {
+					// 模态浮层会屏蔽主面板的窗口快捷键，Esc 须在层内登记。
+					ui.Shortcut(0, ui.KeyEscape, func() { state.HandleEscape() })
 					ui.Column().
 						OnClick(func() {}).
 						Style(
@@ -38,7 +42,7 @@ func PermissionGuideOverlay(state *PanelState) {
 								return s.Of(
 									s.Width(s.Fill),
 									s.MaxWidth(460),
-									s.Background(t.PanelGlass.WithAlpha(0.96).ToStyleColor()),
+									s.Background(t.PanelGlass.Over(t.Background).WithAlpha(1).ToStyleColor()),
 									s.Radius(t.Radius.XL),
 									s.Padding(22),
 									s.Gap(14),
@@ -78,49 +82,49 @@ func accessibilityGuideBody(state *PanelState) {
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(12)).
 		Children(func() {
-			ui.Text("需要「辅助功能」权限").Style(
+			ui.Text(locales.PermissionAccessibilityTitle).Style(
 				s.FontSize(16),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
 
-			ui.Text("直接粘贴与自动滚动长截图需要模拟按键或滚轮事件。若暂不授权，直接粘贴将平滑降级为「选中即复制」，您可手动按 ⌘V 粘贴，不影响离线记录与搜索。").Style(
+			ui.Text(locales.PermissionAccessibilityIntro).Style(
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 
-			permissionStepBox(state, []string{
-				"1. 点击下方「前往系统设置」打开隐私与安全性中的辅助功能列表",
-				"2. 勾选启用 AmberClipper 开关",
-				"3. 返回本窗口并点击「重新检测」立即恢复直接粘贴",
+			permissionStepBox(state, []func() string{
+				locales.PermissionAccessibilityStep1,
+				locales.PermissionAccessibilityStep2,
+				locales.PermissionAccessibilityStep3,
 			})
 
 			ui.Row().
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(8), s.Wrap(true)).
 				Children(func() {
-					borderlessPillButton(state, "暂不授权", nil, func() {
+					borderlessPillButton(state, locales.PermissionNotNow, nil, func() {
 						state.ClosePermissionGuide()
-						state.ShowToast("已保持选中即复制降级模式")
+						state.ShowToast(locales.PermissionCopyOnlyKept())
 					})
 
-					borderlessPillButton(state, "重新检测", nil, func() {
+					borderlessPillButton(state, locales.PermissionCheckAgain, nil, func() {
 						granted := false
 						if state.Actions.OnCheckAccessibility != nil {
 							granted = state.Actions.OnCheckAccessibility()
 						}
 						if granted {
 							state.ClosePermissionGuide()
-							state.ShowToast("已检测到辅助功能权限，直接粘贴已恢复")
+							state.ShowToast(locales.PermissionAccessibilityGranted())
 						} else {
-							state.ShowToast("尚未检测到辅助功能权限，请确认已勾选 AmberClipper")
+							state.ShowToast(locales.PermissionAccessibilityMissing())
 						}
 					})
 
-					borderlessPillButton(state, "前往系统设置", func() bool { return true }, func() {
+					borderlessPillButton(state, locales.PermissionOpenSettings, func() bool { return true }, func() {
 						if state.Actions.OnOpenAccessibilitySettings != nil {
 							state.Actions.OnOpenAccessibilitySettings()
 						} else {
-							state.ShowToast("正在打开系统设置：隐私与安全性 > 辅助功能")
+							state.ShowToast(locales.PermissionOpeningAccessibility())
 						}
 					})
 				})
@@ -134,58 +138,58 @@ func screenRecordingGuideBody(state *PanelState) {
 	ui.Column().
 		Style(s.Width(s.Fill), s.Gap(12)).
 		Children(func() {
-			ui.Text("需要「屏幕录制」权限").Style(
+			ui.Text(locales.PermissionScreenTitle).Style(
 				s.FontSize(16),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
 
-			ui.Text("区域截图、窗口吸附、实时取色与文字识别需要读取本机屏幕画面。").Style(
+			ui.Text(locales.PermissionScreenIntro).Style(
 				sansFontAttr(),
 				s.FontSize(12),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
 
-			permissionStepBox(state, []string{
-				"1. 点击下方「前往系统设置」打开隐私与安全性中的屏幕录制列表",
-				"2. 勾选启用 AmberClipper",
-				"3. 按 macOS 提示重新打开应用即可使用全部截图与取色功能",
+			permissionStepBox(state, []func() string{
+				locales.PermissionScreenStep1,
+				locales.PermissionScreenStep2,
+				locales.PermissionScreenStep3,
 			})
 
 			ui.Row().
 				Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Gap(8), s.Wrap(true)).
 				Children(func() {
-					borderlessPillButton(state, "稍后再说", nil, func() {
+					borderlessPillButton(state, locales.PermissionLater, nil, func() {
 						state.ClosePermissionGuide()
 					})
 
 					if state.Actions.OnCheckScreenRecording != nil {
-						borderlessPillButton(state, "重新检测权限", nil, func() {
+						borderlessPillButton(state, locales.PermissionScreenCheckAgain, nil, func() {
 							if state.Actions.OnCheckScreenRecording() {
 								state.ClosePermissionGuide()
-								state.ShowToast("已检测到屏幕录制权限，截图与取色功能已就绪")
+								state.ShowToast(locales.PermissionScreenGranted())
 							} else {
-								state.ShowToast("尚未检测到屏幕录制权限，请确认已勾选 AmberClipper")
+								state.ShowToast(locales.PermissionScreenMissing())
 							}
 						})
 					}
 
 					if state.Actions.OnRequestScreenRecording != nil {
-						borderlessPillButton(state, "请求屏幕录制权限", nil, func() {
+						borderlessPillButton(state, locales.PermissionScreenRequest, nil, func() {
 							if state.Actions.OnRequestScreenRecording() {
 								state.ClosePermissionGuide()
-								state.ShowToast("已获取屏幕录制权限，截图与取色功能已就绪")
+								state.ShowToast(locales.PermissionScreenAllowed())
 							} else {
-								state.ShowToast("已发起屏幕录制权限请求，请在系统设置中勾选 AmberClipper")
+								state.ShowToast(locales.PermissionScreenRequested())
 							}
 						})
 					}
 
-					borderlessPillButton(state, "前往系统设置", func() bool { return true }, func() {
+					borderlessPillButton(state, locales.PermissionOpenSettings, func() bool { return true }, func() {
 						if state.Actions.OnOpenScreenRecordingSettings != nil {
 							state.Actions.OnOpenScreenRecordingSettings()
 						} else {
-							state.ShowToast("正在打开系统设置：隐私与安全性 > 屏幕录制")
+							state.ShowToast(locales.PermissionOpeningScreen())
 						}
 					})
 				})
@@ -195,7 +199,7 @@ func screenRecordingGuideBody(state *PanelState) {
 /**
  * permissionStepBox 渲染无边框微沉降权限操作步骤清单容器。
  */
-func permissionStepBox(state *PanelState, steps []string) {
+func permissionStepBox(state *PanelState, steps []func() string) {
 	ui.Column().
 		Style(
 			s.Width(s.Fill),

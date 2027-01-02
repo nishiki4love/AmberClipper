@@ -469,3 +469,242 @@ func TestAppSettingsLegacyJSONCompatibility(t *testing.T) {
 		t.Error("非法 JSON 应返回解析错误")
 	}
 }
+
+/**
+ * TestBatch1EnumsBeautifyAndCollageSettings 验证批次 1 新增枚举、本地美化与拼图配置的默认值、
+ * 边界归一化以及旧版或局部 JSON 反序列化向后兼容行为。
+ */
+func TestBatch1EnumsBeautifyAndCollageSettings(t *testing.T) {
+	if !WindowCaptureModeRect.Valid() || !WindowCaptureModeWindowShadow.Valid() || WindowCaptureMode("other").Valid() {
+		t.Error("WindowCaptureMode 校验结果不符合预期")
+	}
+	if WindowCaptureModeRect.Label() != "矩形裁切" || WindowCaptureModeWindowShadow.Label() != "窗口透明阴影" {
+		t.Errorf("WindowCaptureMode 标签不符合预期: rect=%q shadow=%q",
+			WindowCaptureModeRect.Label(), WindowCaptureModeWindowShadow.Label())
+	}
+
+	scrollStates := []ScrollCaptureState{
+		ScrollCaptureStateIdle,
+		ScrollCaptureStateAutoRunning,
+		ScrollCaptureStateManualRunning,
+		ScrollCaptureStatePaused,
+		ScrollCaptureStateGapWarning,
+		ScrollCaptureStateCompleted,
+		ScrollCaptureStateCanceled,
+	}
+	for _, st := range scrollStates {
+		if !st.Valid() || st.Label() == "" || st.Label() == "未知状态" {
+			t.Errorf("ScrollCaptureState %q 校验或标签异常: %q", st, st.Label())
+		}
+	}
+	if ScrollCaptureState("unknown").Valid() {
+		t.Error("非法 ScrollCaptureState 不应通过校验")
+	}
+
+	if presets := AllBeautifyPresetIDs(); len(presets) != 4 {
+		t.Fatalf("期望 4 套美化预设，实际得到 %d", len(presets))
+	}
+	for _, pid := range AllBeautifyPresetIDs() {
+		if !IsValidBeautifyPresetID(pid) {
+			t.Errorf("内置美化预设 %q 应合法", pid)
+		}
+	}
+	if IsValidBeautifyPresetID("neon_glow") {
+		t.Error("非法美化预设不应通过校验")
+	}
+
+	// 验证默认配置精确对齐批次 1 契约。
+	defaults := DefaultAppSettings()
+	if defaults.DefaultWindowShadowCapture {
+		t.Error("DefaultWindowShadowCapture 默认应为 false")
+	}
+	if defaults.Beautify.Enabled ||
+		defaults.Beautify.PresetID != BeautifyPresetWarmAmber ||
+		defaults.Beautify.Padding != 32 ||
+		defaults.Beautify.CornerRadius != 12 ||
+		!defaults.Beautify.ShadowEnabled {
+		t.Errorf("默认 BeautifySettings 不符合规范: %+v", defaults.Beautify)
+	}
+	if defaults.Collage.Mode != CollageModeVertical ||
+		defaults.Collage.Spacing != 12 ||
+		defaults.Collage.Padding != 16 ||
+		defaults.Collage.Align != CollageAlignCenter ||
+		defaults.Collage.BackgroundHex != "#FAF8F4" {
+		t.Errorf("默认 CollageSettings 不符合规范: %+v", defaults.Collage)
+	}
+
+	// 验证非法值与越界值归一化。
+	dirty := DefaultAppSettings()
+	dirty.Beautify = BeautifySettings{
+		Enabled:       true,
+		PresetID:      "invalid_preset",
+		Padding:       -10,
+		CornerRadius:  999,
+		ShadowEnabled: false,
+	}
+	dirty.Collage = CollageSettings{
+		Mode:          "diagonal",
+		Spacing:       500,
+		Padding:       -8,
+		Align:         "justify",
+		BackgroundHex: "not-a-color",
+	}
+	norm := dirty.Normalize()
+	if norm.Beautify.PresetID != DefaultBeautifyPresetID ||
+		norm.Beautify.Padding != MinBeautifyPadding ||
+		norm.Beautify.CornerRadius != MaxBeautifyCornerRadius ||
+		!norm.Beautify.Enabled ||
+		norm.Beautify.ShadowEnabled {
+		t.Errorf("BeautifySettings 归一化结果不符合预期: %+v", norm.Beautify)
+	}
+	if norm.Collage.Mode != DefaultCollageMode ||
+		norm.Collage.Spacing != MaxCollageSpacing ||
+		norm.Collage.Padding != MinCollagePadding ||
+		norm.Collage.Align != DefaultCollageAlign ||
+		norm.Collage.BackgroundHex != DefaultCollageBackgroundHex {
+		t.Errorf("CollageSettings 归一化结果不符合预期: %+v", norm.Collage)
+	}
+
+	// 验证合法大小写与规范化色值保留。
+	clean := DefaultAppSettings()
+	clean.Beautify.PresetID = "  ICE_MIST "
+	clean.Beautify.Padding = 240
+	clean.Beautify.CornerRadius = -5
+	clean.Collage.Mode = " Grid "
+	clean.Collage.Align = " Start "
+	clean.Collage.BackgroundHex = " #1a2b3c "
+	cleanNorm := clean.Normalize()
+	if cleanNorm.Beautify.PresetID != BeautifyPresetIceMist ||
+		cleanNorm.Beautify.Padding != MaxBeautifyPadding ||
+		cleanNorm.Beautify.CornerRadius != MinBeautifyCornerRadius {
+		t.Errorf("BeautifySettings 合法大小写与钳制异常: %+v", cleanNorm.Beautify)
+	}
+	if cleanNorm.Collage.Mode != CollageModeGrid ||
+		cleanNorm.Collage.Align != CollageAlignStart ||
+		cleanNorm.Collage.BackgroundHex != "#1A2B3C" {
+		t.Errorf("CollageSettings 合法大小写与色值规范化异常: %+v", cleanNorm.Collage)
+	}
+
+	// 验证局部 JSON 反序列化：缺省 shadow_enabled 保持 true，显式关闭 false 与 0 值忠实保留。
+	partialJSON := `{
+		"default_window_shadow_capture": true,
+		"beautify": {"enabled": true},
+		"collage": {"mode": "horizontal"}
+	}`
+	var partial AppSettings
+	if err := json.Unmarshal([]byte(partialJSON), &partial); err != nil {
+		t.Fatalf("反序列化局部批次 1 JSON 失败: %v", err)
+	}
+	if !partial.DefaultWindowShadowCapture {
+		t.Error("default_window_shadow_capture 应反序列化为 true")
+	}
+	if !partial.Beautify.Enabled || !partial.Beautify.ShadowEnabled ||
+		partial.Beautify.PresetID != DefaultBeautifyPresetID || partial.Beautify.Padding != DefaultBeautifyPadding {
+		t.Errorf("局部 beautify JSON 应保留缺省默认值: %+v", partial.Beautify)
+	}
+	if partial.Collage.Mode != CollageModeHorizontal || partial.Collage.Spacing != DefaultCollageSpacing ||
+		partial.Collage.BackgroundHex != DefaultCollageBackgroundHex {
+		t.Errorf("局部 collage JSON 应保留缺省默认值: %+v", partial.Collage)
+	}
+
+	explicitFalseJSON := `{
+		"beautify": {"enabled": false, "shadow_enabled": false, "padding": 0, "corner_radius": 0},
+		"collage": {"spacing": 0, "padding": 0}
+	}`
+	var explicit AppSettings
+	if err := json.Unmarshal([]byte(explicitFalseJSON), &explicit); err != nil {
+		t.Fatalf("反序列化显式零值 JSON 失败: %v", err)
+	}
+	if explicit.Beautify.ShadowEnabled || explicit.Beautify.Padding != 0 || explicit.Beautify.CornerRadius != 0 {
+		t.Errorf("显式关闭的 shadow_enabled=false 与 0 像素值应忠实保留: %+v", explicit.Beautify)
+	}
+	if explicit.Collage.Spacing != 0 || explicit.Collage.Padding != 0 {
+		t.Errorf("显式设置的拼图 0 间距与 0 内边距应忠实保留: %+v", explicit.Collage)
+	}
+}
+
+/**
+ * TestBatch2TrashAndPasteQueueModels 验证批次 2 新增枚举、回收站保留时长与顺序粘贴队列配置的
+ * 默认值、边界归一化以及旧版 JSON 反序列化向后兼容行为。
+ */
+func TestBatch2TrashAndPasteQueueModels(t *testing.T) {
+	if !PasteQueueOrderFIFO.Valid() || !PasteQueueOrderLIFO.Valid() || PasteQueueOrder("random").Valid() {
+		t.Error("PasteQueueOrder 校验不符合预期")
+	}
+	if PasteQueueOrderFIFO.Label() == "" || PasteQueueOrderLIFO.Label() == "" {
+		t.Error("PasteQueueOrder 缺少中文标签")
+	}
+	for _, k := range []PasteQueueSuffixKey{PasteQueueSuffixNone, PasteQueueSuffixTab, PasteQueueSuffixEnter} {
+		if !k.Valid() || k.Label() == "" || k.Label() == "未知按键" {
+			t.Errorf("PasteQueueSuffixKey %q 校验或标签异常", k)
+		}
+	}
+	if PasteQueueSuffixKey("esc").Valid() {
+		t.Error("非法 PasteQueueSuffixKey 不应通过校验")
+	}
+	if !PasteQueueStatusPending.Valid() || !PasteQueueStatusDequeued.Valid() || PasteQueueStatus("done").Valid() {
+		t.Error("PasteQueueStatus 校验不符合预期")
+	}
+	for _, d := range []QueueSplitDelimiter{QueueSplitNewline, QueueSplitComma, QueueSplitTab} {
+		if !d.Valid() || d.Label() == "" || d.Label() == "未知分隔符" {
+			t.Errorf("QueueSplitDelimiter %q 校验或标签异常", d)
+		}
+	}
+	if QueueSplitDelimiter("space").Valid() {
+		t.Error("非法 QueueSplitDelimiter 不应通过校验")
+	}
+
+	defaults := DefaultAppSettings()
+	if defaults.TrashRetentionHours != DefaultTrashRetentionHours {
+		t.Errorf("默认回收站保留时长应为 24 小时，实际=%d", defaults.TrashRetentionHours)
+	}
+	if defaults.PasteQueue.Order != PasteQueueOrderFIFO ||
+		defaults.PasteQueue.SuffixKey != PasteQueueSuffixNone ||
+		defaults.PasteQueue.AutoEnqueue ||
+		defaults.PasteQueue.Paused ||
+		defaults.PasteQueue.MergeSeparator != "\n" {
+		t.Errorf("默认 PasteQueueSettings 不符合规范: %+v", defaults.PasteQueue)
+	}
+
+	dirty := DefaultAppSettings()
+	dirty.TrashRetentionHours = -5
+	dirty.PasteQueue = PasteQueueSettings{
+		Order:          PasteQueueOrder("bad"),
+		SuffixKey:      PasteQueueSuffixKey("bad"),
+		AutoEnqueue:    true,
+		Paused:         true,
+		MergeSeparator: ", ",
+	}
+	norm := dirty.Normalize()
+	if norm.TrashRetentionHours != DefaultTrashRetentionHours {
+		t.Errorf("非正回收站小时数应回退默认 24，实际=%d", norm.TrashRetentionHours)
+	}
+	if norm.PasteQueue.Order != PasteQueueOrderFIFO || norm.PasteQueue.SuffixKey != PasteQueueSuffixNone ||
+		!norm.PasteQueue.AutoEnqueue || !norm.PasteQueue.Paused || norm.PasteQueue.MergeSeparator != ", " {
+		t.Errorf("PasteQueueSettings 归一化异常: %+v", norm.PasteQueue)
+	}
+
+	dirty.TrashRetentionHours = 999
+	if got := dirty.Normalize().TrashRetentionHours; got != MaxTrashRetentionHours {
+		t.Errorf("超大回收站小时数应钳制为 %d，实际=%d", MaxTrashRetentionHours, got)
+	}
+
+	// 旧版 JSON 缺省 paste_queue 与 trash_retention_hours 自动补默认；显式空 merge_separator 保留。
+	var legacy AppSettings
+	if err := json.Unmarshal([]byte(`{"theme_pack":"amber"}`), &legacy); err != nil {
+		t.Fatalf("反序列化旧版 JSON 失败: %v", err)
+	}
+	if legacy.TrashRetentionHours != 24 || legacy.PasteQueue.MergeSeparator != "\n" {
+		t.Errorf("旧版 JSON 缺省批次 2 字段未补齐默认: hours=%d pq=%+v", legacy.TrashRetentionHours, legacy.PasteQueue)
+	}
+
+	var explicit AppSettings
+	if err := json.Unmarshal([]byte(`{"trash_retention_hours":48,"paste_queue":{"order":"lifo","suffix_key":"tab","auto_enqueue":true,"merge_separator":""}}`), &explicit); err != nil {
+		t.Fatalf("反序列化批次 2 JSON 失败: %v", err)
+	}
+	if explicit.TrashRetentionHours != 48 || explicit.PasteQueue.Order != PasteQueueOrderLIFO ||
+		explicit.PasteQueue.SuffixKey != PasteQueueSuffixTab || !explicit.PasteQueue.AutoEnqueue ||
+		explicit.PasteQueue.MergeSeparator != "" {
+		t.Errorf("显式批次 2 配置反序列化不符: hours=%d pq=%+v", explicit.TrashRetentionHours, explicit.PasteQueue)
+	}
+}

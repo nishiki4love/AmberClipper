@@ -383,6 +383,378 @@ func (s *Service) SetLastCaptureRegion(ctx context.Context, region *domain.LastC
 }
 
 /**
+ * DefaultWindowShadowCapture 返回窗口吸附截图是否默认启用独立窗口透明阴影捕获。
+ * @returns 开启返回 true，关闭返回 false。
+ */
+func (s *Service) DefaultWindowShadowCapture() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.DefaultWindowShadowCapture
+}
+
+/**
+ * SetDefaultWindowShadowCapture 持久化更新窗口吸附截图默认透明阴影捕获开关。
+ * @param ctx 上下文对象。
+ * @param enabled 是否默认保留窗口原生透明背景与阴影。
+ * @returns 持久化失败时返回错误。
+ */
+func (s *Service) SetDefaultWindowShadowCapture(ctx context.Context, enabled bool) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.DefaultWindowShadowCapture = enabled
+	})
+	return err
+}
+
+/**
+ * BeautifySettings 返回当前生效的本地截图美化偏好快照。
+ * @returns 当前归一化后的 BeautifySettings。
+ */
+func (s *Service) BeautifySettings() domain.BeautifySettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.Beautify
+}
+
+/**
+ * SetBeautifySettings 校验、归一化并持久化本地截图美化偏好设置。
+ * @param ctx 上下文对象。
+ * @param next 新的美化偏好配置（越界内边距、圆角或非法预设将自动归一化）。
+ * @returns 归一化并持久化后的最终 BeautifySettings 及可能的错误。
+ */
+func (s *Service) SetBeautifySettings(ctx context.Context, next domain.BeautifySettings) (domain.BeautifySettings, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.Beautify = next.Normalize()
+	})
+	if err != nil {
+		return domain.BeautifySettings{}, err
+	}
+	return saved.Beautify, nil
+}
+
+/**
+ * CollageSettings 返回当前生效的多选图片一键拼图偏好快照。
+ * @returns 当前归一化后的 CollageSettings。
+ */
+func (s *Service) CollageSettings() domain.CollageSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.Collage
+}
+
+/**
+ * SetCollageSettings 校验、归一化并持久化多选图片拼图偏好设置。
+ * @param ctx 上下文对象。
+ * @param next 新的拼图偏好配置（非法模式、对齐、色值或越界间距/外边距将自动归一化）。
+ * @returns 归一化并持久化后的最终 CollageSettings 及可能的错误。
+ */
+func (s *Service) SetCollageSettings(ctx context.Context, next domain.CollageSettings) (domain.CollageSettings, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.Collage = next.Normalize()
+	})
+	if err != nil {
+		return domain.CollageSettings{}, err
+	}
+	return saved.Collage, nil
+}
+
+/**
+ * TrashRetentionHours 返回当前生效的本地回收站保留小时数（默认 24 小时）。
+ * @returns 归一化后的回收站保留小时数。
+ */
+func (s *Service) TrashRetentionHours() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.current.TrashRetentionHours <= 0 {
+		return domain.DefaultTrashRetentionHours
+	}
+	return s.current.TrashRetentionHours
+}
+
+/**
+ * SetTrashRetentionHours 校验、边界归一化并持久化本地回收站保留小时数。
+ * @param ctx 上下文对象。
+ * @param hours 目标保留小时数（非正值回退 24，上限 168 小时）。
+ * @returns 归一化后的最终小时数及可能的持久化错误。
+ */
+func (s *Service) SetTrashRetentionHours(ctx context.Context, hours int) (int, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.TrashRetentionHours = hours
+	})
+	if err != nil {
+		return 0, err
+	}
+	return saved.TrashRetentionHours, nil
+}
+
+/**
+ * PasteQueueSettings 返回当前生效的顺序粘贴队列运行配置快照。
+ * @returns 当前归一化后的 PasteQueueSettings。
+ */
+func (s *Service) PasteQueueSettings() domain.PasteQueueSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.PasteQueue
+}
+
+/**
+ * SetPasteQueueSettings 校验、归一化并持久化顺序粘贴队列运行配置。
+ * @param ctx 上下文对象。
+ * @param next 新的队列配置（非法出队方向或附加按键自动回退默认值）。
+ * @returns 归一化并持久化后的 PasteQueueSettings 及可能的错误。
+ */
+func (s *Service) SetPasteQueueSettings(ctx context.Context, next domain.PasteQueueSettings) (domain.PasteQueueSettings, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.PasteQueue = next.Normalize()
+	})
+	if err != nil {
+		return domain.PasteQueueSettings{}, err
+	}
+	return saved.PasteQueue, nil
+}
+
+/**
+ * SmartRuleAutoAssign 返回新收录非敏感内容是否自动按智能分组规则归类。
+ */
+func (s *Service) SmartRuleAutoAssign() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.SmartRuleAutoAssign
+}
+
+/**
+ * SetSmartRuleAutoAssign 持久化更新智能分组自动归类总开关。
+ */
+func (s *Service) SetSmartRuleAutoAssign(ctx context.Context, enabled bool) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.SmartRuleAutoAssign = enabled
+	})
+	return err
+}
+
+/**
+ * ScreenShareAutoBlur 返回屏幕共享或录屏检测自动开启安全模糊开关状态。
+ */
+func (s *Service) ScreenShareAutoBlur() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.ScreenShareAutoBlur
+}
+
+/**
+ * SetScreenShareAutoBlur 持久化更新屏幕共享/录屏自动安全模糊开关。
+ */
+func (s *Service) SetScreenShareAutoBlur(ctx context.Context, enabled bool) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.ScreenShareAutoBlur = enabled
+	})
+	return err
+}
+
+/**
+ * ScreenShareProcessList 返回当前生效的会议与录屏进程匹配名单深拷贝。
+ */
+func (s *Service) ScreenShareProcessList() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, len(s.current.ScreenShareProcessList))
+	copy(out, s.current.ScreenShareProcessList)
+	return out
+}
+
+/**
+ * AddScreenShareProcess 向会议与录屏检测名单新增进程名或 Bundle 关键词（大小写不敏感去重）。
+ */
+func (s *Service) AddScreenShareProcess(ctx context.Context, proc string) error {
+	trimmed := strings.TrimSpace(proc)
+	if trimmed == "" {
+		return fmt.Errorf("%w: empty screen share process name", domain.ErrInvalidArgument)
+	}
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.ScreenShareProcessList = appendUniqueBundleID(cfg.ScreenShareProcessList, trimmed)
+	})
+	return err
+}
+
+/**
+ * RemoveScreenShareProcess 从会议与录屏检测名单移除指定进程名或 Bundle 关键词。
+ */
+func (s *Service) RemoveScreenShareProcess(ctx context.Context, proc string) error {
+	trimmed := strings.TrimSpace(proc)
+	if trimmed == "" {
+		return fmt.Errorf("%w: empty screen share process name", domain.ErrInvalidArgument)
+	}
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.ScreenShareProcessList = removeBundleID(cfg.ScreenShareProcessList, trimmed)
+	})
+	return err
+}
+
+/**
+ * ResetScreenShareProcessList 一键恢复主流视频会议与录屏软件默认检测名单。
+ */
+func (s *Service) ResetScreenShareProcessList(ctx context.Context) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.ScreenShareProcessList = domain.DefaultScreenShareProcessList()
+	})
+	return err
+}
+
+/**
+ * VaultAutoLockSeconds 返回加密私密分组默认的空闲自动锁定秒数（0 表示主面板隐藏即锁）。
+ */
+func (s *Service) VaultAutoLockSeconds() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.VaultAutoLockSeconds
+}
+
+/**
+ * SetVaultAutoLockSeconds 校验、边界归一化并持久化私密分组空闲自动锁定秒数（0..3600，负值回退默认 300 秒）。
+ */
+func (s *Service) SetVaultAutoLockSeconds(ctx context.Context, seconds int) (int, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.VaultAutoLockSeconds = seconds
+	})
+	if err != nil {
+		return 0, err
+	}
+	return saved.VaultAutoLockSeconds, nil
+}
+
+/**
+ * OCREngine 返回当前配置的离线 OCR 识别后端枚举（apple_vision 或 local_onnx）。
+ */
+func (s *Service) OCREngine() domain.OCREngine {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.current.OCREngine.Valid() {
+		return domain.OCREngineAppleVision
+	}
+	return s.current.OCREngine
+}
+
+/**
+ * SetOCREngine 校验并持久化当前离线 OCR 识别引擎偏好。
+ */
+func (s *Service) SetOCREngine(ctx context.Context, engine domain.OCREngine) (domain.OCREngine, error) {
+	if !engine.Valid() {
+		return "", fmt.Errorf("%w: invalid ocr engine %q", domain.ErrInvalidArgument, engine)
+	}
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.OCREngine = engine
+	})
+	if err != nil {
+		return "", err
+	}
+	return saved.OCREngine, nil
+}
+
+/**
+ * OCRModelID 返回当前选定的本地增强 ONNX OCR 模型标识。
+ */
+func (s *Service) OCRModelID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if strings.TrimSpace(s.current.OCRModelID) == "" {
+		return domain.DefaultOCRModelID
+	}
+	return s.current.OCRModelID
+}
+
+/**
+ * SetOCRModelID 持久化更新选定的本地增强 ONNX OCR 模型标识（空串自动回退默认模型标识）。
+ */
+func (s *Service) SetOCRModelID(ctx context.Context, modelID string) (string, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.OCRModelID = strings.TrimSpace(modelID)
+	})
+	if err != nil {
+		return "", err
+	}
+	return saved.OCRModelID, nil
+}
+
+/**
+ * SetSyncEnabled 持久化更新多设备同步总开关。是否真正运行还取决于传输方式，见 domain.AppSettings.SyncActive。
+ */
+func (s *Service) SetSyncEnabled(ctx context.Context, enabled bool) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.SyncEnabled = enabled })
+	return err
+}
+
+/**
+ * SetSyncTransport 校验并持久化同步传输方式。
+ */
+func (s *Service) SetSyncTransport(ctx context.Context, transport domain.SyncTransport) error {
+	if !transport.Valid() {
+		return fmt.Errorf("%w: invalid sync transport %q", domain.ErrInvalidArgument, transport)
+	}
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.SyncTransport = transport })
+	return err
+}
+
+/**
+ * SetSyncWebDAV 校验并持久化 WebDAV 地址与用户名，密码由调用方写入系统钥匙串。
+ * 地址非法或夹带凭证时返回 ErrInvalidArgument 并保持原配置，错误文本不包含地址内容。
+ * @returns 归一化后的地址。
+ */
+func (s *Service) SetSyncWebDAV(ctx context.Context, url, username string) (string, error) {
+	normalized, err := domain.NormalizeWebDAVURL(url)
+	if err != nil {
+		return "", err
+	}
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) {
+		cfg.SyncWebDAVURL = normalized
+		cfg.SyncWebDAVUsername = username
+	})
+	return saved.SyncWebDAVURL, err
+}
+
+/**
+ * SetSyncIntervalMinutes 归一化并持久化自动同步间隔（非正值回退 15 分钟，上限 24 小时）。
+ */
+func (s *Service) SetSyncIntervalMinutes(ctx context.Context, minutes int) (int, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.SyncIntervalMinutes = minutes })
+	return saved.SyncIntervalMinutes, err
+}
+
+/**
+ * SetSyncDeviceName 归一化并持久化本机在其他设备上的展示名称，空值由同步模块采用电脑名称。
+ */
+func (s *Service) SetSyncDeviceName(ctx context.Context, name string) (string, error) {
+	saved, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.SyncDeviceName = name })
+	return saved.SyncDeviceName, err
+}
+
+/**
+ * SetSyncIncludeImages 持久化更新是否同步图片原图。
+ */
+func (s *Service) SetSyncIncludeImages(ctx context.Context, enabled bool) error {
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.SyncIncludeImages = enabled })
+	return err
+}
+
+/**
+ * InterfaceLanguage 返回界面语言偏好，空值表示跟随系统。
+ */
+func (s *Service) InterfaceLanguage() domain.InterfaceLanguage {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.InterfaceLanguage
+}
+
+/**
+ * SetInterfaceLanguage 校验并持久化界面语言偏好。
+ */
+func (s *Service) SetInterfaceLanguage(ctx context.Context, language domain.InterfaceLanguage) error {
+	if !language.Valid() {
+		return fmt.Errorf("%w: unsupported interface language %q", domain.ErrInvalidArgument, language)
+	}
+	_, err := s.Update(ctx, func(cfg *domain.AppSettings) { cfg.InterfaceLanguage = language })
+	return err
+}
+
+/**
  * appendUniqueBundleID 按大小写不敏感去重规则向名单追加 Bundle ID。
  */
 func appendUniqueBundleID(list []string, target string) []string {

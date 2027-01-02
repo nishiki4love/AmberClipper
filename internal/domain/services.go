@@ -37,14 +37,71 @@ const (
  * CaptureRequest 描述发起屏幕捕获时的选项参数。
  */
 type CaptureRequest struct {
-	Mode              CaptureMode   `json:"mode"`
-	Delay             time.Duration `json:"delay,omitempty"`
-	PreserveShadow    bool          `json:"preserve_shadow,omitempty"`
-	AutoRunOCR        bool          `json:"auto_run_ocr,omitempty"`
-	HideMainPanel     bool          `json:"hide_main_panel,omitempty"`
-	OverrideRegion    *Rect         `json:"override_region,omitempty"`
-	PreferredDisplay  string        `json:"preferred_display,omitempty"`
-	AutoSaveDirectory string        `json:"auto_save_directory,omitempty"`
+	Mode              CaptureMode       `json:"mode"`
+	Delay             time.Duration     `json:"delay,omitempty"`
+	PreserveShadow    bool              `json:"preserve_shadow,omitempty"`
+	WindowID          uint32            `json:"window_id,omitempty"`
+	WindowMode        WindowCaptureMode `json:"window_mode,omitempty"`
+	AutoRunOCR        bool              `json:"auto_run_ocr,omitempty"`
+	HideMainPanel     bool              `json:"hide_main_panel,omitempty"`
+	OverrideRegion    *Rect             `json:"override_region,omitempty"`
+	PreferredDisplay  string            `json:"preferred_display,omitempty"`
+	AutoSaveDirectory string            `json:"auto_save_directory,omitempty"`
+}
+
+/**
+ * ScrollCaptureProgress 描述滚动长截图会话的实时状态、帧数、累计高度与缩略图预览信息。
+ */
+type ScrollCaptureProgress struct {
+	State          ScrollCaptureState `json:"state"`
+	FrameCount     int                `json:"frame_count"`
+	Width          int                `json:"width"`
+	TotalHeight    int                `json:"total_height"`
+	ManualMode     bool               `json:"manual_mode"`
+	WarningMessage string             `json:"warning_message,omitempty"`
+	PreviewPNG     []byte             `json:"-"`
+}
+
+/**
+ * ScrollCaptureCallbacks 定义滚动长截图执行期间向 UI 汇报进度、完成结果与错误的回调钩子。
+ */
+type ScrollCaptureCallbacks struct {
+	OnProgress func(progress ScrollCaptureProgress)
+	OnComplete func(result CaptureResult)
+	OnError    func(err error)
+}
+
+/**
+ * ScrollCaptureOptions 描述启动滚动长截图会话时的目标区域、高度上限与交互回调配置。
+ */
+type ScrollCaptureOptions struct {
+	DisplayID  string                 `json:"display_id,omitempty"`
+	Region     Rect                   `json:"region"`
+	MaxHeight  int                    `json:"max_height,omitempty"`
+	AutoScroll bool                   `json:"auto_scroll"`
+	Callbacks  ScrollCaptureCallbacks `json:"-"`
+}
+
+/**
+ * CollageRequest 描述多选图片一键拼图的输入集合与排版偏好。
+ */
+type CollageRequest struct {
+	ItemIDs           []int64         `json:"item_ids,omitempty"`
+	ImagePaths        []string        `json:"image_paths,omitempty"`
+	Settings          CollageSettings `json:"settings"`
+	Columns           int             `json:"columns,omitempty"`
+	AutoSaveToHistory bool            `json:"auto_save_to_history"`
+}
+
+/**
+ * CollageResult 封装多选图片拼图合成后的图像字节流、像素尺寸与可选入库记录。
+ */
+type CollageResult struct {
+	ImagePNG    []byte    `json:"-"`
+	Width       int       `json:"width"`
+	Height      int       `json:"height"`
+	SourceCount int       `json:"source_count"`
+	Item        *ClipItem `json:"item,omitempty"`
 }
 
 /**

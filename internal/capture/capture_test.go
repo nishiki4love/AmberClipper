@@ -837,8 +837,8 @@ func TestPermissionDeniedSilentInterception(t *testing.T) {
 	if env.capturer.CallCount("CaptureDisplayFrame") != 0 {
 		t.Fatalf("CaptureDisplayFrame must never be called when permission denied, got %d", env.capturer.CallCount("CaptureDisplayFrame"))
 	}
-	if _, err := svc.StartScrollCapture(context.Background(), domain.CaptureRequest{}); !errors.Is(err, ErrScrollCaptureNotEnabled) {
-		t.Fatalf("expected ErrScrollCaptureNotEnabled from StartScrollCapture, got %v", err)
+	if _, err := svc.StartScrollCapture(context.Background(), domain.CaptureRequest{}); !errors.Is(err, maccapture.ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied from StartScrollCapture when permission denied, got %v", err)
 	}
 }
 

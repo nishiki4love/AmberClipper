@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/settings"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
 	"github.com/nishiki4love/AmberClipper/internal/window"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -28,7 +30,6 @@ type manageHost struct {
 	merged    []int64
 	pasted    []int64
 	plain     []bool
-	boardGone map[int64]bool // 已删除分组 ID 到“是否连同记录”的映射
 	cleared   int
 	recording []bool
 	checks    int
@@ -38,10 +39,9 @@ type manageHost struct {
 func newManageHost(t *testing.T) *manageHost {
 	t.Helper()
 	h := &manageHost{
-		svc:       settings.NewService(settings.NewMemoryRepository(nil)),
-		boards:    append(samplePinboards(), domain.Pinboard{ID: 9, Name: "客户资料", ColorToken: "plum", SortOrder: 4}),
-		assigned:  map[int64]int64{},
-		boardGone: map[int64]bool{},
+		svc:      settings.NewService(settings.NewMemoryRepository(nil)),
+		boards:   append(samplePinboards(), domain.Pinboard{ID: 9, Name: "客户资料", ColorToken: "plum", SortOrder: 4}),
+		assigned: map[int64]int64{},
 	}
 	now := time.Unix(1_700_000_000, 0)
 	h.items = sampleClipItems(now)
@@ -54,9 +54,9 @@ func newManageHost(t *testing.T) *manageHost {
 			h.pasted = append(h.pasted, it.ID)
 			h.plain = append(h.plain, plain)
 		},
-		OnPasteMerged:        func(items []domain.ClipItem) { h.merged = itemIDs(items) },
+		OnMergePaste:         func(items []domain.ClipItem) { h.merged = itemIDs(items) },
 		OnDelete:             func(it domain.ClipItem) { h.deleted = append(h.deleted, it.ID) },
-		OnDeleteMany:         func(items []domain.ClipItem) { h.deleted = append(h.deleted, itemIDs(items)...) },
+		OnBatchDelete:        func(items []domain.ClipItem) { h.deleted = append(h.deleted, itemIDs(items)...) },
 		OnTogglePin:          record("pin"),
 		OnTriggerAnnotate:    record("annotate"),
 		OnTriggerPinToScreen: record("desktop"),
@@ -65,22 +65,15 @@ func newManageHost(t *testing.T) *manageHost {
 		OnRevealInFinder:     record("finder"),
 		OnPasteImageFile:     record("imagefile"),
 		OnRename:             func(it domain.ClipItem, title string) error { h.calls = append(h.calls, "rename:"+title); return nil },
-		OnAssignPinboard: func(ids []int64, board int64) error {
-			for _, id := range ids {
-				h.assigned[id] = board
+		OnAssignPinboard: func(items []domain.ClipItem, board int64) {
+			for _, it := range items {
+				h.assigned[it.ID] = board
 			}
-			return nil
 		},
-		OnCreatePinboard: func(name, color string) (domain.Pinboard, error) {
-			b := domain.Pinboard{ID: int64(10 + len(h.boards)), Name: name, ColorToken: color, SortOrder: len(h.boards) + 1}
-			h.boards = append(h.boards, b)
-			sync()
-			return b, nil
-		},
-		OnUpdatePinboard: func(b domain.Pinboard) error {
+		OnSetPinboardColor: func(id int64, token string) error {
 			for i := range h.boards {
-				if h.boards[i].ID == b.ID {
-					h.boards[i] = b
+				if h.boards[i].ID == id {
+					h.boards[i].ColorToken = token
 				}
 			}
 			sync()
@@ -91,16 +84,9 @@ func newManageHost(t *testing.T) *manageHost {
 			sync()
 			return nil
 		},
-		OnDeletePinboard: func(b domain.Pinboard, deleteItems bool) error {
-			h.boardGone[b.ID] = deleteItems
-			h.boards = slices.DeleteFunc(h.boards, func(x domain.Pinboard) bool { return x.ID == b.ID })
-			sync()
-			return nil
-		},
-		OnCountPinboardItems: func(int64) int { return 3 },
-		OnClearUnpinned:      func() { h.cleared++ },
-		OnShortcutRecording:  func(on bool) { h.recording = append(h.recording, on) },
-		OnCheckUpdates:       func() { h.checks++ },
+		OnClearUnpinnedHistory: func() { h.cleared++ },
+		OnShortcutRecording:    func(on bool) { h.recording = append(h.recording, on) },
+		OnCheckUpdates:         func() { h.checks++ },
 	})
 	h.st.Now.Set(now)
 	h.st.SetItems(h.items, len(h.items))
@@ -119,13 +105,6 @@ func (h *manageHost) panel(t *testing.T) *mygoui.Tester {
 }
 
 func cardLabel(h *manageHost, i int) string { return cardName(h.st, i) }
-
-func mustClick(t *testing.T, tt *mygoui.Tester, label string) {
-	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("点击“%s”失败: %v", label, err)
-	}
-}
 
 func center(t *testing.T, tt *mygoui.Tester, label string) mygoui.Point {
 	t.Helper()
@@ -155,6 +134,19 @@ func menuPick(t *testing.T, tt *mygoui.Tester, target string, path ...string) {
 	choose(t, tt, path...)
 }
 
+/** pickMenuText 点击菜单中的分组项。分组名同时出现在标签条上，因此按菜单项角色定位。 */
+func pickMenuText(t *testing.T, tt *mygoui.Tester, label string) {
+	t.Helper()
+	for _, a := range tt.AccessAll() {
+		if strings.TrimSpace(a.Name) == label && (a.Role == mygoui.RoleMenuItem || a.Role == mygoui.RoleMenuItemCheckBox) {
+			tt.ClickAt(mygoui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
+			tt.Advance(300 * time.Millisecond)
+			return
+		}
+	}
+	t.Fatalf("菜单中没有「%s」: %v", label, tt.Texts())
+}
+
 /** doubleClick 依次发送第一次与第二次按压，与系统双击事件序列一致。 */
 func doubleClick(tt *mygoui.Tester, p mygoui.Point) {
 	tt.ClickCount(p, 1)
@@ -171,64 +163,48 @@ func dragTo(tt *mygoui.Tester, from, to mygoui.Point) {
 }
 
 /**
- * TestPinboardManagerLifecycle 覆盖新建、重名拦截、改名、改色、排序与二选一删除。
+ * TestPinboardManagerLifecycle 覆盖管理浮层的改色、排序、进入编辑器、重名拦截与删除确认，以及 Esc 逐层关闭。
  */
 func TestPinboardManagerLifecycle(t *testing.T) {
 	h := newManageHost(t)
 	tt := h.panel(t)
 
-	mustClick(t, tt, "管理分组")
-	if !tt.Focused("新分组名称") {
-		t.Fatal("打开管理浮层应聚焦新分组名称")
-	}
-	tt.Type("客户资料")
-	tt.Key(0, mygoui.KeyEnter)
-	if !tt.HasText("已存在同名分组") || len(h.boards) != 4 {
-		t.Fatalf("重名应被拦截: %v", h.boards)
-	}
-	h.st.PinboardDraft.Set("")
+	h.st.OpenPinboardManager()
 	tt.Frame()
-	tt.Type("灵感")
-	mustClick(t, tt, "标识色 苔玉")
-	mustClick(t, tt, "新建分组")
-	if got := h.boards[len(h.boards)-1]; got.Name != "灵感" || got.ColorToken != "sage" {
-		t.Fatalf("新建结果不符: %+v", got)
-	}
-
-	mustClick(t, tt, "重命名 客户资料")
-	h.st.PinboardEditDraft.Set("重要客户")
-	tt.Key(0, mygoui.KeyEnter)
-	if !slices.ContainsFunc(h.boards, func(b domain.Pinboard) bool { return b.ID == 9 && b.Name == "重要客户" }) {
-		t.Fatalf("重命名未生效: %v", h.boards)
-	}
-	if _, ok := tt.Find("重命名 常用片段"); ok {
-		t.Fatal("预置分组不应提供重命名")
-	}
-
-	mustClick(t, tt, "修改颜色 重要客户")
+	mustClick(t, tt, "更改标识色 客户资料")
 	choose(t, tt, "静蓝")
-	mustClick(t, tt, "上移 重要客户")
+	mustClick(t, tt, "上移分组 客户资料")
 	if i := h.st.pinboardIndex(9); i != 2 || h.boards[i].ColorToken != "indigo" {
 		t.Fatalf("改色或排序未生效: index=%d %+v", i, h.boards)
 	}
+	if _, ok := tt.Find("删除分组 常用片段"); ok {
+		t.Fatal("预置分组不应提供删除")
+	}
 
-	mustClick(t, tt, "删除 重要客户")
-	if !tt.HasText("组内有 3 条记录") || !tt.HasText("仅删除分组") {
+	// 管理浮层之上继续打开编辑器与删除确认，Esc 只关闭最上层。
+	mustClick(t, tt, "编辑分组 客户资料")
+	if !h.st.PinboardEditor.Open.Peek() {
+		t.Fatal("编辑应打开分组编辑器")
+	}
+	h.st.PinboardEditor.Name.Set("常用片段")
+	tt.Frame()
+	mustClick(t, tt, "保存分组")
+	if !h.st.PinboardEditor.Open.Peek() || !tt.HasText("已有同名分组「常用片段」") {
+		t.Fatalf("重名应被拦截: %v", tt.Texts())
+	}
+	tt.Key(0, mygoui.KeyEscape)
+	tt.Frame()
+	if h.st.PinboardEditor.Open.Peek() || !h.st.PinboardManagerOpen.Peek() {
+		t.Fatal("Esc 应只关闭编辑器，保留管理浮层")
+	}
+	mustClick(t, tt, "删除分组 客户资料")
+	if !tt.HasText("仅删分组保留历史") || !tt.HasText("连同记录移入回收站") {
 		t.Fatalf("删除应给出二选一说明: %v", tt.Texts())
 	}
 	tt.Key(0, mygoui.KeyEnter)
-	if len(h.boardGone) != 0 || h.st.ConfirmOpen.Peek() {
-		t.Fatal("默认焦点应在取消，回车不得执行删除")
-	}
-	mustClick(t, tt, "删除 重要客户")
-	mustClick(t, tt, "连同记录一起删除")
-	if withItems, ok := h.boardGone[9]; !ok || !withItems {
-		t.Fatalf("应连同记录删除: %v", h.boardGone)
-	}
-	mustClick(t, tt, "删除 灵感")
-	mustClick(t, tt, "仅删除分组")
-	if withItems, ok := h.boardGone[14]; !ok || withItems {
-		t.Fatalf("应仅删除分组: %v", h.boardGone)
+	tt.Frame()
+	if len(h.calls) != 0 || h.st.ConfirmDialog.Open.Peek() {
+		t.Fatalf("默认焦点应在取消，回车不得执行删除: %v", h.calls)
 	}
 	tt.Key(0, mygoui.KeyEscape)
 	if h.st.PinboardManagerOpen.Peek() {
@@ -248,7 +224,11 @@ func TestPinboardTabMenuAndDrag(t *testing.T) {
 	if h.assigned[h.items[1].ID] != 2 {
 		t.Fatalf("拖放归类未生效: %v", h.assigned)
 	}
-	dragTo(tt, card, center(t, tt, allHistoryLabel))
+	board := int64(2)
+	h.items[1].PinboardID = &board
+	h.st.SetItems(h.items, len(h.items))
+	tt.Frame()
+	dragTo(tt, card, center(t, tt, "全部历史"))
 	if got, ok := h.assigned[h.items[1].ID]; !ok || got != 0 {
 		t.Fatalf("拖到全部历史应移出分组: %v", h.assigned)
 	}
@@ -261,14 +241,14 @@ func TestPinboardTabMenuAndDrag(t *testing.T) {
 		t.Fatalf("右移未生效: %v", h.boards)
 	}
 	menuPick(t, tt, "代码与色值", "标识色", "藕紫")
-	if b, _ := h.st.pinboardByID(3); b.ColorToken != "plum" {
+	if b, _ := findPinboard(h.boards, 3); b.ColorToken != "plum" {
 		t.Fatalf("标签改色未生效: %+v", b)
 	}
 	if err := tt.RightClick("代码与色值"); err != nil {
 		t.Fatal(err)
 	}
-	_ = tt.Click("删除分组…")
-	if h.st.ConfirmOpen.Peek() {
+	_ = tt.Click("删除分组")
+	if h.st.ConfirmDialog.Open.Peek() {
 		t.Fatal("预置分组不应可删除")
 	}
 }
@@ -279,7 +259,9 @@ func TestPinboardTabMenuAndDrag(t *testing.T) {
 func TestMultiSelectMergeAndDelete(t *testing.T) {
 	h := newManageHost(t)
 	// 仅保留可合并文本，避免卡片滚出可视区。
-	h.items = slices.DeleteFunc(h.items, func(it domain.ClipItem) bool { return !isMergeableText(it) })
+	h.items = slices.DeleteFunc(h.items, func(it domain.ClipItem) bool {
+		return it.IsSecret || it.ContentType == domain.ContentTypeSecret || it.ContentType == domain.ContentTypeImage || it.ContentType == domain.ContentTypeFile
+	})
 	if len(h.items) < 3 {
 		t.Fatalf("样本文本不足: %d", len(h.items))
 	}
@@ -296,7 +278,7 @@ func TestMultiSelectMergeAndDelete(t *testing.T) {
 	if want := []int64{h.items[2].ID, h.items[0].ID}; !slices.Equal(h.st.MultiSelected.Peek(), want) {
 		t.Fatalf("⌘ 多选=%v want=%v", h.st.MultiSelected.Peek(), want)
 	}
-	if !tt.HasText("已选 2 条") {
+	if !tt.HasText("已选 2 项") {
 		t.Fatal("应显示批量操作条")
 	}
 	mustClick(t, tt, "合并粘贴")
@@ -312,7 +294,7 @@ func TestMultiSelectMergeAndDelete(t *testing.T) {
 	if got := h.st.MultiSelected.Peek(); len(got) != 3 {
 		t.Fatalf("⇧ 连选=%v", got)
 	}
-	menuPick(t, tt, cardLabel(h, 1), "归类到分组", "客户资料")
+	menuPick(t, tt, cardLabel(h, 1), "归入分组（已选 3 项）", "客户资料")
 	if len(h.assigned) != 3 {
 		t.Fatalf("批量归类=%v", h.assigned)
 	}
@@ -320,7 +302,7 @@ func TestMultiSelectMergeAndDelete(t *testing.T) {
 	mustClick(t, tt, cardLabel(h, 0))
 	clickWith(mygoui.Shift, 1)
 	tt.Key(mygoui.Cmd, mygoui.KeyBackspace)
-	if len(h.deleted) != 0 || !tt.HasText("删除选中记录") {
+	if len(h.deleted) != 0 || !tt.HasText("确认批量删除") {
 		t.Fatalf("批量删除应先确认: %v", h.deleted)
 	}
 	mustClick(t, tt, "删除 2 条")
@@ -378,7 +360,7 @@ func TestCardContextMenu(t *testing.T) {
 		return slices.IndexFunc(h.items, func(it domain.ClipItem) bool { return it.ContentType == ct })
 	}
 	img := cardLabel(h, byType(domain.ContentTypeImage))
-	for _, step := range [][2]string{{"标注", "annotate"}, {"贴到桌面", "desktop"}, {"提取文字", "ocr"}, {"置顶", "pin"}} {
+	for _, step := range [][2]string{{"标注", "annotate"}, {"贴图", "desktop"}, {"提字", "ocr"}, {"置顶", "pin"}} {
 		menuPick(t, tt, img, step[0])
 		if h.calls[len(h.calls)-1] != step[1] {
 			t.Fatalf("菜单“%s”触发 %v", step[0], h.calls)
@@ -409,31 +391,41 @@ func TestCardContextMenu(t *testing.T) {
 	h.items = []domain.ClipItem{file}
 	h.st.SetItems(h.items, 1)
 	tt.Frame()
-	menuPick(t, tt, cardLabel(h, 0), "复制绝对路径")
+	menuPick(t, tt, cardLabel(h, 0), "复制路径")
 	menuPick(t, tt, cardLabel(h, 0), "在访达中显示")
 	if got := h.calls[len(h.calls)-2:]; got[0] != "path" || got[1] != "finder" {
 		t.Fatalf("文件动作=%v", got)
 	}
-	menuPick(t, tt, cardLabel(h, 0), "删除")
+	menuPick(t, tt, cardLabel(h, 0), "删除记录")
 	if !slices.Contains(h.deleted, file.ID) {
 		t.Fatal("单条删除未触发")
 	}
 }
 
 /**
- * TestNewPinboardFromCardMenu 验证从卡片菜单新建分组后自动归类。
+ * TestNewPinboardFromCardMenu 验证从卡片菜单新建分组时记住待归类记录，取消后不残留到下一次新建。
  */
 func TestNewPinboardFromCardMenu(t *testing.T) {
 	h := newManageHost(t)
 	tt := h.panel(t)
-	menuPick(t, tt, cardLabel(h, 1), "归类到分组", "新建分组…")
-	if !tt.HasText("选中的 1 条记录") {
-		t.Fatalf("应说明归类范围: %v", tt.Texts())
+	menuPick(t, tt, cardLabel(h, 1), "归入分组", "新建分组")
+	if !h.st.PinboardEditor.Open.Peek() {
+		t.Fatal("应打开分组编辑器")
 	}
-	tt.Type("素材")
-	tt.Key(0, mygoui.KeyEnter)
-	if h.assigned[h.items[1].ID] != h.boards[len(h.boards)-1].ID || h.st.PinboardManagerOpen.Peek() {
-		t.Fatalf("新建后应归类并关闭浮层: %v", h.assigned)
+	if got := itemIDs(h.st.TakePendingAssign()); !slices.Equal(got, []int64{h.items[1].ID}) {
+		t.Fatalf("待归类记录=%v", got)
+	}
+	if len(h.st.TakePendingAssign()) != 0 {
+		t.Fatal("待归类记录只能取走一次")
+	}
+	h.st.PinboardEditor.Close()
+	tt.Frame()
+	menuPick(t, tt, cardLabel(h, 1), "归入分组", "新建分组")
+	tt.Key(0, mygoui.KeyEscape)
+	tt.Frame()
+	h.st.RequestNewPinboard()
+	if got := h.st.TakePendingAssign(); len(got) != 0 {
+		t.Fatalf("取消后不应残留待归类记录: %v", itemIDs(got))
 	}
 }
 
@@ -540,27 +532,27 @@ func TestClearHistoryAndRetentionConfirm(t *testing.T) {
 		t.Fatal("取消后不得清空")
 	}
 	mustClick(t, tt, "清空未置顶历史")
-	mustClick(t, tt, "清空历史")
+	mustClick(t, tt, "确认清空")
 	if h.cleared != 1 {
 		t.Fatalf("确认后应清空一次: %d", h.cleared)
 	}
 
 	prev := h.svc.Current().RetentionDays
 	mustClick(t, tt, "7 天")
-	if h.svc.Current().RetentionDays != prev || !tt.HasText("缩短历史保留上限") {
+	if h.svc.Current().RetentionDays != prev || !tt.HasText("确认缩短历史保留时长") {
 		t.Fatal("缩短保留时长应先确认")
 	}
 	tt.Key(0, mygoui.KeyEscape)
-	if h.st.ConfirmOpen.Peek() || h.svc.Current().RetentionDays != prev {
+	if h.st.ConfirmDialog.Open.Peek() || h.svc.Current().RetentionDays != prev {
 		t.Fatal("Esc 应取消缩短")
 	}
 	mustClick(t, tt, "7 天")
-	mustClick(t, tt, "缩短并清理")
+	mustClick(t, tt, "确认缩短")
 	if h.svc.Current().RetentionDays != domain.RetentionDays7 {
 		t.Fatal("确认后应缩短")
 	}
 	mustClick(t, tt, "永久")
-	if h.svc.Current().RetentionDays != domain.RetentionDaysForever || h.st.ConfirmOpen.Peek() {
+	if h.svc.Current().RetentionDays != domain.RetentionDaysForever || h.st.ConfirmDialog.Open.Peek() {
 		t.Fatal("放宽保留时长应直接生效")
 	}
 	assertNoReactiveLeaks(t, tt)
@@ -635,5 +627,98 @@ func TestManageSurfaceContrast(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+/**
+ * TestSearchFocusedDeleteSingle 覆盖默认键盘流：搜索框获焦、未多选时按 ⌘⌫ 删除当前聚焦的记录。
+ */
+func TestSearchFocusedDeleteSingle(t *testing.T) {
+	h := newManageHost(t)
+	tt := h.panel(t)
+	h.st.FocusSearch()
+	tt.Frame()
+	tt.Key(0, mygoui.KeyRight)
+	want, _ := h.st.SelectedItem()
+	tt.Key(mygoui.Cmd, mygoui.KeyBackspace)
+	if !slices.Equal(h.deleted, []int64{want.ID}) {
+		t.Fatalf("应只删除聚焦记录 %d，实际=%v", want.ID, h.deleted)
+	}
+}
+
+/**
+ * TestHiddenPanelDropsPendingConfirm 验证面板隐藏后不残留持有旧选区的确认弹窗，独立设置窗可见时保留共用弹窗。
+ */
+func TestHiddenPanelDropsPendingConfirm(t *testing.T) {
+	h := newManageHost(t)
+	h.st.RequestDelete(h.items[:2])
+	h.st.RequestDeletePinboard(9)
+	if !h.st.ConfirmDialog.Open.Peek() || !h.st.PinboardEditor.Confirm.Open.Peek() {
+		t.Fatal("应先弹出确认")
+	}
+	h.st.HandlePanelHidden()
+	if h.st.ConfirmDialog.Open.Peek() || h.st.PinboardEditor.Confirm.Open.Peek() || len(h.deleted) != 0 {
+		t.Fatalf("隐藏后应收起确认且不删除: %v", h.deleted)
+	}
+
+	h.st.preferencesVisible = true
+	h.st.ConfirmDialog.Show(ConfirmDialogSpec{Title: "设置窗确认"})
+	h.st.HandlePanelHidden()
+	if !h.st.ConfirmDialog.Open.Peek() {
+		t.Fatal("独立设置窗的确认不应随主面板隐藏而消失")
+	}
+}
+
+/**
+ * TestRenameDraftClearedOnLockAndBlur 验证私密分组锁定与自动模糊都会收起标题编辑框并清空明文草稿，编辑期间登记活跃。
+ */
+func TestRenameDraftClearedOnLockAndBlur(t *testing.T) {
+	h := newManageHost(t)
+	active := 0
+	h.st.Actions.OnPrivateActivity = func(id int64) { active++ }
+	h.panel(t)
+	assertClosed := func(when string) {
+		t.Helper()
+		if h.st.RenamingID.Peek() != 0 || h.st.RenameDraft.Peek() != "" {
+			t.Fatalf("%s后仍残留标题草稿 %q", when, h.st.RenameDraft.Peek())
+		}
+	}
+	h.st.BeginRename(h.items[0])
+	h.st.SetAutoSafeBlur(true, []string{"会议"})
+	assertClosed("自动模糊")
+	h.st.SetAutoSafeBlur(false, nil)
+
+	board := domain.Pinboard{ID: 77, Name: "保密", IsEncrypted: true}
+	h.st.SetPinboards(append(h.boards, board))
+	h.st.SetPinboardUnlocked(77, true)
+	h.st.ActivePinboardID.Set(77)
+	item := h.items[0]
+	item.IsEncrypted, item.PinboardID = true, &board.ID
+	h.st.SetItems([]domain.ClipItem{item}, 1)
+	h.st.BeginRename(item)
+	h.st.RenameDraft.Set("私密标题")
+	if active == 0 {
+		t.Fatal("编辑私密标题应登记活跃，避免打字时被空闲锁定")
+	}
+	h.st.SetPinboardUnlocked(77, false)
+	assertClosed("锁定")
+}
+
+/** failingSettings 读取正常、保存失败，模拟磁盘已满。 */
+type failingSettings struct{ domain.SettingsRepository }
+
+func (failingSettings) SaveSettings(context.Context, domain.AppSettings) error {
+	return errors.New("disk full")
+}
+
+/**
+ * TestSafeBlurSaveFailureIsNotReportedAsOn 验证保存失败时不会误报安全模糊已开启。
+ */
+func TestSafeBlurSaveFailureIsNotReportedAsOn(t *testing.T) {
+	calls := 0
+	st := NewPanelState(settings.NewService(failingSettings{settings.NewMemoryRepository(nil)}), Actions{OnToggleSafeBlur: func(bool) { calls++ }})
+	st.ToggleSafeBlur()
+	if st.SafeBlurEnabled.Peek() || calls != 0 || st.ToastMessage.Peek() == locales.PanelBlurOn() || st.ToastMessage.Peek() == "" {
+		t.Fatalf("保存失败应保留失败说明，提示=%q 回调=%d", st.ToastMessage.Peek(), calls)
 	}
 }

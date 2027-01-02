@@ -57,6 +57,7 @@ type mockPinWindow struct {
 	bounds                 domain.Rect
 	opacity                float64
 	ignoreMouseEvents      bool
+	inputRegion            []mygo.Rectangle
 	alwaysOnTop            bool
 	visibleOnAllWorkspaces bool
 	visible                bool
@@ -127,6 +128,25 @@ func (w *mockPinWindow) SetIgnoreMouseEvents(v bool) {
 	w.mu.Lock()
 	w.ignoreMouseEvents = v
 	w.mu.Unlock()
+}
+
+func (w *mockPinWindow) SetInputRegion(rects []mygo.Rectangle) {
+	w.mu.Lock()
+	if rects == nil {
+		w.inputRegion = nil
+	} else {
+		w.inputRegion = append([]mygo.Rectangle(nil), rects...)
+	}
+	w.mu.Unlock()
+}
+
+func (w *mockPinWindow) InputRegion() []mygo.Rectangle {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.inputRegion == nil {
+		return nil
+	}
+	return append([]mygo.Rectangle(nil), w.inputRegion...)
 }
 
 func (w *mockPinWindow) SetAlwaysOnTop(v bool) {
@@ -232,6 +252,9 @@ func assertNoReactiveLeaks(t *testing.T, tt *ui.Tester) {
 	}
 	if se := tt.StaticEffects(); len(se) > 0 {
 		t.Fatalf("检测到未追踪任何信号的静态副作用 StaticEffects: %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("检测到在派生/绑定求值内写入信号 OwnedWrites: %v", ow)
 	}
 }
 
@@ -810,16 +833,24 @@ func TestPinClipItemClickThroughAndAcrossSpaces(t *testing.T) {
 		t.Fatalf("色值便利贴元数据异常: %+v", colorPin)
 	}
 
-	// 3. SetClickThrough 同步原生 SetIgnoreMouseEvents 与状态快照。
+	// 3. SetClickThrough 通过 SetInputRegion 仅开放左上角 28×28 恢复控制点并联动半透明对照不透明度。
 	if err := mgr.SetClickThrough(context.Background(), imgPin.PinID, true); err != nil {
 		t.Fatalf("SetClickThrough(true) 失败: %v", err)
 	}
 	imgWin := rec.snapshot()[0]
 	imgWin.mu.Lock()
 	ignored := imgWin.ignoreMouseEvents
+	opDuringCT := imgWin.opacity
 	imgWin.mu.Unlock()
-	if !ignored {
-		t.Fatalf("期望原生窗口 SetIgnoreMouseEvents(true) 已同步")
+	if ignored {
+		t.Fatalf("穿透态应保持 IgnoreMouseEvents=false，以免覆盖左上角 28×28 SetInputRegion 恢复热区")
+	}
+	gotRegion := imgWin.InputRegion()
+	if len(gotRegion) != 1 || gotRegion[0] != (mygo.Rectangle{X: 0, Y: 0, Width: ClickThroughRestoreHandleSize, Height: ClickThroughRestoreHandleSize}) {
+		t.Fatalf("穿透态 SetInputRegion 应限定左上角 28×28，实际: %+v", gotRegion)
+	}
+	if math.Abs(opDuringCT-ClickThroughDefaultOpacity) > 1e-9 {
+		t.Fatalf("原不透明度 > 0.55 进入穿透态应自动降至 0.45，实际 %.2f", opDuringCT)
 	}
 	if !mgr.ListPins()[0].ClickThrough {
 		t.Fatalf("ListPins 快照未同步 ClickThrough=true")
@@ -829,10 +860,13 @@ func TestPinClipItemClickThroughAndAcrossSpaces(t *testing.T) {
 		t.Fatalf("SetClickThrough(false) 失败: %v", err)
 	}
 	imgWin.mu.Lock()
-	ignored = imgWin.ignoreMouseEvents
+	opAfterCT := imgWin.opacity
 	imgWin.mu.Unlock()
-	if ignored {
-		t.Fatalf("期望原生窗口 SetIgnoreMouseEvents(false) 已同步")
+	if imgWin.InputRegion() != nil {
+		t.Fatalf("退出穿透态应调用 SetInputRegion(nil) 恢复全窗输入，实际: %+v", imgWin.InputRegion())
+	}
+	if math.Abs(opAfterCT-DefaultOpacity) > 1e-9 {
+		t.Fatalf("退出穿透态应还原记忆的原不透明度 1.00，实际 %.2f", opAfterCT)
 	}
 
 	// 4. SetAcrossSpaces 同步全部活跃贴图及后续新建贴图。
@@ -932,7 +966,7 @@ func TestPinViewInteractionsWithTester(t *testing.T) {
 	if tt.HasText("编辑") || tt.HasText("复制") || tt.HasText("关闭") {
 		t.Fatalf("未悬停时不应显示悬浮操作微条")
 	}
-	if _, ok := tt.Find("pin-zoom-hint"); ok {
+	if _, ok := tt.Find("缩放比例"); ok {
 		t.Fatalf("初始状态下不应显示缩放百分比提示")
 	}
 

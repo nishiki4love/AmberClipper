@@ -20,6 +20,8 @@ import (
 const (
 	/** 默认胶囊宽度。 */
 	DefaultCountdownWidth = 168
+	/** 英文界面的默认胶囊宽度，英文文案更长。 */
+	DefaultCountdownWidthEnglish = 208
 	/** 默认胶囊高度。 */
 	DefaultCountdownHeight = 48
 	/** 默认胶囊全圆角半径（高度的一半）。 */
@@ -38,7 +40,7 @@ const (
 type CountdownOverlayOptions struct {
 	/** 窗口标题，留空时默认使用 DefaultCountdownTitle。 */
 	Title string
-	/** 胶囊宽度（DIP），小于等于 0 时使用 DefaultCountdownWidth (168)。 */
+	/** 胶囊宽度（DIP），小于等于 0 时使用当前界面语言的默认宽度。 */
 	Width int
 	/** 胶囊高度（DIP），小于等于 0 时使用 DefaultCountdownHeight (48)。 */
 	Height int
@@ -81,10 +83,6 @@ func NewCountdownOverlayController(opts CountdownOverlayOptions) *CountdownOverl
 	if title == "" {
 		title = DefaultCountdownTitle
 	}
-	width := opts.Width
-	if width <= 0 {
-		width = DefaultCountdownWidth
-	}
 	height := opts.Height
 	if height <= 0 {
 		height = DefaultCountdownHeight
@@ -103,7 +101,7 @@ func NewCountdownOverlayController(opts CountdownOverlayOptions) *CountdownOverl
 	}
 	return &CountdownOverlayController{
 		title:        title,
-		width:        width,
+		width:        opts.Width,
 		height:       height,
 		cornerRadius: cornerRadius,
 		vibrancy:     vibrancy,
@@ -117,13 +115,13 @@ func NewCountdownOverlayController(opts CountdownOverlayOptions) *CountdownOverl
  * 默认距显示器顶部留出 48px 安全边距（避让顶部菜单栏与刘海），距显示器右缘留出 24px 呼吸边距；
  * 在极小分辨率屏幕上自动钳制到显示器边界内，同时兼容负坐标外接副屏。
  * @param {maccapture.DisplayInfo} display 光标所在的目标显示器信息。
- * @param {int} width 胶囊宽度（小于等于 0 时回退为 DefaultCountdownWidth）。
+ * @param {int} width 胶囊宽度（小于等于 0 时使用当前界面语言的默认宽度）。
  * @param {int} height 胶囊高度（小于等于 0 时回退为 DefaultCountdownHeight）。
  * @returns {Rect} 胶囊小窗在全局逻辑坐标系下的矩形边界。
  */
 func ComputeCountdownBounds(display maccapture.DisplayInfo, width, height int) Rect {
 	if width <= 0 {
-		width = DefaultCountdownWidth
+		width = widthForLanguage(DefaultCountdownWidth, DefaultCountdownWidthEnglish)
 	}
 	if height <= 0 {
 		height = DefaultCountdownHeight

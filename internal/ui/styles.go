@@ -7,11 +7,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -111,12 +113,12 @@ func bindPanelShadow(state *PanelState) s.Attr {
 /**
  * borderlessActionButton 创建彻底无边框的轻文字交互按钮，悬停时仅浮现极轻半透明底色。
  * @param state 主面板状态模型。
- * @param text 按钮展示文案。
+ * @param text 按钮展示文案，传入函数时随界面语言更新。
  * @param accent 为 true 时着主题主焦点色，否则着次级文本色。
  * @param onClick 点击回调。
  * @returns 构建完成的无边框按钮元素。
  */
-func borderlessActionButton(state *PanelState, text string, accent bool, onClick func()) ui.Element {
+func borderlessActionButton[V ui.StringValue](state *PanelState, text V, accent bool, onClick func()) ui.Element {
 	return ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
@@ -145,12 +147,12 @@ func borderlessActionButton(state *PanelState, text string, accent bool, onClick
 /**
  * borderlessPillButton 创建无边框扁平微光底按钮，用于弹窗内主操作与设置分段选项。
  * @param state 主面板状态模型。
- * @param text 按钮展示文案。
+ * @param text 按钮展示文案，传入函数时随界面语言更新。
  * @param active 动态判断按钮是否处于选中激活态，传 nil 表示非切换式按钮。
  * @param onClick 点击回调。
  * @returns 构建完成的按钮元素。
  */
-func borderlessPillButton(state *PanelState, text string, active func() bool, onClick func()) ui.Element {
+func borderlessPillButton[V ui.StringValue](state *PanelState, text V, active func() bool, onClick func()) ui.Element {
 	return ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
@@ -198,7 +200,7 @@ func borderlessPillButton(state *PanelState, text string, active func() bool, on
  * @param onClick 点击回调。
  * @returns 构建完成的图标按钮元素。
  */
-func borderlessIconButton(state *PanelState, icon *ui.SVG, iconSize float32, label string, active func() bool, onClick func()) ui.Element {
+func borderlessIconButton[V ui.StringValue](state *PanelState, icon *ui.SVG, iconSize float32, label V, active func() bool, onClick func()) ui.Element {
 	if iconSize <= 0 {
 		iconSize = 17
 	}
@@ -243,19 +245,43 @@ func metaDot(state *PanelState) {
 	)
 }
 
+/** compactWindowWidth 为切换到窄窗布局的内容宽度，介于 380 抽屉态与 944 居中态之间。 */
+const compactWindowWidth = 560
+
 /**
- * displayItemTitle 返回条目的规范展示标题，为空时按正文或内容类型生成兜底标题。
+ * compactWindow 响应式判断当前窗口是否过窄，浮层据此改为换行或上下排布。须在视图中调用。
+ */
+func compactWindow() *ui.Memo[bool] {
+	size := ui.Current().Size()
+	return ui.NewMemo(func() bool { return size.Get().Width < compactWindowWidth })
+}
+
+/**
+ * displayItemTitle 返回条目的规范展示标题，为空时按正文或内容类型生成兜底标题，不可读的加密条目显示锁定文案。
  * @param item 剪贴板记录。
  * @returns 单行展示标题。
  */
 func displayItemTitle(item domain.ClipItem) string {
-	if t := strings.TrimSpace(item.Title); t != "" {
+	if t := item.DisplayTitle(); t != "" {
 		return t
 	}
 	if txt := firstNonEmptyLine(item.ContentText); txt != "" {
 		return truncateRunes(txt, 42)
 	}
+	if item.IsEncrypted {
+		return locales.PanelItemLocked()
+	}
 	return item.ContentType.Label()
+}
+
+/**
+ * panelItemTitle 在 displayItemTitle 之上结合解锁状态：已解锁分组里没有标题的图片显示类型名，避免误报锁定。
+ */
+func panelItemTitle(item domain.ClipItem, locked bool) string {
+	if isLockedItem(item) && !locked {
+		return item.ContentType.Label()
+	}
+	return displayItemTitle(item)
 }
 
 /**
@@ -409,4 +435,67 @@ func effectiveCharCount(item domain.ClipItem) int {
 		return item.CharCount
 	}
 	return utf8.RuneCountInString(item.ContentText)
+}
+
+/**
+ * signalCheckbox 渲染无边框复选框。主题把边框色置为透明，框架自带样式在未勾选时完全不可见，
+ * 因此用一块中性底色标出勾选位。
+ * @param th 语义主题信号。
+ * @param checked 勾选状态信号。
+ * @param label 右侧文案，同时作为无障碍名称。
+ * @param onChange 勾选变化后的回调。Element.OnClick 会整体替换点击处理，链式追加会让复选框失去切换能力，
+ *                 因此切换与回调在同一个处理器里完成。
+ */
+func signalCheckbox[V ui.StringValue](th *ui.Signal[theme.Theme], checked *ui.Signal[bool], label V, onChange func()) ui.Element {
+	return ui.CheckboxBase(checked).
+		Label(label).
+		OnClick(func() {
+			checked.Set(!checked.Peek())
+			onChange()
+		}).
+		Style(
+			s.Direction(s.Horizontal),
+			s.Align(s.Center),
+			s.Gap(8),
+			s.Radius(6),
+			s.Cursor(s.CursorPointer),
+		).
+		Children(func() {
+			ui.Row().
+				Style(
+					s.Width(16),
+					s.Height(16),
+					s.Shrink(0),
+					s.Radius(5),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Background(func() s.Color {
+						t := th.Get()
+						if checked.Get() {
+							return t.AccentSwatch.ToStyleColor()
+						}
+						return t.TextSecondary.WithAlpha(0.28).ToStyleColor()
+					}),
+				).
+				Children(func() {
+					ui.Show(checked, func() {
+						renderSVGIcon(IconCheck, 12, bindSignalThemeColor(th, func(t theme.Theme) theme.RGBA { return t.AccentSwatchText }))
+					})
+				})
+			ui.Text(label).Style(
+				sansFontAttr(),
+				s.FontSize(12.5),
+				s.TextColor(bindSignalThemeColor(th, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
+			)
+		})
+}
+
+/**
+ * metaLineLimit 返回列表次级说明的行数上限。英文较长，窄栏里允许折成两行，以免时间与状态被省略；中文保持单行。
+ */
+func metaLineLimit() int {
+	if strings.HasPrefix(i18n.Locale(), "zh") {
+		return 1
+	}
+	return 2
 }

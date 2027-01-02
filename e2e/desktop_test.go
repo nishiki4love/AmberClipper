@@ -48,7 +48,8 @@ func TestDesktopHistorySearchCopy(t *testing.T) {
 	appLog := e2eLog(t, dir, "app.log")
 	app := exec.CommandContext(ctx, filepath.Join(buildDir, "AmberClipper"), dir, e2eTargetText, e2eOtherText)
 	app.Dir = root
-	app.Env = append(os.Environ(), "MYGO_GENERATE=")
+	// 断言使用中文文案，固定语言以免结果取决于本机设置。
+	app.Env = append(os.Environ(), "MYGO_GENERATE=", "MYGO_LOCALE=zh-Hans")
 	app.Stdout, app.Stderr = appLog, appLog
 	if err := app.Start(); err != nil {
 		t.Fatal(err)

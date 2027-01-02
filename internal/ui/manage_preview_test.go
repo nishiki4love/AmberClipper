@@ -39,7 +39,7 @@ func TestExportManagePreviews(t *testing.T) {
 	}
 	for _, th := range themes {
 		newState := func() *PanelState {
-			st := NewPanelState(nil, Actions{OnCountPinboardItems: func(int64) int { return 12 }})
+			st := NewPanelState(nil, Actions{})
 			st.Now.Set(now)
 			st.ApplyThemePreset(th.pack, th.dark)
 			st.SetDockEdge(window.DockCenter)
@@ -73,14 +73,14 @@ func TestExportManagePreviews(t *testing.T) {
 
 		st := newState()
 		shot("manager", 944, 656, PanelView(st), func(*mygoui.Tester) {
-			st.OpenPinboardManager(7)
+			st.OpenPinboardManager()
 		})
 		st = newState()
 		shot("delete", 944, 656, PanelView(st), func(*mygoui.Tester) { st.RequestDeletePinboard(7) })
 		st = newState()
 		shot("menu", 944, 656, PanelView(st), func(tt *mygoui.Tester) {
 			must(tt.RightClick(cardName(st, 0)))
-			must(tt.Click("归类到分组"))
+			must(tt.Click("归入分组"))
 		})
 		st = newState()
 		shot("multi", 944, 656, PanelView(st), func(*mygoui.Tester) {

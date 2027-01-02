@@ -12,6 +12,7 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/privacy"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -22,6 +23,8 @@ import (
 func QuickLookOverlay(state *PanelState) {
 	ui.Show(state.QuickLookOpen, func() {
 		ui.Overlay(func() {
+			sidebar := nearbySidebarVisible(state)
+			size := ui.Current().Size()
 			// 半透明柔雾背景层，点击外部空白处关闭速览。
 			ui.Column().
 				OnClick(func() {
@@ -38,6 +41,7 @@ func QuickLookOverlay(state *PanelState) {
 				Children(func() {
 					// 速览主毛玻璃容器（点击内部阻止冒泡到背景层，并拦截浏览态空格/Esc 快速关闭）。
 					ui.Column().
+						Label(locales.QuicklookLabel).
 						OnClick(func() {}).
 						OnKey(func(k ui.KeyEvent) bool {
 							if k.Key == ui.KeyEscape {
@@ -52,13 +56,22 @@ func QuickLookOverlay(state *PanelState) {
 						Style(
 							s.Dynamic(func() s.Attr {
 								t := state.Theme.Get()
+								maxW, padRight, minH := t.Layout.QuickLookWidth, float32(20), float32(0)
+								if sidebar.Get() {
+									// 侧边提示脱离文档流，正文以右内边距为它让出位置。
+									maxW = quickLookContextWidth
+									padRight += nearbySidebarWidth + 16
+									minH = min(nearbySidebarMinHeight, (size.Get().Height-48)*0.88)
+								}
 								return s.Of(
+									s.Position(s.Relative),
 									s.Width(s.Fill),
-									s.MaxWidth(t.Layout.QuickLookWidth),
+									s.MaxWidth(maxW),
+									s.MinHeight(minH),
 									s.MaxHeight(s.Percent(88)),
 									s.Background(t.PanelGlass.WithAlpha(0.95).ToStyleColor()),
 									s.Radius(t.Radius.XL),
-									s.Padding(20),
+									s.Padding(20, padRight, 20, 20),
 									s.Gap(14),
 									s.Overflow(s.Clip),
 								)
@@ -66,22 +79,32 @@ func QuickLookOverlay(state *PanelState) {
 							bindPanelShadow(state),
 						).
 						Children(func() {
-							ui.DynamicOn(func() int64 {
+							type lookKey struct {
+								id                int64
+								encrypted, locked bool
+								// 同步换掉内容后整体重建，图片、链接与色值视图都按打开时的副本渲染。
+								hash, media string
+							}
+							ui.DynamicOn(func() lookKey {
 								it := state.QuickLookItem.Get()
 								if it == nil {
-									return 0
+									return lookKey{}
 								}
-								return it.ID
-							}, func(id int64) {
-								if id == 0 {
+								return lookKey{
+									id: it.ID, encrypted: it.IsEncrypted, locked: state.ItemLockedReactive(*it),
+									hash: it.ContentHash, media: it.MediaOriginalPath,
+								}
+							}, func(key lookKey) {
+								if key.id == 0 {
 									return
 								}
 								cur := state.QuickLookItem.Peek()
 								if cur == nil {
 									return
 								}
-								quickLookCardBody(state, *cur)
+								quickLookCardBody(state, *cur, key.locked)
 							})
+							ui.Show(sidebar, func() { nearbyContextSidebar(state) })
 						})
 				})
 		})
@@ -91,19 +114,27 @@ func QuickLookOverlay(state *PanelState) {
 /**
  * quickLookCardBody 渲染单条记录的完整空格速览头部、按内容类型定制的主体与底部操作栏。
  */
-func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
+func quickLookCardBody(state *PanelState, initial domain.ClipItem, locked bool) {
 	itemID := initial.ID
 
-	// 顶部元信息与通用动作栏。
+	// 顶部元信息与通用动作栏。抽屉态只有 380 宽，动作放不进一行时换行，并省去行首行尾会悬空的中点。
+	// 英文动作名较长，右侧又有关联记录时，整组动作落到下一行，避免压住侧栏。
+	compact := compactWindow()
+	actionDot := func() {
+		ui.Show(func() bool { return !compact.Get() }, func() { metaDot(state) })
+	}
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(12),
+			s.Wrap(true),
 		).
 		Children(func() {
-			ui.Text(fmt.Sprintf("%s%s%s", displaySourceName(initial), theme.MetaSeparator, initial.ContentType.Label())).Style(
+			ui.Text(func() string {
+				return displaySourceName(initial) + theme.MetaSeparator + initial.ContentType.Label()
+			}).Style(
 				monoFontAttr(),
 				s.FontSize(12),
 				s.FontWeight(s.Medium),
@@ -111,9 +142,25 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 			)
 
 			ui.Row().
-				Style(s.Align(s.Center), s.Gap(4)).
+				Style(s.Align(s.Center), s.Gap(4), s.Wrap(compact)).
 				Children(func() {
-					borderlessActionButton(state, "置顶切换", false, func() {
+					if initial.ContentType != domain.ContentTypeSecret && !initial.IsSecret && !initial.IsEncrypted {
+						borderlessActionButton(state, locales.QuicklookPin, true, func() {
+							if cur := state.QuickLookItem.Peek(); cur != nil {
+								state.PinItemToScreen(*cur)
+							}
+						})
+						actionDot()
+					}
+					borderlessActionButton(state, locales.PanelMenuAddToGroup, false, nil).
+						PopoverMenuButton(func(m *ui.Menu) {
+							styleMenu(state, m)
+							if cur := state.QuickLookItem.Peek(); cur != nil {
+								buildAssignMenu(state, m, []domain.ClipItem{*cur})
+							}
+						})
+					actionDot()
+					borderlessActionButton(state, locales.QuicklookTogglePin, false, func() {
 						cur := state.QuickLookItem.Peek()
 						if cur == nil {
 							return
@@ -121,11 +168,11 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 						if state.Actions.OnTogglePin != nil {
 							state.Actions.OnTogglePin(*cur)
 						} else {
-							state.ShowToast("已切换置顶状态")
+							state.ShowToast(locales.QuicklookPinToggled())
 						}
 					})
-					metaDot(state)
-					borderlessActionButton(state, "删除记录", false, func() {
+					actionDot()
+					borderlessActionButton(state, locales.PanelMenuDelete, false, func() {
 						cur := state.QuickLookItem.Peek()
 						if cur == nil {
 							return
@@ -135,9 +182,9 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 						}
 						state.CloseQuickLook()
 					})
-					metaDot(state)
+					actionDot()
 					ui.ButtonBase().
-						Label("关闭速览").
+						Label(locales.QuicklookClose).
 						OnClick(func() {
 							state.CloseQuickLook()
 						}).
@@ -152,7 +199,7 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 						).
 						Children(func() {
 							renderSVGIcon(IconClose, 13, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText }))
-							ui.Text("关闭速览").Style(
+							ui.Text(locales.QuicklookClose).Style(
 								sansFontAttr(),
 								s.FontSize(12),
 								s.FontWeight(s.Medium),
@@ -162,55 +209,92 @@ func quickLookCardBody(state *PanelState, initial domain.ClipItem) {
 				})
 		})
 
+	quickLookReturnBar(state)
+
 	// 中部可滚动内容主体，依据内容类型定制。
+	sidebar := nearbySidebarVisible(state)
 	ui.ScrollView().
 		Style(s.Width(s.Fill), s.Grow(1), s.MaxHeight(440)).
 		Children(func() {
 			ui.Column().
 				Style(s.Width(s.Fill), s.Gap(12)).
 				Children(func() {
-					switch initial.ContentType {
-					case domain.ContentTypeImage:
-						quickLookImageView(state, initial)
-					case domain.ContentTypeLink:
-						quickLookLinkView(state, initial)
-					case domain.ContentTypeColor:
-						quickLookColorView(state, initial)
-					case domain.ContentTypeFile, domain.ContentTypeFolder:
-						quickLookFileView(state, initial)
-					case domain.ContentTypeSecret:
-						quickLookSecretView(state, initial, itemID)
-					default:
-						quickLookEditableTextView(state, initial)
+					if locked {
+						lockedItemBlock(state)
+						return
 					}
+					// 侧边提示已经遮挡的内容，点开后同样保持遮挡。直接从卡片打开的速览维持原有行为。
+					ui.Show(func() bool { return state.SafeBlurEnabled.Get() && state.quickLookOrigin.Get() != nil }, func() {
+						nearbyBlurBlock(state)
+					}, func() {
+						switch initial.ContentType {
+						case domain.ContentTypeImage:
+							quickLookImageView(state, initial)
+						case domain.ContentTypeLink:
+							quickLookLinkView(state, initial)
+						case domain.ContentTypeColor:
+							quickLookColorView(state, initial)
+						case domain.ContentTypeFile, domain.ContentTypeFolder:
+							quickLookFileView(state, initial)
+						case domain.ContentTypeSecret:
+							quickLookSecretView(state, initial, itemID)
+						default:
+							quickLookEditableTextView(state, initial)
+						}
+					})
+					ui.Show(func() bool { return len(state.NearbyContext.Get()) > 0 && !sidebar.Get() }, func() {
+						nearbyContextFold(state)
+					})
 				})
 		})
 
-	// 底部快捷粘贴与退出提示栏。
+	// 底部快捷粘贴、文本工坊、顺序队列、便利贴与退出提示栏。
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
 			s.Gap(10),
+			s.Wrap(true),
 		).
 		Children(func() {
 			ui.Row().
-				Style(s.Align(s.Center), s.Gap(8)).
+				Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 				Children(func() {
-					borderlessPillButton(state, "直接粘贴", func() bool { return true }, func() {
+					borderlessPillButton(state, locales.QuicklookPaste, func() bool { return true }, func() {
 						if cur := state.QuickLookItem.Peek(); cur != nil {
 							state.pasteItem(*cur, false)
 						}
 					})
-					borderlessPillButton(state, "纯文本粘贴", nil, func() {
+					borderlessPillButton(state, locales.PanelMenuPastePlain, nil, func() {
 						if cur := state.QuickLookItem.Peek(); cur != nil {
 							state.pasteItem(*cur, true)
 						}
 					})
+
+					if !initial.IsEncrypted && (initial.ContentType == domain.ContentTypeText ||
+						initial.ContentType == domain.ContentTypeRichText ||
+						initial.ContentType == domain.ContentTypeCode ||
+						initial.ContentType == domain.ContentTypeLink ||
+						initial.ContentType == domain.ContentTypeTemplate) {
+						borderlessPillButton(state, locales.QuicklookTextWorkshop, nil, func() {
+							if cur := state.QuickLookItem.Peek(); cur != nil {
+								state.CloseQuickLook()
+								state.OpenTextWorkshopForItem(*cur)
+							}
+						})
+					}
+
+					if initial.ContentType != domain.ContentTypeSecret && !initial.IsSecret && !initial.IsEncrypted {
+						borderlessPillButton(state, locales.QuicklookEnqueue, nil, func() {
+							if cur := state.QuickLookItem.Peek(); cur != nil {
+								state.EnqueueItem(*cur)
+							}
+						})
+					}
 				})
 
-			ui.Text("空格或 Esc 返回").Style(
+			ui.Text(locales.QuicklookExitHint).Style(
 				s.FontSize(11),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 			)
@@ -226,16 +310,17 @@ func quickLookEditableTextView(state *PanelState, initial domain.ClipItem) {
 		ui.Column().
 			Style(s.Width(s.Fill), s.Gap(10)).
 			Children(func() {
-				ui.Text("编辑标题").Style(
+				quickLookChangeBar(state)
+				ui.Text(locales.QuicklookEditTitle).Style(
 					s.FontSize(11),
 					s.FontWeight(s.Medium),
 					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 				)
 
 				titleInput := ui.TextInputBase(state.QuickLookDraftTitle).
-					Placeholder("输入卡片标题…")
+					Placeholder(locales.QuicklookTitlePlaceholder)
 				titleInput.Element.
-					Label("速览标题输入").
+					Label(locales.QuicklookTitleLabel).
 					Style(
 						s.Width(s.Fill),
 						s.Padding(8, 12),
@@ -247,17 +332,17 @@ func quickLookEditableTextView(state *PanelState, initial domain.ClipItem) {
 						s.PlaceholderColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 					)
 
-				ui.Text("编辑正文").Style(
+				ui.Text(locales.QuicklookEditBody).Style(
 					s.FontSize(11),
 					s.FontWeight(s.Medium),
 					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 				)
 
 				contentArea := ui.TextAreaBase(state.QuickLookDraftContent).
-					Placeholder("编辑完整正文内容…").
+					Placeholder(locales.QuicklookBodyPlaceholder).
 					Lines(6, 14)
 				contentArea.Element.
-					Label("速览正文输入").
+					Label(locales.QuicklookBodyLabel).
 					Style(
 						s.Width(s.Fill),
 						s.MinHeight(140),
@@ -272,11 +357,11 @@ func quickLookEditableTextView(state *PanelState, initial domain.ClipItem) {
 				ui.Row().
 					Style(s.Align(s.Center), s.Gap(8)).
 					Children(func() {
-						borderlessPillButton(state, "保存修改", func() bool { return true }, func() {
+						borderlessPillButton(state, locales.QuicklookSave, func() bool { return true }, func() {
 							state.SaveQuickLookEdit()
 						})
-						borderlessPillButton(state, "取消编辑", nil, func() {
-							state.QuickLookEditMode.Set(false)
+						borderlessPillButton(state, locales.QuicklookCancelEdit, nil, func() {
+							state.CancelQuickLookEdit()
 						})
 					})
 			})
@@ -290,34 +375,36 @@ func quickLookEditableTextView(state *PanelState, initial domain.ClipItem) {
 					Children(func() {
 						ui.Text(func() string {
 							if cur := state.QuickLookItem.Get(); cur != nil {
-								return displayItemTitle(*cur)
+								return panelItemTitle(*cur, false)
 							}
-							return displayItemTitle(initial)
+							return panelItemTitle(initial, false)
 						}).Style(
 							s.FontSize(16),
 							s.FontWeight(s.Semibold),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 						)
 
-						borderlessPillButton(state, "编辑内容", nil, func() {
+						borderlessPillButton(state, locales.QuicklookEdit, nil, func() {
 							state.EnterQuickLookEdit()
 						})
 					})
 
 				if initial.ContentType == domain.ContentTypeCode {
 					lang, ok := clip.DetectCodeLanguage(initial.ContentText)
-					if !ok || lang == "" {
-						lang = "代码"
-					}
-					ui.Text(fmt.Sprintf("%s%s%d 行%s%d 字符",
-						lang, theme.MetaSeparator, countTextLines(initial.ContentText), theme.MetaSeparator, effectiveCharCount(initial))).
+					ui.Text(func() string {
+						name := lang
+						if !ok || name == "" {
+							name = locales.CardCode()
+						}
+						return locales.QuicklookCodeSummary(name, countTextLines(initial.ContentText), effectiveCharCount(initial))
+					}).
 						Style(
 							s.FontSize(11),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 						)
 				} else if initial.ContentType == domain.ContentTypeTemplate {
 					if vars := clip.ExtractTemplateVars(initial.ContentText); len(vars) > 0 {
-						ui.Text("占位符变量："+strings.Join(vars, theme.MetaSeparator)).Style(
+						ui.Text(func() string { return locales.QuicklookVariables(strings.Join(vars, theme.MetaSeparator)) }).Style(
 							s.FontSize(11),
 							s.FontWeight(s.Medium),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -389,7 +476,7 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Wrap(true)).
 		Children(func() {
-			ui.Text(displayItemTitle(item)).Style(
+			ui.Text(func() string { return panelItemTitle(item, false) }).Style(
 				s.FontSize(15),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -419,16 +506,12 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 		})
 
 	// 按当前缩放倍率动态调整预览区域尺寸，并优先异步加载真实高分辨率原图/缩略图。
-	imgBmp := useAsyncThumbnail(func() string {
-		cur := item
+	imgBmp := useItemThumbnail(state, func() domain.ClipItem {
 		if live := state.QuickLookItem.Get(); live != nil {
-			cur = *live
+			return *live
 		}
-		if p := strings.TrimSpace(cur.MediaOriginalPath); p != "" {
-			return p
-		}
-		return strings.TrimSpace(cur.MediaThumbPath)
-	}, quickLookImageMaxSide)
+		return item
+	}, encryptedRoleOriginal, quickLookImageMaxSide)
 
 	ui.Column().
 		Style(
@@ -477,12 +560,12 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 					)
 			})
 
-			dimText := "本机图像"
-			if item.ImageWidth > 0 && item.ImageHeight > 0 {
-				dimText = fmt.Sprintf("%d × %d px", item.ImageWidth, item.ImageHeight)
-			}
 			ui.Text(func() string {
-				return fmt.Sprintf("%s%s缩放 %.1fx", dimText, theme.MetaSeparator, state.QuickLookZoom.Get())
+				size := locales.QuicklookLocalImage()
+				if item.ImageWidth > 0 && item.ImageHeight > 0 {
+					size = fmt.Sprintf("%d × %d px", item.ImageWidth, item.ImageHeight)
+				}
+				return locales.QuicklookZoom(size, fmt.Sprintf("%.1f", state.QuickLookZoom.Get()))
 			}).Style(
 				monoFontAttr(),
 				s.FontSize(12),
@@ -490,7 +573,7 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 			)
 
-			if item.MediaOriginalPath != "" {
+			if item.MediaOriginalPath != "" && !item.IsEncrypted {
 				ui.Text(shortenDisplayPath(item.MediaOriginalPath)).Style(
 					monoFontAttr(),
 					s.FontSize(11),
@@ -509,7 +592,7 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text("离线 OCR 识别文本").Style(
+			ui.Text(locales.QuicklookOCRTitle).Style(
 				s.FontSize(11),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
@@ -520,8 +603,11 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 					cur = *live
 				}
 				ocrText := strings.TrimSpace(cur.OCRText)
+				if ocrText == "" && cur.IsEncrypted {
+					return locales.QuicklookOCRPrivate()
+				}
 				if ocrText == "" {
-					return "尚未提取图像文字，点击下方「提字」可执行本地离线 OCR。"
+					return locales.QuicklookOCREmpty()
 				}
 				return ocrText
 			}).Style(
@@ -530,31 +616,16 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
 			)
 		})
 
-	// 图片二次加工入口：标注 · 贴图 · 提字。
+	// 图片二次加工入口：标注 · 贴图 · 提字。私密图片不提供，避免明文写到分组之外。
+	if item.IsEncrypted {
+		return
+	}
 	ui.Row().
 		Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 		Children(func() {
-			borderlessPillButton(state, "二次标注", nil, func() {
-				if state.Actions.OnTriggerAnnotate != nil {
-					state.Actions.OnTriggerAnnotate(item)
-				} else {
-					state.ShowToast("二次标注入口已就绪")
-				}
-			})
-			borderlessPillButton(state, "贴到桌面", nil, func() {
-				if state.Actions.OnTriggerPinToScreen != nil {
-					state.Actions.OnTriggerPinToScreen(item)
-				} else {
-					state.ShowToast("桌面贴图入口已就绪")
-				}
-			})
-			borderlessPillButton(state, "离线提字", nil, func() {
-				if state.Actions.OnTriggerOCR != nil {
-					state.Actions.OnTriggerOCR(item)
-				} else {
-					state.ShowToast("离线 OCR 提字入口已就绪")
-				}
-			})
+			borderlessPillButton(state, locales.QuicklookAnnotate, nil, func() { state.AnnotateItem(item) })
+			borderlessPillButton(state, locales.QuicklookPin, nil, func() { state.PinItemToScreen(item) })
+			borderlessPillButton(state, locales.QuicklookExtractText, nil, func() { state.RecognizeItemText(item) })
 		})
 }
 
@@ -562,9 +633,11 @@ func quickLookImageView(state *PanelState, item domain.ClipItem) {
  * quickLookLinkView 渲染链接速览：完整地址、纯净链接预览、浏览器打开与复制纯净链接。
  */
 func quickLookLinkView(state *PanelState, item domain.ClipItem) {
-	domainName := clip.URLDomain(item.ContentText)
-	if domainName == "" {
-		domainName = "网页链接"
+	domainName := func() string {
+		if host := clip.URLDomain(item.ContentText); host != "" {
+			return host
+		}
+		return locales.CardWebLink()
 	}
 	cleaned, removed, err := clip.CleanURL(item.ContentText)
 	if err != nil {
@@ -586,7 +659,7 @@ func quickLookLinkView(state *PanelState, item domain.ClipItem) {
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text("完整链接").Style(
+			ui.Text(locales.QuicklookFullLink).Style(
 				s.FontSize(11),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
@@ -607,7 +680,7 @@ func quickLookLinkView(state *PanelState, item domain.ClipItem) {
 				s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 			).
 			Children(func() {
-				ui.Text(fmt.Sprintf("纯净链接（已移除 %d 个追踪参数）", removed)).Style(
+				ui.Text(func() string { return locales.QuicklookCleanLink(removed) }).Style(
 					s.FontSize(11),
 					s.FontWeight(s.Medium),
 					s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.StatusSuccess })),
@@ -622,18 +695,18 @@ func quickLookLinkView(state *PanelState, item domain.ClipItem) {
 	ui.Row().
 		Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 		Children(func() {
-			borderlessPillButton(state, "在浏览器打开", nil, func() {
+			borderlessPillButton(state, locales.QuicklookOpenInBrowser, nil, func() {
 				if state.Actions.OnOpenURL != nil {
 					state.Actions.OnOpenURL(item)
 				} else {
-					state.ShowToast("已在浏览器打开链接")
+					state.ShowToast(locales.QuicklookOpenedInBrowser())
 				}
 			})
-			borderlessPillButton(state, "复制纯净链接", nil, func() {
+			borderlessPillButton(state, locales.QuicklookCopyCleanLink, nil, func() {
 				if state.Actions.OnCopyCleanURL != nil {
 					state.Actions.OnCopyCleanURL(item)
 				} else {
-					state.ShowToast("已复制纯净链接")
+					state.ShowToast(locales.QuicklookCleanLinkCopied())
 				}
 			})
 		})
@@ -663,8 +736,9 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 			s.Background(swatchRGBA.ToStyleColor()),
 		).
 		Children(func() {
-			ui.Text(fmt.Sprintf("推荐文字 %s%s最高对比度 %s (%s)",
-				fgRGBA.Hex(), theme.MetaSeparator, analysis.Contrast.FormattedBestRatio, analysis.Contrast.BestLevel)).
+			ui.Text(func() string {
+				return locales.QuicklookBestText(fgRGBA.Hex(), analysis.Contrast.FormattedBestRatio, analysis.Contrast.BestLevel)
+			}).
 				Style(
 					monoFontAttr(),
 					s.FontSize(11),
@@ -719,8 +793,6 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 		})
 
 	// 黑白字 WCAG 2.1 对比度明细。
-	blackLevel := contrastPassLabel(analysis.Contrast.BlackAAA, analysis.Contrast.BlackAA)
-	whiteLevel := contrastPassLabel(analysis.Contrast.WhiteAAA, analysis.Contrast.WhiteAA)
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
@@ -730,7 +802,10 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text(fmt.Sprintf("黑字对比度 %.2f:1%s%s", analysis.Contrast.OnBlack, theme.MetaSeparator, blackLevel)).Style(
+			ui.Text(func() string {
+				return locales.QuicklookBlackContrast(fmt.Sprintf("%.2f", analysis.Contrast.OnBlack),
+					contrastPassLabel(analysis.Contrast.BlackAAA, analysis.Contrast.BlackAA))
+			}).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Medium),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
@@ -740,7 +815,10 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 					return t.TextSecondary
 				})),
 			)
-			ui.Text(fmt.Sprintf("白字对比度 %.2f:1%s%s", analysis.Contrast.OnWhite, theme.MetaSeparator, whiteLevel)).Style(
+			ui.Text(func() string {
+				return locales.QuicklookWhiteContrast(fmt.Sprintf("%.2f", analysis.Contrast.OnWhite),
+					contrastPassLabel(analysis.Contrast.WhiteAAA, analysis.Contrast.WhiteAA))
+			}).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Medium),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
@@ -795,7 +873,7 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 								)
 							})
 
-						borderlessPillButton(state, "复制 "+fmtItem.name, nil, func() {
+						borderlessPillButton(state, func() string { return locales.QuicklookCopyFormat(fmtItem.name) }, nil, func() {
 							if state.Actions.OnCopyColor != nil {
 								state.Actions.OnCopyColor(item, fmtItem.name, fmtItem.val)
 							} else {
@@ -803,7 +881,7 @@ func quickLookColorView(state *PanelState, item domain.ClipItem) {
 									c.WriteClipboard(fmtItem.val)
 								}
 							}
-							state.ShowToast("已复制 " + fmtItem.name + "：" + fmtItem.val)
+							state.ShowToast(locales.QuicklookFormatCopied(fmtItem.name, fmtItem.val))
 						})
 					})
 			}
@@ -823,9 +901,11 @@ func quickLookFileView(state *PanelState, item domain.ClipItem) {
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 		Children(func() {
-			title := displayItemTitle(item)
-			if firstPath != "" {
-				title = filepath.Base(strings.TrimRight(firstPath, "/"))
+			title := func() string {
+				if firstPath != "" {
+					return filepath.Base(strings.TrimRight(firstPath, "/"))
+				}
+				return panelItemTitle(item, false)
 			}
 			ui.Row().
 				Style(s.Align(s.Center), s.Gap(8)).
@@ -859,7 +939,7 @@ func quickLookFileView(state *PanelState, item domain.ClipItem) {
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text("完整本地路径").Style(
+			ui.Text(locales.QuicklookFullPath).Style(
 				s.FontSize(11),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
@@ -873,26 +953,26 @@ func quickLookFileView(state *PanelState, item domain.ClipItem) {
 	ui.Row().
 		Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 		Children(func() {
-			borderlessPillButton(state, "复制绝对路径", nil, func() {
+			borderlessPillButton(state, locales.QuicklookCopyFullPath, nil, func() {
 				if state.Actions.OnCopyPath != nil {
 					state.Actions.OnCopyPath(item)
 				} else {
-					state.ShowToast("已复制绝对路径")
+					state.ShowToast(locales.CardPathCopied())
 				}
 			})
-			borderlessPillButton(state, "在访达中显示", nil, func() {
+			borderlessPillButton(state, locales.CommonShowInFinder, nil, func() {
 				if state.Actions.OnRevealInFinder != nil {
 					state.Actions.OnRevealInFinder(item)
 				} else {
-					state.ShowToast("已在访达中显示")
+					state.ShowToast(locales.CardShownInFinder())
 				}
 			})
 			if item.ContentType == domain.ContentTypeFile && len(paths) > 0 && isImageFilePath(paths[0]) {
-				borderlessPillButton(state, "转为图片本体粘贴", func() bool { return true }, func() {
+				borderlessPillButton(state, locales.CardPasteAsImage, func() bool { return true }, func() {
 					if state.Actions.OnPasteImageFile != nil {
 						state.Actions.OnPasteImageFile(item)
 					} else {
-						state.ShowToast("已转为图片本体粘贴")
+						state.ShowToast(locales.CardPastedAsImage())
 					}
 				})
 			}
@@ -911,7 +991,7 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).
 		Children(func() {
-			ui.Text(displayItemTitle(item)).Style(
+			ui.Text(func() string { return panelItemTitle(item, false) }).Style(
 				s.FontSize(15),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -921,7 +1001,7 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 				if cd := privacy.FormatCountdown(item.ExpiresAt, state.Now.Get()); cd != "" {
 					return cd
 				}
-				return "仅加密内存暂存"
+				return locales.CardMemoryOnly()
 			}).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Semibold),
@@ -950,7 +1030,7 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
 
-			ui.Text("离开速览或隐藏主面板时将自动恢复星号遮挡，绝不明文落盘。").Style(
+			ui.Text(locales.QuicklookSecretNote).Style(
 				s.FontSize(11),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 			)
@@ -960,7 +1040,7 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 		Style(s.Align(s.Center), s.Gap(8)).
 		Children(func() {
 			ui.ButtonBase().
-				Label("速览临时显示").
+				Label(locales.QuicklookRevealLabel).
 				OnClick(func() {
 					state.ToggleSecretReveal(itemID)
 				}).
@@ -974,9 +1054,9 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 				Children(func() {
 					ui.Text(func() string {
 						if state.IsSecretRevealedReactive(itemID) {
-							return "隐藏明文"
+							return locales.CardHideSecret()
 						}
-						return "临时显示"
+						return locales.CardRevealSecret()
 					}).Style(
 						s.FontSize(12),
 						s.FontWeight(s.Semibold),
@@ -987,15 +1067,15 @@ func quickLookSecretView(state *PanelState, item domain.ClipItem, itemID int64) 
 }
 
 /**
- * contrastPassLabel 将 WCAG 对比度合格布尔值转换为简体中文等级描述。
+ * contrastPassLabel 将 WCAG 对比度合格布尔值转换为当前语言的等级描述。
  */
 func contrastPassLabel(aaa, aa bool) string {
 	switch {
 	case aaa:
-		return "AAA 合格"
+		return locales.QuicklookPassAAA()
 	case aa:
-		return "AA 合格"
+		return locales.QuicklookPassAA()
 	default:
-		return "对比度不足"
+		return locales.QuicklookPassNone()
 	}
 }

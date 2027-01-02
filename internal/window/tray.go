@@ -5,10 +5,11 @@
 package window
 
 import (
-	"fmt"
 	"sync"
 
 	"github.com/egoist/mygo"
+
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -126,13 +127,13 @@ func ConfigureMenuBarApp() {
 /**
  * 返回开启“隐藏状态栏图标”前的用户提示文案（对齐 Product.md 7.2 节要求）。
  * @param {string} panelShortcut 当前呼出主面板的快捷键展示文本（为空默认 ⌘⇧V）。
- * @returns {string} 简体中文提示说明。
+ * @returns {string} 当前界面语言的提示说明。
  */
 func HideStatusIconNotice(panelShortcut string) string {
 	if panelShortcut == "" {
 		panelShortcut = "⌘⇧V"
 	}
-	return fmt.Sprintf("隐藏状态栏图标后，可随时使用全局快捷键 %s 呼出剪贴板主面板，并在面板中进入偏好设置恢复图标显示。", panelShortcut)
+	return locales.TrayHideNotice(panelShortcut)
 }
 
 /**
@@ -208,6 +209,40 @@ func NewTrayManager(opts TrayOptions) (*TrayManager, error) {
 }
 
 /**
+ * trayLabels 为各菜单项的文案来源，构建菜单与切换语言后重新设置都以此为准。
+ */
+var trayLabels = map[string]func() string{
+	TrayItemCaptureArea:    locales.TrayCaptureArea,
+	TrayItemCaptureDelayed: locales.TrayCaptureDelayed,
+	TrayItemCaptureDelay3s: func() string { return locales.TrayCaptureIn(3) },
+	TrayItemCaptureDelay5s: func() string { return locales.TrayCaptureIn(5) },
+	TrayItemCaptureRepeat:  locales.TrayCaptureRepeat,
+	TrayItemCaptureScroll:  locales.TrayCaptureScroll,
+	TrayItemOpenClipboard:  locales.TrayOpenClipboard,
+	TrayItemSafeBlur:       locales.TrayPrivacyBlur,
+	TrayItemPreferences:    locales.TrayPreferences,
+	TrayItemCheckUpdates:   locales.TrayCheckUpdates,
+	TrayItemQuit:           locales.TrayQuit,
+}
+
+/**
+ * Relabel 以当前界面语言重新设置全部菜单项与悬停提示，勾选态与快捷键保持不变。
+ */
+func (tm *TrayManager) Relabel(toolTip string) {
+	tm.mu.Lock()
+	menu, tray := tm.menu, tm.tray
+	tm.mu.Unlock()
+	for id, label := range trayLabels {
+		if item := menu.ItemByID(id); item != nil {
+			item.SetLabel(label())
+		}
+	}
+	if tray != nil {
+		tray.SetToolTip(toolTip)
+	}
+}
+
+/**
  * 构建对齐 Product.md 7.2 节的精简托盘菜单模板。
  * @returns {*mygo.Menu} 已构建的 MyGo 菜单对象。
  */
@@ -215,7 +250,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 	items := []*mygo.MenuItem{
 		{
 			ID:          TrayItemCaptureArea,
-			Label:       "区域截图",
+			Label:       trayLabels[TrayItemCaptureArea](),
 			Accelerator: tm.accelerators[ActionCaptureArea],
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnCaptureArea; fn != nil {
@@ -225,12 +260,12 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		},
 		{
 			ID:    TrayItemCaptureDelayed,
-			Label: "延时截图",
+			Label: trayLabels[TrayItemCaptureDelayed](),
 			Type:  mygo.MenuItemSubmenu,
 			Submenu: []*mygo.MenuItem{
 				{
 					ID:    TrayItemCaptureDelay3s,
-					Label: "3 秒后截图",
+					Label: trayLabels[TrayItemCaptureDelay3s](),
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						if fn := tm.opts.Actions.OnCaptureDelayed; fn != nil {
 							fn(3)
@@ -239,7 +274,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 				},
 				{
 					ID:    TrayItemCaptureDelay5s,
-					Label: "5 秒后截图",
+					Label: trayLabels[TrayItemCaptureDelay5s](),
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						if fn := tm.opts.Actions.OnCaptureDelayed; fn != nil {
 							fn(5)
@@ -250,7 +285,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		},
 		{
 			ID:          TrayItemCaptureRepeat,
-			Label:       "重复上次区域截图",
+			Label:       trayLabels[TrayItemCaptureRepeat](),
 			Accelerator: tm.accelerators[ActionCaptureRepeat],
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnCaptureRepeat; fn != nil {
@@ -260,7 +295,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		},
 		{
 			ID:          TrayItemCaptureScroll,
-			Label:       "滚动长截图",
+			Label:       trayLabels[TrayItemCaptureScroll](),
 			Accelerator: tm.accelerators[ActionCaptureScroll],
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnCaptureScroll; fn != nil {
@@ -271,7 +306,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		mygo.Separator(),
 		{
 			ID:          TrayItemOpenClipboard,
-			Label:       "打开剪切板面板",
+			Label:       trayLabels[TrayItemOpenClipboard](),
 			Accelerator: tm.accelerators[ActionPanelToggle],
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnOpenClipboard; fn != nil {
@@ -281,7 +316,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		},
 		{
 			ID:      TrayItemSafeBlur,
-			Label:   "安全模糊模式",
+			Label:   trayLabels[TrayItemSafeBlur](),
 			Type:    mygo.MenuItemCheckbox,
 			Checked: tm.safeBlur,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
@@ -298,7 +333,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		mygo.Separator(),
 		{
 			ID:          TrayItemPreferences,
-			Label:       "偏好设置",
+			Label:       trayLabels[TrayItemPreferences](),
 			Accelerator: "Cmd+,",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnOpenPreferences; fn != nil {
@@ -308,7 +343,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		},
 		{
 			ID:    TrayItemCheckUpdates,
-			Label: "检查更新",
+			Label: trayLabels[TrayItemCheckUpdates](),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnCheckUpdates; fn != nil {
 					fn()
@@ -318,7 +353,7 @@ func (tm *TrayManager) buildMenu() *mygo.Menu {
 		mygo.Separator(),
 		{
 			ID:          TrayItemQuit,
-			Label:       "退出应用",
+			Label:       trayLabels[TrayItemQuit](),
 			Accelerator: "Cmd+Q",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if fn := tm.opts.Actions.OnQuit; fn != nil {

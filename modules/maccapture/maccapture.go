@@ -10,6 +10,7 @@ package maccapture
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,6 +31,10 @@ var (
 	ErrInvalidArgument = native.NewError("invalid_argument")
 	/** ErrWindowInvalid 表示传入的 MyGo 窗口无效、尚未就绪或已销毁。 */
 	ErrWindowInvalid = native.NewError("window_invalid")
+	/** ErrWindowNotFound 表示请求捕获的 CoreGraphics 窗口 ID 不存在或已关闭。 */
+	ErrWindowNotFound = native.NewError("window_not_found")
+	/** ErrWindowCaptureFallback 表示系统策略或版本限制导致无法捕获独立窗口透明图像，调用方应平滑回退矩形裁切。 */
+	ErrWindowCaptureFallback = native.NewError("window_capture_fallback")
 )
 
 /**
@@ -138,6 +143,49 @@ type RenderedText struct {
 }
 
 /**
+ * CapturedWindow 表示单次独立窗口透明阴影捕获的图像结果与元数据。
+ * ImageRGBA 采用标准非预乘 8 位 sRGB RGBA（NRGBA）字节序，保留圆角透明背景与原生软阴影 Alpha 通道。
+ */
+type CapturedWindow struct {
+	/** WindowID 为目标窗口的 CoreGraphics 窗口编号。 */
+	WindowID uint32
+	/** DisplayID 为窗口主要所在显示器的 DisplayID。 */
+	DisplayID string
+	/** WindowBounds 为目标窗口在主屏左上角全局逻辑坐标系中的原始窗口边界（不含外扩阴影）。 */
+	WindowBounds ScreenRect
+	/** ScaleFactor 为捕获窗口所采用的 Retina 缩放倍率。 */
+	ScaleFactor float64
+	/** ImageRGBA 为标准非预乘 RGBA（NRGBA）像素缓冲，自顶向下逐行排列。 */
+	ImageRGBA []byte
+	/** Stride 为 ImageRGBA 每行占用的字节跨度（通常等于 Width * 4）。 */
+	Stride int
+	/** Width 为输出图像的物理像素宽度（含外扩透明阴影区）。 */
+	Width int
+	/** Height 为输出图像的物理像素高度（含外扩透明阴影区）。 */
+	Height int
+	/** HasShadow 指示本次捕获结果是否包含 macOS 原生窗口软阴影。 */
+	HasShadow bool
+	/** CapturedAt 为窗口图像捕获完成的时间戳。 */
+	CapturedAt time.Time
+}
+
+/**
+ * RegionGrabber 表示绑定到目标显示器局部逻辑选区的高频抓帧会话句柄。
+ * 在滚动长截图期间复用排除本进程窗口的原生过滤器与局部 sourceRect，
+ * 使用完毕后必须调用 Close 释放底层捕获资源。
+ */
+type RegionGrabber interface {
+	io.Closer
+
+	/**
+	 * Grab 捕获当前局部选区的一帧静态像素缓冲（标准非预乘 RGBA）。
+	 * @param ctx 支持取消与超时的上下文。
+	 * @returns 包含局部选区像素缓冲、行步长与局部边界元数据的 CapturedDisplay。
+	 */
+	Grab(ctx context.Context) (CapturedDisplay, error)
+}
+
+/**
  * Capturer 定义 macOS 原生屏幕捕获、窗口探测、窗口层级控制与文本光栅化契约。
  * 在 macOS 上由 Swift 动态库实现，单元测试可注入 FakeCapturer 脱离录屏权限运行。
  */
@@ -202,6 +250,29 @@ type Capturer interface {
 	 * @param token CaptureDisplayFrame 返回的 FrameToken。
 	 */
 	ReleaseFrame(token int64)
+
+	/**
+	 * OpenRegionGrabber 为指定显示器的局部逻辑选区打开可复用抓帧句柄（面向滚动长截图高频采集）。
+	 * 内部缓存排除本进程窗口的捕获过滤器与局部 sourceRect，避免每帧重复全屏拷贝与 IPC 枚举。
+	 * 未授予屏幕录制权限时静默返回 ErrPermissionDenied；参数非法返回 ErrInvalidArgument；
+	 * 目标显示器不存在返回 ErrDisplayNotFound。
+	 * @param displayID 目标显示器的 DisplayID。
+	 * @param region 全局逻辑坐标系下的目标抓帧选区矩形。
+	 * @returns 局部抓帧句柄与可能的错误。
+	 */
+	OpenRegionGrabber(displayID string, region ScreenRect) (RegionGrabber, error)
+
+	/**
+	 * CaptureWindowImage 使用 ScreenCaptureKit 独立窗口过滤器捕获单个应用窗口的透明背景图像。
+	 * includeShadow 为 true 时保留 macOS 原生窗口圆角透明区与柔和投影 Alpha 通道；
+	 * 未授予屏幕录制权限时返回 ErrPermissionDenied，目标窗口不存在返回 ErrWindowNotFound，
+	 * 受系统限制无法单窗捕获时返回 ErrWindowCaptureFallback 供上层平滑回退矩形裁切。
+	 * @param ctx 支持取消与超时的上下文。
+	 * @param windowID 目标 CoreGraphics 窗口 ID。
+	 * @param includeShadow 是否保留 macOS 原生窗口投影。
+	 * @returns 携带非预乘 RGBA 像素缓冲与窗口元数据的 CapturedWindow。
+	 */
+	CaptureWindowImage(ctx context.Context, windowID uint32, includeShadow bool) (CapturedWindow, error)
 
 	/**
 	 * ListVisibleWindows 枚举屏幕上的可见应用窗口，自动过滤自身进程、非 0 层级及宽高小于 16pt 的幽灵窗口。

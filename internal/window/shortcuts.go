@@ -40,6 +40,8 @@ const (
 	ActionPinboardPrev ShortcutAction = "pinboard.prev"
 	/** 切换下一个分组：默认 ⌘]。 */
 	ActionPinboardNext ShortcutAction = "pinboard.next"
+	/** 解除或切换桌面贴图鼠标穿透对照模式：默认 ⌘⌥⇧P。 */
+	ActionPinToggleClickThrough ShortcutAction = "pin.toggle_click_through"
 )
 
 /**
@@ -133,6 +135,13 @@ func DefaultShortcutSpecs() []ShortcutSpec {
 			Accelerator: "Cmd+]",
 			Display:     "⌘]",
 			Description: "切换下一个分组",
+		},
+		{
+			Action:      ActionPinToggleClickThrough,
+			Module:      "贴图",
+			Accelerator: "Cmd+Alt+Shift+P",
+			Display:     "⌘⌥⇧P",
+			Description: "解除或切换贴图鼠标穿透",
 		},
 	}
 }

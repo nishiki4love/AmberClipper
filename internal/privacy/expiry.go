@@ -2,13 +2,13 @@ package privacy
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"sync"
 	"time"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -126,7 +126,7 @@ func CalculateSecretExpiry(now time.Time, ttl domain.SecretTTLSeconds) *time.Tim
 }
 
 /**
- * FormatCountdown 将敏感凭证剩余存活时间格式化为界面警示文案（例如 "82s 销毁"）。
+ * FormatCountdown 将敏感凭证剩余存活时间格式化为当前语言的界面警示文案（例如 "82s 销毁"）。
  * @param expiresAt 到期时间指针，为 nil 表示未启用自动销毁。
  * @param now 当前时间。
  * @returns 倒计时提示文本；未启用自动销毁时返回空字符串。
@@ -137,10 +137,10 @@ func FormatCountdown(expiresAt *time.Time, now time.Time) string {
 	}
 	rem := expiresAt.Sub(now)
 	if rem <= 0 {
-		return "即将销毁"
+		return locales.DomainExpiringNow()
 	}
 	secs := int(math.Ceil(rem.Seconds()))
-	return fmt.Sprintf("%ds 销毁", secs)
+	return locales.DomainExpiresIn(secs)
 }
 
 /**

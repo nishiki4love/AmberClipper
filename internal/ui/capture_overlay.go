@@ -5,14 +5,17 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nishiki4love/AmberClipper/internal/capture"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -48,6 +51,14 @@ type CaptureOverlayActions struct {
 	OnSaveAsNew func(sess *capture.Session)
 	/** OnCancel 在按 Esc 或点击取消按钮关闭会话时触发。 */
 	OnCancel func(sess *capture.Session)
+	/** OnAutoRedact 点击画布工具栏「敏感打码」时触发，由上层异步调用离线 OCR 与敏感规则批量写入马赛克。 */
+	OnAutoRedact func(sess *capture.Session)
+	/** OnToggleWindowShadow 在窗口吸附悬停态按空格或点击切换矩形裁切/窗口透明阴影模式时触发。 */
+	OnToggleWindowShadow func(sess *capture.Session, mode domain.WindowCaptureMode)
+	/** OnBeautifyChange 修改本地截图美化开关、预设、内边距、圆角或阴影时触发，供上层持久化偏好。 */
+	OnBeautifyChange func(cfg domain.BeautifySettings)
+	/** OnSwitchToScrollCapture 在区域截图工具栏点击「长截图」按钮携带当前选区转入滚动长截图时触发。 */
+	OnSwitchToScrollCapture func(sess *capture.Session)
 }
 
 /**
@@ -69,14 +80,14 @@ const (
  */
 var annotationPaletteColors = []struct {
 	hex   string
-	label string
+	label func() string
 }{
-	{"#D97706", "琥珀色"},
-	{"#DC2626", "警示红"},
-	{"#16A34A", "翡翠绿"},
-	{"#2563EB", "晴空蓝"},
-	{"#7C3AED", "丁香紫"},
-	{"#1F2937", "墨炭灰"},
+	{"#D97706", locales.ToolsCaptureColorAmber},
+	{"#DC2626", locales.ToolsCaptureColorRed},
+	{"#16A34A", locales.ToolsCaptureColorGreen},
+	{"#2563EB", locales.ToolsCaptureColorBlue},
+	{"#7C3AED", locales.ToolsCaptureColorPurple},
+	{"#1F2937", locales.ToolsCaptureColorGray},
 }
 
 /**
@@ -142,6 +153,18 @@ type CaptureOverlayState struct {
 	TextDraft *ui.Signal[string]
 	/** TextEditing 标识当前是否正在文字草稿框内输入，输入态屏蔽画布单键拦截。 */
 	TextEditing *ui.Signal[bool]
+	/** WindowCaptureMode 表示窗口吸附悬停态当前选中的捕获模式（矩形裁切或窗口透明阴影）。 */
+	WindowCaptureMode *ui.Signal[domain.WindowCaptureMode]
+	/** HoveredWindowTitle 记录当前光标悬停吸附的目标窗口标题（非空时展示空格切换阴影提示胶囊）。 */
+	HoveredWindowTitle *ui.Signal[string]
+	/** AutoRedacting 标识当前是否正在后台执行本地一键敏感打码识别。 */
+	AutoRedacting *ui.Signal[bool]
+	/** AutoRedactedCount 记录最近一次一键敏感打码生成的脱敏块数量。 */
+	AutoRedactedCount *ui.Signal[int]
+	/** BeautifySettings 保存当前截图画布的本地美化配置（开关、4 预设、内边距、圆角、阴影）。 */
+	BeautifySettings *ui.Signal[domain.BeautifySettings]
+	/** BeautifyBarOpen 控制画布二级美化属性条是否展开。 */
+	BeautifyBarOpen *ui.Signal[bool]
 	/** StatusToast 展示轻量无边框操作反馈文案。 */
 	StatusToast *ui.Signal[string]
 
@@ -272,6 +295,12 @@ func NewCaptureOverlayState(
 		TextBackground:       ui.NewSignal(true),
 		TextDraft:            ui.NewSignal(""),
 		TextEditing:          ui.NewSignal(false),
+		WindowCaptureMode:    ui.NewSignal(domain.WindowCaptureModeRect),
+		HoveredWindowTitle:   ui.NewSignal(""),
+		AutoRedacting:        ui.NewSignal(false),
+		AutoRedactedCount:    ui.NewSignal(0),
+		BeautifySettings:     ui.NewSignal(domain.DefaultBeautifySettings()),
+		BeautifyBarOpen:      ui.NewSignal(false),
 		StatusToast:          ui.NewSignal(""),
 		RedrawTick:           ui.NewSignal(0),
 		frameBitmap:          frameBmp,
@@ -279,6 +308,13 @@ func NewCaptureOverlayState(
 
 	if sess != nil {
 		st.LastMagnifier.Set(sess.SampleMagnifier(initCursorX, initCursorY, 5))
+		if hw, ok := sess.HoveredWindow(); ok {
+			title := strings.TrimSpace(hw.Title)
+			if title == "" {
+				title = locales.ToolsCaptureTargetWindow()
+			}
+			st.HoveredWindowTitle.Set(title)
+		}
 	}
 	return st
 }
@@ -359,6 +395,172 @@ func (st *CaptureOverlayState) SetActiveTool(tool capture.ToolType) {
 	if tool != capture.ToolText {
 		st.TextEditing.Set(false)
 	}
+	if tool != capture.ToolSelect {
+		st.BeautifyBarOpen.Set(false)
+	}
+	st.bumpRedraw()
+}
+
+/**
+ * SetWindowCaptureMode 显式设置窗口吸附捕获模式（矩形裁切或窗口透明阴影）。
+ * @param mode 目标窗口捕获模式。
+ */
+func (st *CaptureOverlayState) SetWindowCaptureMode(mode domain.WindowCaptureMode) {
+	if !mode.Valid() {
+		mode = domain.WindowCaptureModeRect
+	}
+	st.WindowCaptureMode.Set(mode)
+	if st.Actions.OnToggleWindowShadow != nil {
+		st.Actions.OnToggleWindowShadow(st.Session, mode)
+	}
+	st.bumpRedraw()
+}
+
+/**
+ * ToggleWindowShadowMode 在窗口吸附悬停态按空格切换「矩形裁切」与「窗口透明阴影」捕获模式。
+ * @returns 切换后的最新窗口捕获模式。
+ */
+func (st *CaptureOverlayState) ToggleWindowShadowMode() domain.WindowCaptureMode {
+	next := domain.WindowCaptureModeWindowShadow
+	if st.WindowCaptureMode.Peek() == domain.WindowCaptureModeWindowShadow {
+		next = domain.WindowCaptureModeRect
+	}
+	st.WindowCaptureMode.Set(next)
+	st.StatusToast.Set(locales.ToolsCaptureWindowMode(next.Label()))
+	if st.Actions.OnToggleWindowShadow != nil {
+		st.Actions.OnToggleWindowShadow(st.Session, next)
+	}
+	st.bumpRedraw()
+	return next
+}
+
+/**
+ * TriggerAutoRedact 触发画布工具栏「敏感打码」动作；已绑定 OnAutoRedact 时进入异步执行态。
+ */
+func (st *CaptureOverlayState) TriggerAutoRedact() {
+	if st.AutoRedacting.Peek() {
+		return
+	}
+	// 画面未定格时没有可识别的内容。不排队等待：排队只保留最后一次操作，随后的复制会顶掉打码，输出未打码的图。
+	if st.Session != nil && st.Session.AwaitingFrame() {
+		return
+	}
+	if st.Actions.OnAutoRedact != nil {
+		st.AutoRedacting.Set(true)
+		st.StatusToast.Set(locales.ToolsCaptureRedacting())
+		st.Actions.OnAutoRedact(st.Session)
+		return
+	}
+	st.StatusToast.Set(locales.ToolsCaptureRedactReady())
+}
+
+/**
+ * SetAutoRedactDone 供上层异步敏感打码完成切回主线程后刷新状态与撤销栈提示。
+ * @param count 生成的脱敏马赛克块数量。
+ * @param errMsg 失败原因（为空表示成功）。
+ */
+func (st *CaptureOverlayState) SetAutoRedactDone(count int, errMsg string) {
+	st.AutoRedacting.Set(false)
+	if msg := strings.TrimSpace(errMsg); msg != "" {
+		st.StatusToast.Set(locales.ToolsCaptureRedactFailed(msg))
+		return
+	}
+	st.AutoRedactedCount.Set(max(0, count))
+	if count > 0 {
+		st.StatusToast.Set(locales.ToolsCaptureRedacted(count))
+	} else {
+		st.StatusToast.Set(locales.ToolsCaptureRedactNone())
+	}
+	st.SyncFromSession()
+}
+
+/**
+ * SetBeautifySettings 直接设置画布初始或外部同步的本地截图美化配置。
+ * @param cfg 新的美化配置。
+ */
+func (st *CaptureOverlayState) SetBeautifySettings(cfg domain.BeautifySettings) {
+	st.BeautifySettings.Set(cfg.Normalize())
+	st.bumpRedraw()
+}
+
+/**
+ * ToggleBeautify 切换本地截图美化开关并同步展开或收起二级美化属性条。
+ * @returns 切换后的美化开关状态。
+ */
+func (st *CaptureOverlayState) ToggleBeautify() bool {
+	cfg := st.BeautifySettings.Peek()
+	cfg.Enabled = !cfg.Enabled
+	norm := cfg.Normalize()
+	st.BeautifySettings.Set(norm)
+	st.BeautifyBarOpen.Set(norm.Enabled)
+	if norm.Enabled {
+		st.ActiveTool.Set(capture.ToolSelect)
+		preset := theme.ResolveBeautifyPreset(norm.PresetID)
+		st.StatusToast.Set(locales.ToolsCaptureBeautifyOn(beautifyPresetLabel(preset)()))
+	} else {
+		st.StatusToast.Set(locales.ToolsCaptureBeautifyOff())
+	}
+	if st.Actions.OnBeautifyChange != nil {
+		st.Actions.OnBeautifyChange(norm)
+	}
+	st.bumpRedraw()
+	return norm.Enabled
+}
+
+/**
+ * SetBeautifyPreset 切换本地截图美化背景预设并自动开启美化效果。
+ * @param presetID 预设 ID（warm_amber / ice_mist / smoked_slate / pure_paper）。
+ */
+func (st *CaptureOverlayState) SetBeautifyPreset(presetID string) {
+	st.updateBeautify(func(cfg *domain.BeautifySettings) {
+		cfg.Enabled = true
+		cfg.PresetID = presetID
+	})
+}
+
+/**
+ * SetBeautifyPadding 调整本地截图美化留白内边距（px）。
+ * @param padding 目标内边距像素。
+ */
+func (st *CaptureOverlayState) SetBeautifyPadding(padding int) {
+	st.updateBeautify(func(cfg *domain.BeautifySettings) {
+		cfg.Enabled = true
+		cfg.Padding = padding
+	})
+}
+
+/**
+ * SetBeautifyCornerRadius 调整本地截图美化主体微圆角半径（px）。
+ * @param radius 目标圆角半径像素。
+ */
+func (st *CaptureOverlayState) SetBeautifyCornerRadius(radius int) {
+	st.updateBeautify(func(cfg *domain.BeautifySettings) {
+		cfg.Enabled = true
+		cfg.CornerRadius = radius
+	})
+}
+
+/**
+ * ToggleBeautifyShadow 切换本地截图美化自然环境投影开关。
+ * @returns 切换后的阴影开关状态。
+ */
+func (st *CaptureOverlayState) ToggleBeautifyShadow() bool {
+	next := !st.BeautifySettings.Peek().ShadowEnabled
+	st.updateBeautify(func(cfg *domain.BeautifySettings) {
+		cfg.Enabled = true
+		cfg.ShadowEnabled = next
+	})
+	return next
+}
+
+func (st *CaptureOverlayState) updateBeautify(mutate func(*domain.BeautifySettings)) {
+	cfg := st.BeautifySettings.Peek()
+	mutate(&cfg)
+	norm := cfg.Normalize()
+	st.BeautifySettings.Set(norm)
+	if st.Actions.OnBeautifyChange != nil {
+		st.Actions.OnBeautifyChange(norm)
+	}
 	st.bumpRedraw()
 }
 
@@ -377,7 +579,7 @@ func (st *CaptureOverlayState) ToggleColorFormat() capture.ColorFormat {
 		next = capture.ColorFormatHEX
 	}
 	st.ColorFormat.Set(next)
-	st.StatusToast.Set("取色格式" + theme.MetaSeparator + strings.ToUpper(string(next)))
+	st.StatusToast.Set(locales.ToolsCaptureColorFormat(strings.ToUpper(string(next))))
 	st.bumpRedraw()
 	return next
 }
@@ -614,7 +816,7 @@ func (st *CaptureOverlayState) PickColorAtCursor(exitAfter bool) capture.Magnifi
 		st.LastMagnifier.Set(sample)
 	}
 	if sample.Formatted != "" {
-		st.StatusToast.Set("已取色" + theme.MetaSeparator + sample.Formatted)
+		st.StatusToast.Set(locales.ToolsCaptureColorPicked(sample.Formatted))
 	}
 	if st.Actions.OnPickColor != nil {
 		st.Actions.OnPickColor(st.Session, sample, exitAfter)
@@ -694,6 +896,17 @@ func (st *CaptureOverlayState) TriggerOCR() {
 }
 
 /**
+ * TriggerSwitchToScrollCapture 触发从区域截图工具栏携当前选区转入滚动长截图。
+ */
+func (st *CaptureOverlayState) TriggerSwitchToScrollCapture() {
+	if st.Actions.OnSwitchToScrollCapture != nil {
+		st.Actions.OnSwitchToScrollCapture(st.Session)
+		return
+	}
+	st.StatusToast.Set(locales.ToolsCaptureScrollReady())
+}
+
+/**
  * TriggerOverwrite 在二次标注模式触发覆盖原卡片回调。
  */
 func (st *CaptureOverlayState) TriggerOverwrite() {
@@ -732,6 +945,7 @@ func (st *CaptureOverlayState) TriggerCancel() {
  */
 func CaptureOverlayView(st *CaptureOverlayState) func() {
 	return func() {
+		onLanguageSwitch(func() { st.StatusToast.Set("") })
 		var canvasEl ui.Element
 
 		ui.Themed(func() *ui.Theme {
@@ -764,11 +978,14 @@ func CaptureOverlayView(st *CaptureOverlayState) func() {
 				type repaintKey struct {
 					tick    int
 					themeID string
+					lang    string
 				}
 				ui.Watch(func() repaintKey {
 					return repaintKey{
 						tick:    st.RedrawTick.Get(),
 						themeID: st.Theme.Get().ID,
+						// 放大镜提示由画布直接绘制，语言变化时须主动重绘。
+						lang: i18n.Locale(),
 					}
 				}, func(_, _ repaintKey) {
 					if canvasEl.Valid() {
@@ -778,7 +995,7 @@ func CaptureOverlayView(st *CaptureOverlayState) func() {
 
 				// 主交互画布：承载冻结底图、遮罩、选区锚点、放大镜与 9 类矢量标注实时渲染。
 				canvasEl = ui.Box().
-					Label("截图标注画布").
+					Label(locales.ToolsCaptureCanvasLabel).
 					Style(
 						s.Position(s.Absolute),
 						s.Insets(0),
@@ -822,6 +1039,66 @@ func CaptureOverlayView(st *CaptureOverlayState) func() {
 								s.FontWeight(s.Medium),
 								s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.AccentText })),
 							)
+						})
+				})
+
+				// 窗口吸附悬停态下的「窗口透明阴影 / 矩形裁切」空格切换胶囊提示。
+				ui.Show(func() bool {
+					return st.Mode == CaptureModeRegionOverlay &&
+						st.Phase.Get() == capture.PhaseHover &&
+						strings.TrimSpace(st.HoveredWindowTitle.Get()) != ""
+				}, func() {
+					ui.Row().
+						Style(
+							s.Position(s.Absolute),
+							s.Top(14),
+							s.Left(0),
+							s.Right(0),
+							s.Justify(s.Center),
+						).
+						Children(func() {
+							ui.ButtonBase().
+								Label(locales.ToolsCaptureShadowToggleLabel).
+								OnClick(func() {
+									st.ToggleWindowShadowMode()
+								}).
+								Style(
+									s.Padding(6, 14),
+									s.Radius(9999),
+									s.Gap(8),
+									s.Align(s.Center),
+									s.Cursor(s.CursorPointer),
+									s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
+										return t.CapsuleGlass.WithAlpha(0.94)
+									})),
+									bindSignalShadow(st.Theme),
+								).
+								Children(func() {
+									renderSVGIcon(IconWindowShadow, 15, func() s.Color {
+										t := st.Theme.Get()
+										if st.WindowCaptureMode.Get() == domain.WindowCaptureModeWindowShadow {
+											return t.AccentText.ToStyleColor()
+										}
+										return t.TextSecondary.ToStyleColor()
+									})
+									ui.Text(func() string {
+										return locales.ToolsCaptureWindowHint(
+											st.HoveredWindowTitle.Get(),
+											st.WindowCaptureMode.Get().Label(),
+										)
+									}).Style(
+										sansFontAttr(),
+										s.FontSize(12),
+										s.FontWeight(s.Medium),
+										s.TextColor(func() s.Color {
+											t := st.Theme.Get()
+											if st.WindowCaptureMode.Get() == domain.WindowCaptureModeWindowShadow {
+												return t.AccentText.ToStyleColor()
+											}
+											return t.TextPrimary.ToStyleColor()
+										}),
+									)
+								})
 						})
 				})
 
@@ -948,6 +1225,13 @@ func registerCaptureShortcuts(st *CaptureOverlayState) {
 		}
 	})
 
+	// 空格在窗口吸附悬停态切换「矩形裁切」与「窗口透明阴影」捕获模式。
+	ui.Shortcut(0, ui.KeySpace, func() {
+		if canUseSingleKey() && st.Mode == CaptureModeRegionOverlay && st.Phase.Peek() == capture.PhaseHover {
+			st.ToggleWindowShadowMode()
+		}
+	})
+
 	// Esc 退出文字编辑态或取消关闭整个截图遮罩。
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if st.TextEditing.Peek() {
@@ -995,6 +1279,15 @@ func (st *CaptureOverlayState) handleCanvasHoverMove(canvasEl ui.Element, x, y f
 	st.LastMagnifier.Set(st.Session.SampleMagnifier(gx, gy, 5))
 	if st.Session.Phase() == capture.PhaseHover && st.Mode == CaptureModeRegionOverlay {
 		st.Session.HoverAt(gx, gy)
+		if hw, ok := st.Session.HoveredWindow(); ok {
+			title := strings.TrimSpace(hw.Title)
+			if title == "" {
+				title = locales.ToolsCaptureTargetWindow()
+			}
+			st.HoveredWindowTitle.Set(title)
+		} else {
+			st.HoveredWindowTitle.Set("")
+		}
 	}
 	st.bumpRedraw()
 }
@@ -1029,6 +1322,15 @@ func (st *CaptureOverlayState) handleCanvasPointer(canvasEl ui.Element, ev ui.Po
 		case dragModeNone:
 			if phase == capture.PhaseHover && st.Mode == CaptureModeRegionOverlay {
 				st.Session.HoverAt(gx, gy)
+				if hw, ok := st.Session.HoveredWindow(); ok {
+					title := strings.TrimSpace(hw.Title)
+					if title == "" {
+						title = locales.ToolsCaptureTargetWindow()
+					}
+					st.HoveredWindowTitle.Set(title)
+				} else {
+					st.HoveredWindowTitle.Set("")
+				}
 			}
 		case dragModeSelecting:
 			st.Session.UpdateDrag(gx, gy)
@@ -1298,156 +1600,335 @@ func (st *CaptureOverlayState) commitDraftAnnotation() {
 	st.Session.Canvas().AddAnnotation(d)
 }
 
+const (
+	/** captureToolbarGap 为工具栏与选区外缘、以及两层胶囊之间的间距。 */
+	captureToolbarGap = 10
+	/** captureToolbarMargin 为工具栏距画布边缘的最小留白。 */
+	captureToolbarMargin = 8
+	/** captureAttrBarReserve 为属性条预留的高度。属性条收起时也计入避让，展开后主工具栏不会从指针下移走。 */
+	captureAttrBarReserve = 40
+	/** captureBarRadius 为胶囊圆角。单行时等于半高，与全圆角一致；按钮换成多行后仍是规整的圆角面板。 */
+	captureBarRadius = 21
+	/** selectionBadgeRoom 为选区尺寸标注占用的高度。 */
+	selectionBadgeRoom = 22
+)
+
 /**
- * captureFloatingToolbar 渲染符合 DESIGN.md 6.1 节的无边框毛玻璃胶囊主工具栏与轻量化二级属性条。
- * 位置严格通过 sess.ToolbarRect 自动计算避让，彻底无边框（零 1px 硬边与实线分割）。
+ * captureToolbarPlacer 按实测尺寸摆放主工具栏与二级属性条。两者在画布放不下时各自换行，
+ * 因此任何语言、任何选区位置下全部按钮都留在屏幕内。
+ */
+type captureToolbarPlacer struct {
+	st        *CaptureOverlayState
+	main, sub ui.Element
+}
+
+/** ContentSize 返回零，容器本身铺满画布，不由内容决定尺寸。 */
+func (p *captureToolbarPlacer) ContentSize() (float32, float32) { return 0, 0 }
+
+/**
+ * Place 以整组高度选择停靠位置：下方外缘、上方外缘、选区内底缘（Product.md 3.2）。主工具栏始终紧邻选区，
+ * 停在下方时属性条排在其下，其余情况排在其上，不遮挡主工具栏。
+ */
+func (p *captureToolbarPlacer) Place(w, h float32) {
+	availW := max(w-2*captureToolbarMargin, 1)
+	measure := func(el ui.Element) (float32, float32) {
+		bw, _ := el.MeasureWithin(availW, 1e30)
+		// 按钮宽度带小数，刚好等宽时取整误差会让组内最后一项换行，多留一点。
+		bw = min(float32(math.Ceil(float64(bw)))+1, availW)
+		_, bh := el.MeasureWithin(bw, 1e30)
+		return bw, bh
+	}
+	mainW, mainH := measure(p.main)
+	subW, subH := measure(p.sub)
+
+	sel := p.st.canvasSelection(float64(w), float64(h))
+	bounds := domain.Rect{X: captureToolbarMargin, Y: captureToolbarMargin, Width: float64(availW), Height: max(float64(h)-2*captureToolbarMargin, 1)}
+	group := float64(mainH + captureToolbarGap + max(subH, captureAttrBarReserve))
+	pos := capture.ComputeToolbarRect(bounds, sel, float64(mainW), group, captureToolbarGap)
+
+	x, mainY := float32(pos.X), float32(pos.Y)
+	subY := mainY + mainH + captureToolbarGap
+	if pos.Y+group <= sel.Y {
+		// 选区左上角外侧是尺寸标注，空间足够时让到它上方。
+		pos.Y = max(pos.Y-selectionBadgeRoom, captureToolbarMargin)
+	}
+	if pos.Y < sel.Y+sel.Height {
+		subY = float32(pos.Y+group) - mainH - captureToolbarGap - subH
+		mainY = float32(pos.Y+group) - mainH
+	}
+	p.main.Place(x, mainY, mainW, mainH)
+	p.sub.Place(min(x, max(w-captureToolbarMargin-subW, captureToolbarMargin)), subY, subW, subH)
+}
+
+/**
+ * canvasSelection 返回选区在画布局部坐标中的矩形。画布与显示器逻辑尺寸不一致时按比例换算。
+ */
+func (st *CaptureOverlayState) canvasSelection(w, h float64) domain.Rect {
+	if st.Session == nil {
+		return st.Selection.Peek()
+	}
+	sel, _ := st.Session.Selection()
+	disp := capture.ScreenRectToDomainRect(st.Session.Display().LogicalBounds)
+	if disp.Width <= 0 || disp.Height <= 0 {
+		return sel
+	}
+	sx, sy := w/disp.Width, h/disp.Height
+	return domain.Rect{X: (sel.X - disp.X) * sx, Y: (sel.Y - disp.Y) * sy, Width: sel.Width * sx, Height: sel.Height * sy}
+}
+
+/** captureToolbarDot 渲染工具栏内的轻量中点分隔，拒绝实线分割。 */
+func captureToolbarDot(th *ui.Signal[theme.Theme]) {
+	ui.Text(theme.MetaSeparator).Style(
+		s.FontSize(11),
+		s.TextColor(bindSignalThemeColor(th, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
+	)
+}
+
+/** captureToolbarGroup 把相关按钮编为一组，空间不足时整组换行。最宽的一组约 450 点，小于标注窗口的最小宽度。 */
+func captureToolbarGroup(buttons func()) {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Shrink(0)).Children(buttons)
+}
+
+/**
+ * captureFloatingToolbar 渲染符合 DESIGN.md 6.1 节的无边框毛玻璃胶囊主工具栏与轻量化二级属性条，
+ * 彻底无边框（零 1px 硬边与实线分割）。位置由 captureToolbarPlacer 按实测尺寸计算。
  */
 func captureFloatingToolbar(st *CaptureOverlayState) {
-	// 估算工具栏胶囊宽度，确保左右与上下边界均安全避让。
-	barW := 660.0
-	if st.Mode == CaptureModeImageEditor {
-		barW = 680.0
-	}
-	const barH = 44.0
-
-	ui.Column().
-		Style(
-			s.Dynamic(func() s.Attr {
-				sel := st.Selection.Get()
-				var pos domain.Rect
-				if st.Session != nil {
-					disp := capture.ScreenRectToDomainRect(st.Session.Display().LogicalBounds)
-					pos = st.Session.ToolbarRect(barW, barH, 10)
-					// 将全局逻辑位置换算为画布局部坐标。
-					pos.X -= disp.X
-					pos.Y -= disp.Y
-					if st.lastCanvasW > 0 && disp.Width > 0 {
-						scaleX := float64(st.lastCanvasW) / disp.Width
-						pos.X *= scaleX
-						if pos.X+barW > float64(st.lastCanvasW) {
-							pos.X = math.Max(8, float64(st.lastCanvasW)-barW-8)
-						}
-					}
-					if st.lastCanvasH > 0 && disp.Height > 0 {
-						scaleY := float64(st.lastCanvasH) / disp.Height
-						pos.Y *= scaleY
-						if pos.Y+barH+46 > float64(st.lastCanvasH) {
-							pos.Y = math.Max(8, float64(st.lastCanvasH)-barH-54)
-						}
-					}
-				} else {
-					pos = domain.Rect{X: sel.X, Y: sel.Y + sel.Height + 10}
-				}
-				return s.Of(
-					s.Position(s.Absolute),
-					s.Left(s.Length(pos.X)),
-					s.Top(s.Length(pos.Y)),
-					s.Align(s.Start),
-					s.Gap(8),
-				)
-			}),
-		).
+	placer := &captureToolbarPlacer{st: st}
+	layer := ui.Box().
+		PassThrough(true).
+		Style(s.Position(s.Absolute), s.Insets(0), s.Width(s.Fill), s.Height(s.Fill)).
+		Placer(placer)
+	ui.Watch(st.Selection.Get, func(_, _ domain.Rect) { layer.Relayout() })
+	layer.
 		Children(func() {
-			// 第一层：无边框毛玻璃胶囊主工具栏（rounded-full）。
-			ui.Row().
-				Label("截图标注工具栏").
+			// 第一层：无边框毛玻璃胶囊主工具栏。
+			placer.main = ui.Row().
+				Label(locales.ToolsCaptureToolbarLabel).
 				Style(
 					s.Align(s.Center),
 					s.Padding(6, 12),
-					s.Radius(9999),
+					s.Radius(captureBarRadius),
 					s.Gap(4),
+					s.Wrap(true),
 					s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
 						return t.CapsuleGlass.WithAlpha(0.94)
 					})),
 					bindSignalShadow(st.Theme),
 				).
 				Children(func() {
-					// 9 类标注工具按钮（单色线性 SVG 图标 + 激活态主题微光圆底，无硬边框）。
-					tools := []struct {
-						tool  capture.ToolType
-						icon  *ui.SVG
-						label string
-					}{
-						{capture.ToolRect, IconToolRect, "矩形"},
-						{capture.ToolEllipse, IconToolEllipse, "椭圆"},
-						{capture.ToolArrow, IconToolArrow, "箭头"},
-						{capture.ToolBrush, IconToolBrush, "画笔"},
-						{capture.ToolMosaic, IconToolMosaic, "马赛克"},
-						{capture.ToolText, IconToolText, "文字"},
-						{capture.ToolHighlight, IconToolHighlight, "高亮"},
-						{capture.ToolStep, IconToolStep, "序号"},
-						{capture.ToolEyedropper, IconToolEyedropper, "吸管"},
-					}
-					for _, item := range tools {
-						entry := item
-						captureToolButton(st, entry.icon, entry.label, func() bool {
-							return st.ActiveTool.Get() == entry.tool
+					captureToolbarGroup(func() {
+						// 9 类标注工具按钮（单色线性 SVG 图标 + 激活态主题微光圆底，无硬边框）。
+						tools := []struct {
+							tool  capture.ToolType
+							icon  *ui.SVG
+							label func() string
+						}{
+							{capture.ToolRect, IconToolRect, locales.ToolsCaptureToolRect},
+							{capture.ToolEllipse, IconToolEllipse, locales.ToolsCaptureToolEllipse},
+							{capture.ToolArrow, IconToolArrow, locales.ToolsCaptureToolArrow},
+							{capture.ToolBrush, IconToolBrush, locales.ToolsCaptureToolBrush},
+							{capture.ToolMosaic, IconToolMosaic, locales.ToolsCaptureToolMosaic},
+							{capture.ToolText, IconToolText, locales.ToolsCaptureToolText},
+							{capture.ToolHighlight, IconToolHighlight, locales.ToolsCaptureToolHighlight},
+							{capture.ToolStep, IconToolStep, locales.ToolsCaptureToolStep},
+							{capture.ToolEyedropper, IconToolEyedropper, locales.ToolsCaptureToolEyedropper},
+						}
+						for _, item := range tools {
+							entry := item
+							captureToolButton(st, entry.icon, entry.label, func() bool {
+								return st.ActiveTool.Get() == entry.tool
+							}, func() {
+								if st.ActiveTool.Peek() == entry.tool {
+									st.SetActiveTool(capture.ToolSelect)
+								} else {
+									st.SetActiveTool(entry.tool)
+								}
+							})
+						}
+						captureToolbarDot(st.Theme)
+					})
+					captureToolbarGroup(func() {
+						// P1 画布效率扩展：本地一键敏感打码与本地截图美化单色线性图标按钮（对齐 DESIGN.md 6.1 紧凑单行胶囊）。
+						captureToolButton(st, IconAutoRedact, locales.ToolsCaptureToolAutoRedact, func() bool {
+							return st.AutoRedacting.Get()
 						}, func() {
-							if st.ActiveTool.Peek() == entry.tool {
-								st.SetActiveTool(capture.ToolSelect)
-							} else {
-								st.SetActiveTool(entry.tool)
-							}
+							st.TriggerAutoRedact()
 						})
-					}
-
-					// 轻量中点分隔，拒绝实线分割。
-					ui.Text(theme.MetaSeparator).Style(
-						s.FontSize(11),
-						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-					)
-
-					// 撤销 / 重做按钮（配单色细线 SVG）。
-					captureActionPillWithIcon(st, IconUndo, "撤销", false, func() bool { return !st.CanUndo.Get() }, func() {
-						st.Undo()
+						captureToolButton(st, IconBeautify, locales.ToolsCaptureToolBeautify, func() bool {
+							return st.BeautifySettings.Get().Enabled
+						}, func() {
+							st.ToggleBeautify()
+						})
+						if st.Mode != CaptureModeImageEditor {
+							captureToolButton(st, IconUnfoldMore, locales.ToolsCaptureToolScroll, nil, func() {
+								st.TriggerSwitchToScrollCapture()
+							})
+						}
+						captureToolbarDot(st.Theme)
 					})
-					captureActionPillWithIcon(st, IconRedo, "重做", false, func() bool { return !st.CanRedo.Get() }, func() {
-						st.Redo()
+					captureToolbarGroup(func() {
+						// 撤销 / 重做按钮（配单色细线 SVG）。
+						captureActionPillWithIcon(st, IconUndo, locales.CommonUndo, false, func() bool { return !st.CanUndo.Get() }, func() {
+							st.Undo()
+						})
+						captureActionPillWithIcon(st, IconRedo, locales.ToolsCaptureRedo, false, func() bool { return !st.CanRedo.Get() }, func() {
+							st.Redo()
+						})
+						captureToolbarDot(st.Theme)
 					})
-
-					ui.Text(theme.MetaSeparator).Style(
-						s.FontSize(11),
-						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-					)
-
-					// 右侧输出动作按模式区分。
-					if st.Mode == CaptureModeImageEditor {
-						captureActionPillWithIcon(st, nil, "覆盖原卡片", true, nil, func() {
-							st.TriggerOverwrite()
-						})
-						captureActionPillWithIcon(st, nil, "另存为新记录", false, nil, func() {
-							st.TriggerSaveAsNew()
-						})
-						captureActionPillWithIcon(st, IconPin, "贴图", false, nil, func() {
-							st.TriggerPin()
-						})
-						captureActionPillWithIcon(st, IconClose, "取消", false, nil, func() {
-							st.TriggerCancel()
-						})
-					} else {
-						captureActionPillWithIcon(st, IconOCR, "OCR 提字", false, nil, func() {
-							st.TriggerOCR()
-						})
-						captureActionPillWithIcon(st, IconPin, "贴图", false, nil, func() {
-							st.TriggerPin()
-						})
-						captureActionPillWithIcon(st, nil, "保存", false, nil, func() {
-							st.TriggerSave()
-						})
-						captureActionPillWithIcon(st, IconCopy, "复制", true, nil, func() {
-							st.TriggerCopy()
-						})
-						captureActionPillWithIcon(st, IconClose, "取消", false, nil, func() {
-							st.TriggerCancel()
-						})
-					}
+					captureToolbarGroup(func() {
+						// 右侧输出动作按模式区分。
+						if st.Mode == CaptureModeImageEditor {
+							captureActionPillWithIcon(st, nil, locales.ToolsCaptureOverwrite, true, nil, func() {
+								st.TriggerOverwrite()
+							})
+							captureActionPillWithIcon(st, nil, locales.ToolsCaptureSaveAsNew, false, nil, func() {
+								st.TriggerSaveAsNew()
+							})
+							captureActionPillWithIcon(st, IconPin, locales.ToolsPin, false, nil, func() {
+								st.TriggerPin()
+							})
+							captureActionPillWithIcon(st, IconClose, locales.CommonCancel, false, nil, func() {
+								st.TriggerCancel()
+							})
+						} else {
+							captureActionPillWithIcon(st, IconOCR, locales.ToolsCaptureExtractText, false, nil, func() {
+								st.TriggerOCR()
+							})
+							captureActionPillWithIcon(st, IconPin, locales.ToolsPin, false, nil, func() {
+								st.TriggerPin()
+							})
+							captureActionPillWithIcon(st, nil, locales.CommonSave, false, nil, func() {
+								st.TriggerSave()
+							})
+							captureActionPillWithIcon(st, IconCopy, locales.CommonCopy, true, nil, func() {
+								st.TriggerCopy()
+							})
+							captureActionPillWithIcon(st, IconClose, locales.CommonCancel, false, nil, func() {
+								st.TriggerCancel()
+							})
+						}
+					})
 				})
 
-			// 第二层：轻量化无边框毛玻璃二级属性条（按当前工具动态展示）。
-			ui.Show(func() bool {
-				return st.ActiveTool.Get() != capture.ToolSelect
+			// 第二层：轻量化无边框毛玻璃二级属性条（按当前标注工具或美化开关动态展示）。
+			placer.sub = ui.Box().PassThrough(true).Children(func() {
+				ui.Show(func() bool {
+					return st.ActiveTool.Get() != capture.ToolSelect
+				}, func() {
+					captureSecondaryAttributeBar(st)
+				})
+
+				ui.Show(func() bool {
+					return st.ActiveTool.Get() == capture.ToolSelect && st.BeautifyBarOpen.Get()
+				}, func() {
+					captureBeautifyAttributeBar(st)
+				})
+			})
+		})
+}
+
+/**
+ * captureBeautifyAttributeBar 渲染本地截图美化的无边框毛玻璃二级属性条：
+ * 4 套内置低饱和背景色卡预设、内边距档位、微圆角档位与自然投影开关。
+ */
+func captureBeautifyAttributeBar(st *CaptureOverlayState) {
+	ui.Row().
+		Label(locales.ToolsCaptureBeautifyBarLabel).
+		Style(
+			s.Align(s.Center),
+			s.Padding(6, 14),
+			s.Radius(captureBarRadius),
+			s.Gap(8),
+			s.Wrap(true),
+			s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
+				return t.CapsuleGlass.WithAlpha(0.92)
+			})),
+			bindSignalShadow(st.Theme),
+		).
+		Children(func() {
+			// 4 套内置预设微缩色卡。
+			for _, preset := range theme.AllBeautifyPresets() {
+				p := preset
+				isCurrent := ui.NewMemo(func() bool {
+					return st.BeautifySettings.Get().PresetID == p.ID
+				})
+				ui.ButtonBase().
+					Label(func() string { return locales.ToolsCaptureBeautifyPresetLabel(beautifyPresetLabel(p)()) }).
+					OnClick(func() {
+						st.SetBeautifyPreset(p.ID)
+					}).
+					Style(
+						s.Padding(4, 9),
+						s.Radius(9999),
+						s.Gap(6),
+						s.Align(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Background(func() s.Color {
+							t := st.Theme.Get()
+							if isCurrent.Get() {
+								return t.FocusedCardBg.ToStyleColor()
+							}
+							return s.Transparent
+						}),
+						s.Hover(s.Background(s.Palette.SurfaceHover)),
+					).
+					Children(func() {
+						ui.Row().
+							Style(s.Width(18), s.Height(12), s.Radius(4), s.Overflow(s.Clip)).
+							Children(func() {
+								ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(p.StartColor.ToStyleColor()))
+								ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(p.EndColor.ToStyleColor()))
+							})
+						ui.Text(beautifyPresetLabel(p)).Style(
+							sansFontAttr(),
+							s.FontSize(11),
+							s.FontWeight(func() s.Weight {
+								if isCurrent.Get() {
+									return s.Semibold
+								}
+								return s.Medium
+							}),
+							s.TextColor(func() s.Color {
+								t := st.Theme.Get()
+								if isCurrent.Get() {
+									return t.AccentText.ToStyleColor()
+								}
+								return t.TextSecondary.ToStyleColor()
+							}),
+						)
+					})
+			}
+
+			captureToolbarDot(st.Theme)
+
+			for _, pad := range []int{16, 32, 48, 64} {
+				val := pad
+				captureTogglePill(st, func() string { return locales.ToolsCapturePadding(val) }, func() bool {
+					return st.BeautifySettings.Get().Padding == val
+				}, func() {
+					st.SetBeautifyPadding(val)
+				})
+			}
+
+			captureToolbarDot(st.Theme)
+
+			for _, rad := range []int{8, 12, 16} {
+				val := rad
+				captureTogglePill(st, func() string { return locales.ToolsCaptureCorner(val) }, func() bool {
+					return st.BeautifySettings.Get().CornerRadius == val
+				}, func() {
+					st.SetBeautifyCornerRadius(val)
+				})
+			}
+
+			captureToolbarDot(st.Theme)
+
+			captureTogglePill(st, locales.ToolsCaptureShadow, func() bool {
+				return st.BeautifySettings.Get().ShadowEnabled
 			}, func() {
-				captureSecondaryAttributeBar(st)
+				st.ToggleBeautifyShadow()
 			})
 		})
 }
@@ -1457,12 +1938,13 @@ func captureFloatingToolbar(st *CaptureOverlayState) {
  */
 func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 	ui.Row().
-		Label("标注属性条").
+		Label(locales.ToolsCaptureAttrBarLabel).
 		Style(
 			s.Align(s.Center),
 			s.Padding(5, 12),
-			s.Radius(9999),
+			s.Radius(captureBarRadius),
 			s.Gap(8),
+			s.Wrap(true),
 			s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
 				return t.CapsuleGlass.WithAlpha(0.92)
 			})),
@@ -1474,27 +1956,24 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 			}, func(tool capture.ToolType) {
 				switch tool {
 				case capture.ToolMosaic:
-					captureTogglePill(st, "像素马赛克", func() bool {
+					captureTogglePill(st, locales.ToolsCapturePixelate, func() bool {
 						return st.MosaicMode.Get() == capture.MosaicPixelate
 					}, func() {
 						st.SetMosaicMode(capture.MosaicPixelate)
 					})
-					captureTogglePill(st, "高斯模糊", func() bool {
+					captureTogglePill(st, locales.ToolsCaptureGaussian, func() bool {
 						return st.MosaicMode.Get() == capture.MosaicGaussianBlur
 					}, func() {
 						st.SetMosaicMode(capture.MosaicGaussianBlur)
 					})
-					ui.Text(theme.MetaSeparator).Style(
-						s.FontSize(11),
-						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-					)
+					captureToolbarDot(st.Theme)
 					for _, opt := range []struct {
-						label string
+						label func() string
 						val   int
 					}{
-						{"轻度", 8},
-						{"中度", 12},
-						{"强度", 18},
+						{locales.ToolsCaptureStrengthLight, 8},
+						{locales.ToolsCaptureStrengthMedium, 12},
+						{locales.ToolsCaptureStrengthStrong, 18},
 					} {
 						item := opt
 						captureTogglePill(st, item.label, func() bool {
@@ -1508,7 +1987,7 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 					ui.Text(func() string {
 						sample := st.LastMagnifier.Get()
 						if sample.Formatted == "" {
-							return "移动光标采样像素"
+							return locales.ToolsCaptureMoveToSample()
 						}
 						return sample.Formatted
 					}).Style(
@@ -1517,22 +1996,22 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 						s.FontWeight(s.Semibold),
 						s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 					)
-					captureTogglePill(st, "切换 HEX/RGB", nil, func() {
+					captureTogglePill(st, locales.ToolsCaptureToggleFormat, nil, func() {
 						st.ToggleColorFormat()
 					})
-					captureTogglePill(st, "吸取当前色", func() bool { return true }, func() {
+					captureTogglePill(st, locales.ToolsCapturePickCurrent, func() bool { return true }, func() {
 						st.PickColorAtCursor(false)
 					})
 
 				case capture.ToolText:
 					captureColorSwatches(st)
 					for _, opt := range []struct {
-						label string
+						label func() string
 						sz    float64
 					}{
-						{"小字", 14},
-						{"中字", 16},
-						{"大字", 22},
+						{locales.ToolsCaptureFontSmall, 14},
+						{locales.ToolsCaptureFontMedium, 16},
+						{locales.ToolsCaptureFontLarge, 22},
 					} {
 						item := opt
 						captureTogglePill(st, item.label, func() bool {
@@ -1541,13 +2020,13 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 							st.SetFontSize(item.sz)
 						})
 					}
-					captureTogglePill(st, "文字底框", func() bool {
+					captureTogglePill(st, locales.ToolsCaptureTextBackground, func() bool {
 						return st.TextBackground.Get()
 					}, func() {
 						st.ToggleTextBackground()
 					})
 					inp := ui.TextInputBase(st.TextDraft).
-						Placeholder("输入标注文字后回车…").
+						Placeholder(locales.ToolsCaptureTextPlaceholder).
 						OnSubmit(func() {
 							lx, ly := 24.0, 24.0
 							if st.hasPendingTextPt {
@@ -1557,7 +2036,7 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 						})
 					st.textInputEl = inp.Element
 					inp.Element.
-						Label("标注文字草稿").
+						Label(locales.ToolsCaptureTextLabel).
 						OnFocus(func(focused bool) {
 							st.TextEditing.Set(focused)
 						}).
@@ -1570,7 +2049,7 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 							s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 							s.PlaceholderColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 						)
-					captureTogglePill(st, "放置文字", func() bool { return true }, func() {
+					captureTogglePill(st, locales.ToolsCapturePlaceText, func() bool { return true }, func() {
 						lx, ly := 24.0, 24.0
 						if st.hasPendingTextPt {
 							lx, ly = st.pendingTextPos.X, st.pendingTextPos.Y
@@ -1582,17 +2061,14 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 					// 矩形、椭圆、箭头、画笔、高亮、序号共用无边框色点，按工具按需附加线宽与空心/实心。
 					captureColorSwatches(st)
 					if tool == capture.ToolRect || tool == capture.ToolEllipse || tool == capture.ToolArrow || tool == capture.ToolBrush {
-						ui.Text(theme.MetaSeparator).Style(
-							s.FontSize(11),
-							s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-						)
+						captureToolbarDot(st.Theme)
 						for _, opt := range []struct {
-							label string
+							label func() string
 							w     float64
 						}{
-							{"细", 2},
-							{"中", 3},
-							{"粗", 5},
+							{locales.ToolsCaptureStrokeThin, 2},
+							{locales.ToolsCaptureStrokeMedium, 3},
+							{locales.ToolsCaptureStrokeThick, 5},
 						} {
 							item := opt
 							captureTogglePill(st, item.label, func() bool {
@@ -1603,16 +2079,13 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 						}
 					}
 					if tool == capture.ToolRect || tool == capture.ToolEllipse {
-						ui.Text(theme.MetaSeparator).Style(
-							s.FontSize(11),
-							s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-						)
-						captureTogglePill(st, "空心", func() bool {
+						captureToolbarDot(st.Theme)
+						captureTogglePill(st, locales.ToolsCaptureOutline, func() bool {
 							return !st.Filled.Get()
 						}, func() {
 							st.SetFilled(false)
 						})
-						captureTogglePill(st, "实心", func() bool {
+						captureTogglePill(st, locales.ToolsCaptureFilled, func() bool {
 							return st.Filled.Get()
 						}, func() {
 							st.SetFilled(true)
@@ -1620,7 +2093,7 @@ func captureSecondaryAttributeBar(st *CaptureOverlayState) {
 					}
 					if tool == capture.ToolStep {
 						ui.Text(func() string {
-							return fmt.Sprintf("下一序号 %d", st.NextStepNumber.Get())
+							return locales.ToolsCaptureNextStep(st.NextStepNumber.Get())
 						}).Style(
 							s.FontSize(11),
 							s.FontWeight(s.Medium),
@@ -1643,7 +2116,7 @@ func captureColorSwatches(st *CaptureOverlayState) {
 				item := swatch
 				swatchRGBA := theme.MustHex(item.hex)
 				ui.ButtonBase().
-					Label("色板-"+item.label).
+					Label(func() string { return locales.ToolsCaptureSwatchLabel(item.label()) }).
 					OnClick(func() {
 						st.SetStrokeColor(item.hex)
 					}).
@@ -1681,7 +2154,7 @@ func captureColorSwatches(st *CaptureOverlayState) {
  * @param active 动态判断工具是否激活的闭包。
  * @param onClick 点击回调。
  */
-func captureToolButton(st *CaptureOverlayState, icon *ui.SVG, label string, active func() bool, onClick func()) {
+func captureToolButton[V ui.StringValue](st *CaptureOverlayState, icon *ui.SVG, label V, active func() bool, onClick func()) {
 	ui.ButtonBase().
 		Label(label).
 		OnClick(onClick).
@@ -1715,7 +2188,7 @@ func captureToolButton(st *CaptureOverlayState, icon *ui.SVG, label string, acti
 /**
  * captureActionPillWithIcon 渲染主工具栏右侧的无边框轻动作按钮，可选携带单色细线 SVG 前置图标。
  */
-func captureActionPillWithIcon(st *CaptureOverlayState, icon *ui.SVG, text string, primary bool, disabled func() bool, onClick func()) {
+func captureActionPillWithIcon[V ui.StringValue](st *CaptureOverlayState, icon *ui.SVG, text V, primary bool, disabled func() bool, onClick func()) {
 	colorFn := func() s.Color {
 		t := st.Theme.Get()
 		if disabled != nil && disabled() {
@@ -1769,7 +2242,7 @@ func captureActionPillWithIcon(st *CaptureOverlayState, icon *ui.SVG, text strin
 /**
  * captureTogglePill 渲染二级属性条中的无边框切换轻按钮。
  */
-func captureTogglePill(st *CaptureOverlayState, text string, active func() bool, onClick func()) {
+func captureTogglePill[V ui.StringValue](st *CaptureOverlayState, text V, active func() bool, onClick func()) {
 	ui.ButtonBase().
 		Label(text).
 		OnClick(onClick).
@@ -1843,33 +2316,45 @@ func (st *CaptureOverlayState) paintOverlayCanvas(p *ui.Painter, r ui.Rect) {
 		} else if hoverWin, ok := st.Session.HoveredWindow(); ok && phase == capture.PhaseHover {
 			hr := st.globalRectToCanvas(capture.ScreenRectToDomainRect(hoverWin.Bounds), disp, r)
 			paintOutsideScrim(p, r, hr, scrimColor)
-			p.Border(hr, t.AccentSwatch.WithAlpha(0.88).ToStyleColor(), 2, 4)
+			radius := float32(4)
+			if st.WindowCaptureMode.Peek() == domain.WindowCaptureModeWindowShadow {
+				radius = 12
+			}
+			p.Border(hr, t.AccentSwatch.WithAlpha(0.88).ToStyleColor(), 2, radius)
 		} else {
 			p.Fill(r, scrimColor, 0)
 		}
 	}
 
-	// 3. 在选区裁剪范围内绘制全部已提交矢量标注及拖拽预览草稿。
+	// 3. 在选区裁剪范围内绘制全部已提交矢量标注及拖拽预览草稿（开启本地美化时叠加实时美化预览）。
 	if hasSel && sel.Width > 0 && sel.Height > 0 {
 		sr := st.globalRectToCanvas(sel, disp, r)
+		contentRect := sr
+		contentRadius := float32(0)
+		beautify := st.BeautifySettings.Peek()
+
+		if phase == capture.PhaseEditing && beautify.Enabled {
+			contentRect, contentRadius = st.paintBeautifyPreview(p, r, sr, sel, beautify)
+		}
+
 		scaleX := float32(1.0)
 		scaleY := float32(1.0)
 		if sel.Width > 0 {
-			scaleX = sr.W / float32(sel.Width)
+			scaleX = contentRect.W / float32(sel.Width)
 		}
 		if sel.Height > 0 {
-			scaleY = sr.H / float32(sel.Height)
+			scaleY = contentRect.H / float32(sel.Height)
 		}
 
-		p.Clip(sr, 0, func() {
+		p.Clip(contentRect, contentRadius, func() {
 			if canvas := st.Session.Canvas(); canvas != nil {
 				selectedID := canvas.SelectedID()
 				for _, ann := range canvas.Annotations() {
-					st.paintAnnotation(p, ann, sr, scaleX, scaleY, ann.ID == selectedID, t)
+					st.paintAnnotation(p, ann, contentRect, scaleX, scaleY, ann.ID == selectedID, t)
 				}
 			}
 			if st.draftAnnotation != nil {
-				st.paintAnnotation(p, *st.draftAnnotation, sr, scaleX, scaleY, false, t)
+				st.paintAnnotation(p, *st.draftAnnotation, contentRect, scaleX, scaleY, false, t)
 			}
 		})
 
@@ -1888,9 +2373,151 @@ func (st *CaptureOverlayState) paintOverlayCanvas(p *ui.Painter, r ui.Rect) {
 		cx, cy := st.globalPointToCanvas(st.CursorX.Peek(), st.CursorY.Peek(), disp, r)
 		sample := st.LastMagnifier.Peek()
 		if sample.GridSize > 0 {
-			paintMagnifier(p, cx, cy, r, sample, t)
+			paintMagnifier(p, cx, cy, r, sample, st.CanvasKeys[domain.CanvasActionPickColor], t)
 		}
 	}
+}
+
+/**
+ * paintBeautifyPreview 在画布编辑态实时绘制本地截图美化预览（4 套预设背景、留白内边距、微圆角前景与自然投影）。
+ * 本方法在 Draw 回调中运行，严格不读写任何响应式信号 Get。
+ * @param p MyGo 绘制器。
+ * @param full 整个画布矩形。
+ * @param sr 当前选区对应的画布矩形。
+ * @param sel 当前选区全局逻辑矩形。
+ * @param cfg 已通过 Peek 读取的美化配置。
+ * @returns 美化后前景截图所在的画布矩形与圆角半径。
+ */
+func (st *CaptureOverlayState) paintBeautifyPreview(
+	p *ui.Painter,
+	full, sr ui.Rect,
+	sel domain.Rect,
+	cfg domain.BeautifySettings,
+) (ui.Rect, float32) {
+	preset := theme.ResolveBeautifyPreset(cfg.PresetID)
+	scaleX := float32(1.0)
+	scaleY := float32(1.0)
+	if sel.Width > 0 {
+		scaleX = sr.W / float32(sel.Width)
+	}
+	if sel.Height > 0 {
+		scaleY = sr.H / float32(sel.Height)
+	}
+	avgScale := (scaleX + scaleY) / 2
+	if avgScale <= 0 {
+		avgScale = 1
+	}
+
+	pad := float32(cfg.Padding) * avgScale
+	maxPadX := sr.W * 0.28
+	maxPadY := sr.H * 0.28
+	if pad > maxPadX {
+		pad = maxPadX
+	}
+	if pad > maxPadY {
+		pad = maxPadY
+	}
+	if pad < 0 {
+		pad = 0
+	}
+
+	// 将美化背景限制在选区自身范围内（内部缩进呈现清晰留白与微圆角投影），同时兼容全屏遮罩与独立二次标注窗。
+	outer := sr
+	inner := ui.Rect{
+		X: outer.X + pad,
+		Y: outer.Y + pad,
+		W: maxFloat32(8, outer.W-pad*2),
+		H: maxFloat32(8, outer.H-pad*2),
+	}
+	outerRad := float32(12)
+	innerRad := float32(cfg.CornerRadius) * avgScale
+	if innerRad > inner.W/2 {
+		innerRad = inner.W / 2
+	}
+	if innerRad > inner.H/2 {
+		innerRad = inner.H / 2
+	}
+
+	// 1. 绘制预设纯色或平滑分段渐变背景。
+	if preset.Gradient {
+		const bands = 16
+		p.Clip(outer, outerRad, func() {
+			bandH := outer.H / float32(bands)
+			for i := 0; i < bands; i++ {
+				tFrac := float64(i) / float64(bands-1)
+				c := lerpThemeRGBA(preset.StartColor, preset.EndColor, tFrac)
+				y := outer.Y + float32(i)*bandH
+				h := bandH + 1
+				if i == bands-1 {
+					h = outer.Y + outer.H - y
+				}
+				p.Fill(ui.Rect{X: outer.X, Y: y, W: outer.W, H: h}, c.ToStyleColor(), 0)
+			}
+		})
+	} else {
+		p.Fill(outer, preset.StartColor.ToStyleColor(), outerRad)
+	}
+
+	// 2. 绘制柔和多层自然环境投影（避免厚重硬边）。
+	if cfg.ShadowEnabled && pad >= 4 {
+		sh := preset.ShadowColor
+		layers := []struct {
+			spread float32
+			dy     float32
+			alpha  float64
+		}{
+			{spread: 6, dy: 8, alpha: sh.A * 0.28},
+			{spread: 3, dy: 5, alpha: sh.A * 0.42},
+			{spread: 1, dy: 2, alpha: sh.A * 0.55},
+		}
+		for _, l := range layers {
+			srShadow := ui.Rect{
+				X: inner.X - l.spread,
+				Y: inner.Y + l.dy - l.spread*0.4,
+				W: inner.W + l.spread*2,
+				H: inner.H + l.spread*2,
+			}
+			p.Fill(srShadow, sh.WithAlpha(l.alpha).ToStyleColor(), innerRad+l.spread*0.5)
+		}
+	}
+
+	// 3. 在微圆角裁剪内重绘选区对应的冻结底图像素。
+	if st.frameBitmap != nil && sr.W > 0 && sr.H > 0 {
+		fx := inner.W / sr.W
+		fy := inner.H / sr.H
+		mappedFrame := ui.Rect{
+			X: inner.X - (sr.X-full.X)*fx,
+			Y: inner.Y - (sr.Y-full.Y)*fy,
+			W: full.W * fx,
+			H: full.H * fy,
+		}
+		p.Clip(inner, innerRad, func() {
+			p.Image(st.frameBitmap, mappedFrame, ui.FillBox)
+		})
+	}
+
+	return inner, innerRad
+}
+
+/**
+ * lerpThemeRGBA 对两个 RGBA 主题色按比例 t 执行线性插值，用于美化渐变背景实时预览。
+ */
+func lerpThemeRGBA(a, b theme.RGBA, t float64) theme.RGBA {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	lerpU8 := func(x, y uint8) uint8 {
+		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*t))
+	}
+	return theme.NewRGBA(
+		lerpU8(a.R, b.R),
+		lerpU8(a.G, b.G),
+		lerpU8(a.B, b.B),
+		a.A+(b.A-a.A)*t,
+	)
 }
 
 /**
@@ -1964,7 +2591,7 @@ func paintSelectionSizeBadge(p *ui.Painter, sr ui.Rect, sel domain.Rect, full ui
 /**
  * paintMagnifier 绘制光标处 11×11 高倍局部像素放大镜、十字准星与 HEX/RGB 信息栏，自动避让屏幕边缘。
  */
-func paintMagnifier(p *ui.Painter, cx, cy float32, full ui.Rect, sample capture.MagnifierSample, t theme.Theme) {
+func paintMagnifier(p *ui.Painter, cx, cy float32, full ui.Rect, sample capture.MagnifierSample, pickKey string, t theme.Theme) {
 	const cellSize = float32(10)
 	gridN := sample.GridSize
 	gridSide := float32(gridN) * cellSize
@@ -2026,7 +2653,7 @@ func paintMagnifier(p *ui.Painter, cx, cy float32, full ui.Rect, sample capture.
 	valLayout := p.ShapeText(valText, s.Of(s.FontSize(11), s.FontWeight(s.Semibold)), 0)
 	p.Text(valLayout, mx+28, infoY+1, t.TextPrimary.ToStyleColor())
 
-	coordText := fmt.Sprintf("(%d, %d)%sQ 取色", sample.PixelX, sample.PixelY, theme.MetaSeparator)
+	coordText := locales.ToolsCapturePickHint(strconv.Itoa(sample.PixelX), strconv.Itoa(sample.PixelY), pickKey)
 	coordLayout := p.ShapeText(coordText, s.Of(s.FontSize(10)), 0)
 	p.Text(coordLayout, mx+8, infoY+22, t.TextSecondary.ToStyleColor())
 }
@@ -2296,7 +2923,6 @@ func CountdownOverlayView(st *CountdownOverlayState) func() {
 				s.Height(s.Fill),
 				s.Align(s.Center),
 				s.Justify(s.Center),
-				s.Padding(12),
 				s.Background(s.Transparent),
 			).
 			Children(func() {
@@ -2305,10 +2931,10 @@ func CountdownOverlayView(st *CountdownOverlayState) func() {
 				})
 
 				ui.Row().
-					Label("延时截图倒计时胶囊").
+					Label(locales.ToolsCountdownLabel).
 					Style(
 						s.Align(s.Center),
-						s.Padding(10, 18),
+						s.Padding(10, 14),
 						s.Radius(9999),
 						s.Gap(10),
 						s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA {
@@ -2320,22 +2946,21 @@ func CountdownOverlayView(st *CountdownOverlayState) func() {
 						ui.Text(func() string {
 							sec := st.SecondsRemaining.Get()
 							if sec <= 0 {
-								return "即将冻结画面…"
+								return locales.ToolsCountdownNow()
 							}
-							return fmt.Sprintf("%d 秒后截图", sec)
+							return locales.ToolsCountdownSeconds(sec)
 						}).Style(
+							// 小窗与胶囊等大，文字换行会被裁掉。
+							s.SingleLine(true),
 							s.FontSize(13),
 							s.FontWeight(s.Semibold),
 							s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 						)
 
-						ui.Text(theme.MetaSeparator).Style(
-							s.FontSize(11),
-							s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
-						)
+						captureToolbarDot(st.Theme)
 
 						ui.ButtonBase().
-							Label("取消").
+							Label(locales.CommonCancel).
 							OnClick(func() {
 								st.Cancel()
 							}).
@@ -2347,7 +2972,7 @@ func CountdownOverlayView(st *CountdownOverlayState) func() {
 								s.Hover(s.Background(s.Palette.SurfaceHover)),
 							).
 							Children(func() {
-								ui.Text("取消").Style(
+								ui.Text(locales.CommonCancel).Style(
 									s.FontSize(12),
 									s.FontWeight(s.Medium),
 									s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.AccentText })),

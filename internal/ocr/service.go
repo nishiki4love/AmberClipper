@@ -188,7 +188,7 @@ func (s *Service) RecognizeImage(ctx context.Context, imageBytes []byte, languag
 
 	engine := strings.TrimSpace(raw.Engine)
 	if engine == "" {
-		engine = macvision.EngineAppleVision
+		engine = EngineAppleVision
 	}
 
 	var duration time.Duration
@@ -378,13 +378,41 @@ func (s *Service) AnalyzeClipItem(ctx context.Context, item domain.ClipItem, opt
 	}
 
 	if strings.TrimSpace(res.OCR.FullText) != "" && s.repo != nil && item.ID > 0 {
-		if updateErr := s.repo.UpdateOCRText(ctx, item.ID, res.OCR.FullText); updateErr != nil {
+		written, updateErr := s.writeBack(ctx, item, res.OCR.FullText)
+		if updateErr != nil {
 			return res, fmt.Errorf("ocr: update clip %d ocr text: %w", item.ID, updateErr)
 		}
-		res.UpdatedClipID = item.ID
+		if written {
+			res.UpdatedClipID = item.ID
+		}
 	}
 
 	return res, nil
+}
+
+/**
+ * hashedOCRWriter 为可选的仓储能力：只在条目内容未变时回写识别文本。
+ */
+type hashedOCRWriter interface {
+	UpdateOCRTextIfHash(ctx context.Context, id int64, contentHash, ocrText string) error
+}
+
+/**
+ * writeBack 回写识别文本。识别耗时较长，期间图片可能已被打码覆盖，此时旧结果不得写回，
+ * 否则被遮住的文字会重新可见、可搜。这不算识别失败，结果仍然交给界面展示。
+ * @returns 是否已经写入资料库。
+ */
+func (s *Service) writeBack(ctx context.Context, item domain.ClipItem, text string) (bool, error) {
+	writer, ok := s.repo.(hashedOCRWriter)
+	if !ok || strings.TrimSpace(item.ContentHash) == "" {
+		err := s.repo.UpdateOCRText(ctx, item.ID, text)
+		return err == nil, err
+	}
+	err := writer.UpdateOCRTextIfHash(ctx, item.ID, item.ContentHash, text)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 /**

@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nishiki4love/AmberClipper/locales"
+)
 
 /**
  * QuickPasteModifier 表示数字速贴（修饰键 + 1 至 9）使用的修饰键，对齐 Product.md 8.1 节。
@@ -113,27 +117,27 @@ func (a CanvasAction) Valid() bool {
 	return ok
 }
 
-var canvasActionLabels = map[CanvasAction]string{
-	CanvasActionRect:       "矩形",
-	CanvasActionEllipse:    "椭圆",
-	CanvasActionArrow:      "箭头",
-	CanvasActionBrush:      "画笔",
-	CanvasActionMosaic:     "马赛克/模糊",
-	CanvasActionText:       "文字",
-	CanvasActionHighlight:  "高亮",
-	CanvasActionStep:       "序号",
-	CanvasActionEyedropper: "吸管",
-	CanvasActionPickColor:  "取色",
-	CanvasActionPin:        "贴图",
-	CanvasActionSave:       "保存",
+var canvasActionLabels = map[CanvasAction]func() string{
+	CanvasActionRect:       locales.SettingsCanvasRect,
+	CanvasActionEllipse:    locales.SettingsCanvasEllipse,
+	CanvasActionArrow:      locales.SettingsCanvasArrow,
+	CanvasActionBrush:      locales.SettingsCanvasPen,
+	CanvasActionMosaic:     locales.SettingsCanvasMosaic,
+	CanvasActionText:       locales.SettingsCanvasText,
+	CanvasActionHighlight:  locales.SettingsCanvasHighlight,
+	CanvasActionStep:       locales.SettingsCanvasNumber,
+	CanvasActionEyedropper: locales.SettingsCanvasEyedropper,
+	CanvasActionPickColor:  locales.SettingsCanvasPickColor,
+	CanvasActionPin:        locales.SettingsCanvasPin,
+	CanvasActionSave:       locales.SettingsCanvasSave,
 }
 
 /**
- * Label 返回画布动作的简体中文名称。
+ * Label 返回画布动作在当前语言下的名称。
  */
 func (a CanvasAction) Label() string {
 	if label, ok := canvasActionLabels[a]; ok {
-		return label
+		return label()
 	}
 	return string(a)
 }

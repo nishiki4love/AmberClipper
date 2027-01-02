@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/native"
 )
 
 /**
@@ -25,6 +26,8 @@ func TestErrorCodesAndTypes(t *testing.T) {
 		ErrCaptureFailed,
 		ErrInvalidArgument,
 		ErrWindowInvalid,
+		ErrWindowNotFound,
+		ErrWindowCaptureFallback,
 	}
 
 	for i, err := range allErrors {
@@ -584,4 +587,225 @@ func TestNativeCapturerSafeCalls(t *testing.T) {
 		t.Fatalf("CoreText 光栅化输出疑似上下颠倒: topAlpha=%d bottomAlpha=%d size=%dx%d",
 			topAlpha, bottomAlpha, oriented.Width, oriented.Height)
 	}
+
+	// 7. OpenRegionGrabber 与 CaptureWindowImage 安全错误路径校验（绝不触发系统弹窗）。
+	if !perm1 {
+		if _, err := capturer.OpenRegionGrabber("1", ScreenRect{X: 0, Y: 0, Width: 200, Height: 200}); !errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("未授权时 OpenRegionGrabber 应返回 ErrPermissionDenied，实际为 %v", err)
+		}
+		if _, err := capturer.CaptureWindowImage(context.Background(), 1, true); !errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("未授权时 CaptureWindowImage 应返回 ErrPermissionDenied，实际为 %v", err)
+		}
+	} else {
+		if _, err := capturer.OpenRegionGrabber("", ScreenRect{X: 0, Y: 0, Width: 200, Height: 200}); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("空 displayID OpenRegionGrabber 应返回 ErrInvalidArgument，实际为 %v", err)
+		}
+		if _, err := capturer.OpenRegionGrabber("non-existent-display-999999", ScreenRect{X: 0, Y: 0, Width: 200, Height: 200}); !errors.Is(err, ErrDisplayNotFound) {
+			t.Fatalf("未知 displayID OpenRegionGrabber 应返回 ErrDisplayNotFound，实际为 %v", err)
+		}
+		if _, err := capturer.CaptureWindowImage(context.Background(), 0, true); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("windowID=0 调用 CaptureWindowImage 应返回 ErrInvalidArgument，实际为 %v", err)
+		}
+		canceledWinCtx, cancelWin := context.WithCancel(context.Background())
+		cancelWin()
+		if _, err := capturer.CaptureWindowImage(canceledWinCtx, 1, true); err == nil {
+			t.Fatalf("已取消上下文调用 CaptureWindowImage 不应成功")
+		}
+	}
+}
+
+/**
+ * TestFakeCapturerRegionGrabberAndVirtualScroll 验证局部抓帧句柄权限校验、虚拟长图滚动推进与 Close 后状态。
+ */
+func TestFakeCapturerRegionGrabberAndVirtualScroll(t *testing.T) {
+	fake := NewFakeCapturer()
+	region := ScreenRect{X: 100, Y: 80, Width: 200, Height: 100}
+
+	// 未授权时返回 ErrPermissionDenied。
+	if _, err := fake.OpenRegionGrabber("2", region); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("未授权 OpenRegionGrabber 应返回 ErrPermissionDenied，实际为 %v", err)
+	}
+
+	fake.SetScreenRecordingPermission(true)
+	// 非法参数与无交集选区校验。
+	if _, err := fake.OpenRegionGrabber("", region); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("空 displayID 应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+	if _, err := fake.OpenRegionGrabber("2", ScreenRect{X: 0, Y: 0, Width: 0, Height: 100}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("零宽选区应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+	if _, err := fake.OpenRegionGrabber("unknown", region); !errors.Is(err, ErrDisplayNotFound) {
+		t.Fatalf("未知显示器应返回 ErrDisplayNotFound，实际为 %v", err)
+	}
+	if _, err := fake.OpenRegionGrabber("2", ScreenRect{X: 0, Y: 0, Width: 100, Height: 100}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("与目标显示器无交集的选区应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+
+	// 构造 200x300 垂直渐变条带虚拟长图（每行 R 通道等于行号 mod 255，便于精确验证偏移）。
+	canvas := image.NewNRGBA(image.Rect(0, 0, 200, 300))
+	for y := range 300 {
+		for x := range 200 {
+			off := canvas.PixOffset(x, y)
+			canvas.Pix[off] = uint8(y % 251)
+			canvas.Pix[off+1] = uint8((y / 2) % 251)
+			canvas.Pix[off+2] = 0x88
+			canvas.Pix[off+3] = 0xFF
+		}
+	}
+	fake.SetVirtualScrollCanvas("2", canvas, 0)
+
+	grabber, err := fake.OpenRegionGrabber("2", ScreenRect{X: 1500, Y: 100, Width: 200, Height: 100})
+	if err != nil {
+		t.Fatalf("OpenRegionGrabber 失败: %v", err)
+	}
+
+	f0, err := grabber.Grab(context.Background())
+	if err != nil {
+		t.Fatalf("首帧 Grab 失败: %v", err)
+	}
+	if f0.Display.PixelWidth != 200 || f0.Display.PixelHeight != 100 || f0.Stride != 200*4 {
+		t.Fatalf("局部抓帧尺寸异常: %+v stride=%d", f0.Display, f0.Stride)
+	}
+	if f0.ImageRGBA[0] != 0 {
+		t.Fatalf("offset=0 首行 R 通道应为 0，实际为 %d", f0.ImageRGBA[0])
+	}
+
+	// 推进 60px 后二次抓帧，应命中虚拟长图第 60 行。
+	if off := fake.AdvanceVirtualScroll("2", 60); off != 60 || fake.VirtualScrollOffset("2") != 60 {
+		t.Fatalf("AdvanceVirtualScroll 偏移异常: %d", off)
+	}
+	f1, err := grabber.Grab(context.Background())
+	if err != nil {
+		t.Fatalf("滚动后 Grab 失败: %v", err)
+	}
+	if f1.ImageRGBA[0] != 60 {
+		t.Fatalf("offset=60 首行 R 通道应为 60，实际为 %d", f1.ImageRGBA[0])
+	}
+
+	// 超出底部推进应钳制在画布末尾（200..299），不越界。
+	fake.AdvanceVirtualScroll("2", 500)
+	fBottom, err := grabber.Grab(context.Background())
+	if err != nil {
+		t.Fatalf("触底 Grab 失败: %v", err)
+	}
+	if fBottom.ImageRGBA[0] != 200 {
+		t.Fatalf("触底视口首行应落在 y=200，实际 R=%d", fBottom.ImageRGBA[0])
+	}
+
+	// 已取消上下文应返回 context.Canceled。
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := grabber.Grab(canceledCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("已取消上下文 Grab 应返回 context.Canceled，实际为 %v", err)
+	}
+
+	// Close 后再次 Grab 应返回 native.ErrClosed，重复 Close 幂等无错。
+	if err := grabber.Close(); err != nil {
+		t.Fatalf("RegionGrabber.Close 失败: %v", err)
+	}
+	if err := grabber.Close(); err != nil {
+		t.Fatalf("重复 Close 应幂等返回 nil: %v", err)
+	}
+	if _, err := grabber.Grab(context.Background()); !errors.Is(err, native.ErrClosed) {
+		t.Fatalf("Close 后 Grab 应返回 native.ErrClosed，实际为 %v", err)
+	}
+}
+
+/**
+ * TestFakeCapturerWindowImageCapture 验证独立窗口透明阴影捕获、透明通道 Alpha 校验与回退错误注入。
+ */
+func TestFakeCapturerWindowImageCapture(t *testing.T) {
+	fake := NewFakeCapturer()
+	fake.SetWindows([]WindowInfo{
+		{
+			WindowID:  401,
+			DisplayID: "2",
+			Title:     "Editor",
+			OwnerName: "Code",
+			BundleID:  "com.microsoft.VSCode",
+			Bounds:    ScreenRect{X: 1500, Y: 100, Width: 120, Height: 80},
+			ZOrder:    0,
+		},
+	})
+
+	// 未授权拦截。
+	if _, err := fake.CaptureWindowImage(context.Background(), 401, true); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("未授权 CaptureWindowImage 应返回 ErrPermissionDenied，实际为 %v", err)
+	}
+
+	fake.SetScreenRecordingPermission(true)
+	if _, err := fake.CaptureWindowImage(context.Background(), 0, true); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("windowID=0 应返回 ErrInvalidArgument，实际为 %v", err)
+	}
+	if _, err := fake.CaptureWindowImage(context.Background(), 9999, true); !errors.Is(err, ErrWindowNotFound) {
+		t.Fatalf("不存在的 windowID 应返回 ErrWindowNotFound，实际为 %v", err)
+	}
+
+	// 自动合成含透明外缘与软阴影的窗口图像。
+	withShadow, err := fake.CaptureWindowImage(context.Background(), 401, true)
+	if err != nil {
+		t.Fatalf("CaptureWindowImage(shadow=true) 失败: %v", err)
+	}
+	if !withShadow.HasShadow || withShadow.Width <= 120 || withShadow.Height <= 80 {
+		t.Fatalf("开启阴影时输出尺寸应包含外扩阴影区: %+v", withShadow)
+	}
+	if len(withShadow.ImageRGBA) != withShadow.Stride*withShadow.Height {
+		t.Fatalf("窗口图像缓冲长度不匹配: len=%d want=%d", len(withShadow.ImageRGBA), withShadow.Stride*withShadow.Height)
+	}
+
+	var hasTransparentCorner, hasTranslucentShadow, hasOpaqueBody bool
+	if withShadow.ImageRGBA[3] == 0 {
+		hasTransparentCorner = true
+	}
+	for i := 3; i < len(withShadow.ImageRGBA); i += 4 {
+		a := withShadow.ImageRGBA[i]
+		if a > 0 && a < 255 {
+			hasTranslucentShadow = true
+		} else if a == 255 {
+			hasOpaqueBody = true
+		}
+	}
+	if !hasTransparentCorner || !hasTranslucentShadow || !hasOpaqueBody {
+		t.Fatalf("阴影合成窗口应同时具备全透明外角、半透明软阴影与不透明本体: corner=%v shadow=%v body=%v",
+			hasTransparentCorner, hasTranslucentShadow, hasOpaqueBody)
+	}
+
+	// 关闭阴影时保持窗口原始像素尺寸且 HasShadow=false。
+	noShadow, err := fake.CaptureWindowImage(context.Background(), 401, false)
+	if err != nil {
+		t.Fatalf("CaptureWindowImage(shadow=false) 失败: %v", err)
+	}
+	if noShadow.HasShadow || noShadow.Width != 120 || noShadow.Height != 80 {
+		t.Fatalf("关闭阴影时输出尺寸应等于窗口尺寸: %+v", noShadow)
+	}
+
+	// 预设覆盖与深拷贝隔离。
+	presetBuf := []byte{1, 2, 3, 128, 4, 5, 6, 255}
+	fake.SetWindowCapture(401, CapturedWindow{
+		WindowID:  401,
+		DisplayID: "2",
+		Width:     2,
+		Height:    1,
+		ImageRGBA: presetBuf,
+		HasShadow: true,
+	})
+	gotPreset, err := fake.CaptureWindowImage(context.Background(), 401, true)
+	if err != nil {
+		t.Fatalf("读取预设窗口捕获失败: %v", err)
+	}
+	if !bytes.Equal(gotPreset.ImageRGBA, presetBuf) {
+		t.Fatalf("预设窗口像素数据不匹配")
+	}
+	gotPreset.ImageRGBA[0] = 0xEE
+	gotPresetAgain, _ := fake.CaptureWindowImage(context.Background(), 401, true)
+	if gotPresetAgain.ImageRGBA[0] != 1 {
+		t.Fatalf("CapturedWindow 未执行深拷贝隔离")
+	}
+
+	// 回退错误注入验证。
+	fake.SetError("CaptureWindowImage", ErrWindowCaptureFallback)
+	if _, err := fake.CaptureWindowImage(context.Background(), 401, true); !errors.Is(err, ErrWindowCaptureFallback) {
+		t.Fatalf("应返回注入的 ErrWindowCaptureFallback，实际为 %v", err)
+	}
+	fake.SetError("CaptureWindowImage", nil)
 }

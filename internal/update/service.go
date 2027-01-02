@@ -5,11 +5,12 @@
 package update
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -76,44 +77,42 @@ func (s *Service) denySilentInstall() {
  */
 func (s *Service) CheckNow() (started bool, notice string) {
 	if !s.Available() {
-		return false, offlineNotice
+		return false, locales.UpdateOffline()
 	}
 	s.backend.Check()
 	return true, ""
 }
 
-const offlineNotice = "当前构建未配置更新源或安装位置不可写，无法在线检查。应用保持离线，未发起网络请求"
-
 /**
- * Status 返回设置页展示的状态说明。
+ * Status 返回设置页展示的状态说明，文案随当前语言生成，切换语言后须重新读取。
  */
 func (s *Service) Status(automaticChecks bool) string {
 	if !s.Available() {
 		if automaticChecks {
-			return offlineNotice + "；自动检查将在安装带更新源的版本后生效"
+			return locales.UpdateOfflineAuto()
 		}
-		return offlineNotice
+		return locales.UpdateOffline()
 	}
 	if v := s.backend.AvailableVersion(); v != "" {
-		return fmt.Sprintf("发现新版本 %s，点击“立即检查更新”查看并确认安装", v)
+		return locales.UpdateFound(v)
 	}
 	if last := s.backend.LastCheck(); !last.IsZero() {
-		return "上次检查：" + last.Local().Format("2006-01-02 15:04")
+		return locales.UpdateLastCheck(last.Local().Format("2006-01-02 15:04"))
 	}
-	return "尚未检查过更新"
+	return locales.UpdateNever()
 }
 
 // ---------- MyGo updater 插件适配 ----------
 
 /**
  * Plugin 返回需在 mygo.App.Run 之前通过 mygo.Use 注册的更新插件。
+ * 不指定语言：插件每次显示窗口时读取应用当前语言，用户在设置中切换后自然跟随。
  */
 func Plugin() mygo.Plugin {
 	return updater.New(updater.Options{
 		DisableAutomaticChecks: true,
-		Language:               "zh-Hans",
 		ErrorDetail: func(error) string {
-			return "无法连接更新服务器或更新包校验未通过，请稍后重试。"
+			return locales.UpdateFailed()
 		},
 	})
 }

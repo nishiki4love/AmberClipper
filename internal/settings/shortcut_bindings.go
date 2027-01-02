@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
+	"github.com/nishiki4love/AmberClipper/internal/usertext"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -17,41 +19,38 @@ type ShortcutOwner struct {
 }
 
 /**
- * ShortcutError 为键位校验失败错误：Error 返回可直接展示的简体中文说明，底层分类通过 errors.Is 判断。
+ * shortcutError 构造键位校验错误：日志文本固定，展示文案经 usertext.Reason 按当前语言生成，分类用 errors.Is 判断。
  */
-type ShortcutError struct {
-	Message string
-	Cause   error
-}
-
-/** Error 返回面向用户的说明文案。 */
-func (e *ShortcutError) Error() string { return e.Message }
-
-/** Unwrap 返回底层领域错误分类。 */
-func (e *ShortcutError) Unwrap() error { return e.Cause }
-
-func shortcutErrorf(cause error, format string, args ...any) error {
-	return &ShortcutError{Message: fmt.Sprintf(format, args...), Cause: cause}
+func shortcutError(cause error, detail string, say func() string) error {
+	return usertext.Wrap(fmt.Errorf("settings: shortcut %s: %w", detail, cause), say)
 }
 
 /**
  * reservedShortcuts 列出不可注册为全局热键的系统通用编辑与窗口组合。
  * 全局热键会在所有应用之前截获按键：占用 ⌘V 会让模拟粘贴失效，占用 ⌘C 会让复制失效。
  */
-var reservedShortcuts = map[string]string{
-	"⌘C":     "复制",
-	"⌘V":     "粘贴",
-	"⌘X":     "剪切",
-	"⌘A":     "全选",
-	"⌘Z":     "撤销",
-	"⌘⇧Z":    "重做",
-	"⌘S":     "保存",
-	"⌘Q":     "退出应用",
-	"⌘W":     "关闭窗口",
-	"⌘H":     "隐藏应用",
-	"⌘M":     "最小化窗口",
-	"⌘⇥":     "切换应用",
-	"⌘Space": "聚焦搜索",
+var reservedShortcuts = map[string]func() string{
+	"⌘C":     locales.CommonCopy,
+	"⌘V":     locales.PanelMenuPaste,
+	"⌘X":     locales.KeyUseCut,
+	"⌘A":     locales.KeyUseSelectAll,
+	"⌘Z":     locales.CommonUndo,
+	"⌘⇧Z":    locales.ToolsCaptureRedo,
+	"⌘S":     locales.CommonSave,
+	"⌘Q":     locales.KeyUseQuit,
+	"⌘W":     locales.KeyUseCloseWindow,
+	"⌘H":     locales.KeyUseHide,
+	"⌘M":     locales.KeyUseMinimize,
+	"⌘⇥":     locales.KeyUseSwitchApp,
+	"⌘Space": locales.KeyUseSpotlight,
+}
+
+/**
+ * fixedShortcuts 列出应用自身占用且不可改绑的全局热键。它们不在领域动作表内，
+ * 改绑时须单独拒绝，否则用户的动作会先注册成功，使固定热键静默失效。
+ */
+var fixedShortcuts = map[string]func() string{
+	"⌘⌥⇧P": locales.KeyUsePinClickThrough,
 }
 
 /**
@@ -78,29 +77,38 @@ func FindShortcutOwner(cfg domain.AppSettings, combo string, self ShortcutOwner)
 }
 
 /**
- * ValidateShortcutCandidate 校验候选组合能否分配给 self，错误文案可直接展示给用户。
- * 依次拒绝：空组合、系统保留组合、已被其他动作或记录占用的组合。
+ * ValidateShortcutCandidate 校验候选组合能否分配给 self，展示文案用 usertext.Reason 读取。
+ * 依次拒绝：空组合、应用固定热键、系统保留组合、已被其他动作或记录占用的组合。
+ * 固定热键只在改绑入口检查，落盘校验放行已有绑定，以免旧配置导致所有设置都无法保存。
  * @param cfg 当前偏好设置快照。
  * @param self 正在改绑的归属方。
  * @param combo 候选按键组合。
  * @returns 可用返回 nil；占用时返回包装 domain.ErrDuplicateShortcut 的错误。
  */
 func ValidateShortcutCandidate(cfg domain.AppSettings, self ShortcutOwner, combo string) error {
+	if norm := NormalizeShortcut(combo); fixedShortcuts[norm] != nil {
+		return shortcutError(domain.ErrDuplicateShortcut, norm+" is used by a fixed hotkey", func() string { return locales.KeyUsedBy(norm, fixedShortcuts[norm]()) })
+	}
+	return validateStoredShortcut(cfg, self, combo)
+}
+
+/** validateStoredShortcut 是改绑与落盘共用的校验，不含固定热键。 */
+func validateStoredShortcut(cfg domain.AppSettings, self ShortcutOwner, combo string) error {
 	norm := NormalizeShortcut(combo)
 	if norm == "" {
-		return shortcutErrorf(domain.ErrInvalidArgument, "快捷键不能为空")
+		return shortcutError(domain.ErrInvalidArgument, "is empty", locales.KeyEmpty)
 	}
 	if use, reserved := reservedShortcuts[norm]; reserved {
-		return shortcutErrorf(domain.ErrInvalidArgument, "%s 是系统“%s”组合，不能占用", norm, use)
+		return shortcutError(domain.ErrInvalidArgument, norm+" is reserved by macOS", func() string { return locales.KeyReserved(norm, use()) })
 	}
 	owner, taken := FindShortcutOwner(cfg, norm, self)
 	if !taken {
 		return nil
 	}
 	if owner.Action != "" {
-		return shortcutErrorf(domain.ErrDuplicateShortcut, "%s 已用于“%s”", norm, owner.Action.Label())
+		return shortcutError(domain.ErrDuplicateShortcut, norm+" is used by "+string(owner.Action), func() string { return locales.KeyUsedBy(norm, owner.Action.Label()) })
 	}
-	return shortcutErrorf(domain.ErrDuplicateShortcut, "%s 已绑定到另一条记录", norm)
+	return shortcutError(domain.ErrDuplicateShortcut, norm+" is used by another item", func() string { return locales.KeyUsedByItem(norm) })
 }
 
 /**
@@ -152,7 +160,7 @@ func RestoreDefaultShortcuts(cfg *domain.AppSettings) {
 }
 
 /**
- * ValidateCanvasKey 校验画布单键能否分配给 action，错误文案可直接展示给用户。
+ * ValidateCanvasKey 校验画布单键能否分配给 action，展示文案用 usertext.Reason 读取。
  * @param keys 当前画布单键映射。
  * @param action 正在改绑的画布动作。
  * @param raw 候选单键。
@@ -161,11 +169,11 @@ func RestoreDefaultShortcuts(cfg *domain.AppSettings) {
 func ValidateCanvasKey(keys map[domain.CanvasAction]string, action domain.CanvasAction, raw string) error {
 	key := domain.NormalizeCanvasKey(raw)
 	if key == "" {
-		return shortcutErrorf(domain.ErrInvalidArgument, "仅支持单个字母或数字")
+		return shortcutError(domain.ErrInvalidArgument, "is not a single letter or digit", locales.KeySingleOnly)
 	}
 	for _, other := range domain.AllCanvasActions() {
 		if other != action && keys[other] == key {
-			return shortcutErrorf(domain.ErrDuplicateShortcut, "%s 已用于“%s”", key, other.Label())
+			return shortcutError(domain.ErrDuplicateShortcut, key+" is used by "+string(other), func() string { return locales.KeyUsedBy(key, other.Label()) })
 		}
 	}
 	return nil
@@ -176,10 +184,10 @@ func ValidateCanvasKey(keys map[domain.CanvasAction]string, action domain.Canvas
  */
 func validateItemAndCanvasShortcuts(cfg domain.AppSettings) error {
 	if len(cfg.ItemShortcuts) > domain.MaxItemShortcuts {
-		return shortcutErrorf(domain.ErrInvalidArgument, "单条专属快捷键最多绑定 %d 个", domain.MaxItemShortcuts)
+		return shortcutError(domain.ErrInvalidArgument, "item bindings exceed the limit", func() string { return locales.ManageShortcutLimit(domain.MaxItemShortcuts) })
 	}
 	for _, b := range cfg.ItemShortcuts {
-		if err := ValidateShortcutCandidate(cfg, ShortcutOwner{ClipID: b.ClipID}, b.Shortcut); err != nil {
+		if err := validateStoredShortcut(cfg, ShortcutOwner{ClipID: b.ClipID}, b.Shortcut); err != nil {
 			return err
 		}
 	}

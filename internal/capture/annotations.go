@@ -211,6 +211,8 @@ type Annotation struct {
 	StepStyle StepStyle `json:"step_style,omitempty"`
 	/** StepRadius 为步骤圆形徽章逻辑半径（pt）。 */
 	StepRadius float64 `json:"step_radius,omitempty"`
+	/** Tag 为可选业务标签（如 auto_redact 标识本地一键敏感打码生成的独立对象）。 */
+	Tag string `json:"tag,omitempty"`
 }
 
 /**
@@ -404,6 +406,36 @@ func (c *AnnotationCanvas) AddAnnotation(ann Annotation) Annotation {
 	c.annotations = append(c.annotations, item)
 	c.selectedID = item.ID
 	return item.Clone()
+}
+
+/**
+ * AddAnnotationsBatch 将多条矢量标注作为单个撤销原子批次加入画布：
+ * 仅压入一次撤销快照，按一次 Undo() 即可整批撤回；同时每条标注作为独立矢量对象落盘，
+ * 支持用户单独选中、移动、调整大小、修改样式或删除。
+ * @param anns 待批量添加的矢量标注切片。
+ * @returns 规整并分配独立 ID 后的标注副本切片。
+ */
+func (c *AnnotationCanvas) AddAnnotationsBatch(anns []Annotation) []Annotation {
+	if len(anns) == 0 {
+		return nil
+	}
+	c.pushUndoSnapshot()
+
+	added := make([]Annotation, 0, len(anns))
+	for _, ann := range anns {
+		item := ann.Clone()
+		if strings.TrimSpace(item.ID) == "" {
+			item.ID = fmt.Sprintf("ann-%d", c.nextAutoID)
+			c.nextAutoID++
+		}
+		item = c.normalizeAnnotation(item, true)
+		c.annotations = append(c.annotations, item)
+		added = append(added, item.Clone())
+	}
+	if len(added) > 0 {
+		c.selectedID = added[len(added)-1].ID
+	}
+	return added
 }
 
 /**

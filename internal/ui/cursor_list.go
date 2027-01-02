@@ -12,6 +12,7 @@ import (
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 const (
@@ -100,7 +101,7 @@ func CursorListView(st *CursorListState) func() {
 		}
 
 		ui.Themed(func() *ui.Theme { return state.Theme.Get().ToUITheme() }).
-			Label("光标极速列表").
+			Label(locales.SettingsKeyQuickList).
 			Style(
 				s.Width(s.Fill), s.Height(s.Fill),
 				s.Padding(cursorListPadding),
@@ -110,7 +111,7 @@ func CursorListView(st *CursorListState) func() {
 			Children(func() {
 				ui.Show(func() bool { return len(st.Items.Get()) == 0 }, func() {
 					ui.Row().Style(s.Height(cursorListRowHeight), s.Padding(0, 10), s.Align(s.Center)).Children(func() {
-						ui.Text("暂无剪贴板历史").Style(
+						ui.Text(locales.PanelEmpty).Style(
 							s.FontSize(12),
 							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 						)
@@ -121,10 +122,10 @@ func CursorListView(st *CursorListState) func() {
 					})
 				})
 				ui.Row().Style(s.Height(cursorListFooter), s.Padding(4, 10, 0, 10), s.Align(s.Center), s.Gap(14)).Children(func() {
-					keyHint(state, "1-9", "直贴", true)
-					keyHint(state, "↵", "粘贴", true)
-					keyHint(state, "⇧", "纯文本", true)
-					keyHint(state, "Esc", "退出", true)
+					keyHint(state, func() string { return "1-9" }, locales.QuickListPasteNumber, true)
+					keyHint(state, func() string { return "↵" }, locales.FooterPaste, true)
+					keyHint(state, func() string { return "⇧" }, locales.FooterPlainText, true)
+					keyHint(state, func() string { return "Esc" }, locales.QuickListHide, true)
 				})
 			})
 	}
@@ -142,8 +143,8 @@ func cursorListRow(st *CursorListState, item domain.ClipItem) {
 	})
 	selected := ui.NewMemo(func() bool { return index.Get() == st.Selected.Get() })
 	title := func() string {
-		if state.SafeBlurEnabled.Get() {
-			return item.ContentType.Label() + theme.MetaSeparator + "已遮挡"
+		if state.SafeBlurEnabled.Get() || item.IsEncrypted {
+			return locales.CardTypeHidden(item.ContentType.Label())
 		}
 		return ItemTitle(item)
 	}
@@ -178,7 +179,7 @@ func cursorListRow(st *CursorListState, item domain.ClipItem) {
 				s.Grow(1), s.MinWidth(0), s.FontSize(12), s.SingleLine(true), s.Ellipsis("…"),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
 			)
-			ui.Text(item.ContentType.Label()).Style(
+			ui.Text(item.ContentType.Label).Style(
 				s.FontSize(11), s.Shrink(0),
 				s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 			)
@@ -186,11 +187,14 @@ func cursorListRow(st *CursorListState, item domain.ClipItem) {
 }
 
 /**
- * ItemTitle 返回可在列表中直接展示的标题；敏感凭证无标题时不回退到正文，避免明文外露。
+ * ItemTitle 返回可在列表中直接展示的标题；敏感凭证无标题时不回退到正文，私密条目只给类型，避免明文外露。
  */
 func ItemTitle(item domain.ClipItem) string {
+	if item.IsEncrypted {
+		return item.ContentType.Label()
+	}
 	if (item.IsSecret || item.ContentType == domain.ContentTypeSecret) && firstNonEmptyLine(item.Title) == "" {
-		return "敏感凭证"
+		return domain.ContentTypeSecret.Label()
 	}
 	return displayItemTitle(item)
 }

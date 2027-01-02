@@ -9,6 +9,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
@@ -48,7 +49,30 @@ const (
 	DefaultColorPinWidth = 280.0
 	/** DefaultColorPinHeight 表示色值便利贴默认高度（DIPs）。 */
 	DefaultColorPinHeight = 180.0
+
+	/** ClickThroughAutoOpacityThreshold 表示进入鼠标穿透对照模式时触发自动半透明降淡的不透明度阈值。 */
+	ClickThroughAutoOpacityThreshold = 0.55
+	/** ClickThroughDefaultOpacity 表示进入鼠标穿透对照模式后自动切换的半透明不透明度。 */
+	ClickThroughDefaultOpacity = 0.45
+	/** ClickThroughRestoreHandleSize 表示鼠标穿透态左上角可点击微型恢复控制点的边长（DIPs）。 */
+	ClickThroughRestoreHandleSize = 28
 )
+
+/**
+ * ClickThroughInputRegion 返回鼠标穿透对照模式下仅保留左上角 28×28 微型恢复控制点响应鼠标事件的输入区域。
+ * 窗口其余全部像素区域完全穿透到底层应用，便于叠图核对。
+ * @returns 仅包含左上角恢复热区的单元素矩形切片。
+ */
+func ClickThroughInputRegion() []mygo.Rectangle {
+	return []mygo.Rectangle{
+		{
+			X:      0,
+			Y:      0,
+			Width:  ClickThroughRestoreHandleSize,
+			Height: ClickThroughRestoreHandleSize,
+		},
+	}
+}
 
 /**
  * ResizeHandle 标识贴图窗口四边与四角共 8 个隐藏等比缩放热区。

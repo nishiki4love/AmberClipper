@@ -29,11 +29,38 @@ const (
 	SecretKindChineseID SecretKind = "chinese_id"
 	/** SecretKindBankCard 表示通过 Luhn 算法校验的 16 至 19 位银行卡号。 */
 	SecretKindBankCard SecretKind = "bank_card"
+	/** SecretKindPhone 表示用于画布一键敏感打码的中国大陆 11 位手机号码（不触发剪贴板自动销毁）。 */
+	SecretKindPhone SecretKind = "phone"
+	/** SecretKindEmail 表示用于画布一键敏感打码的电子邮箱地址（不触发剪贴板自动销毁）。 */
+	SecretKindEmail SecretKind = "email"
 )
 
 /**
- * Label 返回敏感凭证类型的简体中文展示标签。
- * @returns 简体中文凭证类别名称。
+ * RedactionOptions 控制画布本地一键敏感打码时额外纳入的个人隐私识别类别。
+ * 原有 6 类高危凭证始终包含在检测范围内。
+ */
+type RedactionOptions struct {
+	/** IncludePhone 为 true 时额外识别中国大陆 11 位手机号。 */
+	IncludePhone bool
+	/** IncludeEmail 为 true 时额外识别常见电子邮箱地址。 */
+	IncludeEmail bool
+}
+
+/**
+ * DefaultRedactionOptions 返回画布一键敏感打码的默认检测选项（同时启用手机号与邮箱识别）。
+ * @returns 默认启用的 RedactionOptions。
+ */
+func DefaultRedactionOptions() RedactionOptions {
+	return RedactionOptions{
+		IncludePhone: true,
+		IncludeEmail: true,
+	}
+}
+
+/**
+ * Label 返回敏感凭证类型的固定中文名称。它会写入记录标题并随资料库同步，因此不随界面语言变化，
+ * 展示时由 domain.ClipItem.DisplayTitle 换成当前语言；改动这里的文字须同步修改该处的对照。
+ * @returns 中文凭证类别名称。
  */
 func (k SecretKind) Label() string {
 	switch k {
@@ -49,6 +76,10 @@ func (k SecretKind) Label() string {
 		return "身份证号"
 	case SecretKindBankCard:
 		return "银行卡号"
+	case SecretKindPhone:
+		return "手机号"
+	case SecretKindEmail:
+		return "邮箱"
 	default:
 		return "敏感凭证"
 	}
@@ -96,6 +127,19 @@ var (
 
 	/** 16 至 19 位银行卡号候选正则（允许空格或连字符分组），命中后需执行 MII 前缀与 Luhn 算法校验。 */
 	reBankCardCandidate = regexp.MustCompile(`(?:^|[^0-9A-Za-z])([2-6](?:[ -]?\d){15,18})(?:$|[^0-9A-Za-z])`)
+
+	/**
+	 * 中国大陆 11 位手机号候选正则（仅用于画布一键敏感打码）：
+	 * 支持纯 11 位、3-4-4 空格或连字符分组，以及可选 +86/86 国家码前缀，
+	 * 前后边界要求非数字或字母，避免从订单号、身份证号或银行卡号中截取片段。
+	 */
+	reChinesePhoneCandidate = regexp.MustCompile(`(?:^|[^0-9A-Za-z+])((?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2})(?:$|[^0-9A-Za-z])`)
+
+	/**
+	 * 常见电子邮箱地址候选正则（仅用于画布一键敏感打码）：
+	 * 严格校验本地部分与至少两级域名后缀，前后边界排斥连续词字符以降低误报。
+	 */
+	reEmailCandidate = regexp.MustCompile(`(?:^|[^0-9A-Za-z._%+\-])([A-Za-z0-9][A-Za-z0-9._%+\-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)+)(?:$|[^0-9A-Za-z\-])`)
 )
 
 /**
@@ -144,12 +188,33 @@ func DetectSecret(text string) (SecretMatch, bool) {
 }
 
 /**
- * DetectAllSecrets 扫描文本中全部非重叠的敏感凭证命中项，按高确定性类别与出现位置排序。
- * 该接口同时服务于剪贴板敏感分类及二期截图画布一键敏感打码定位。
+ * DetectAllSecrets 扫描文本中全部非重叠的 6 类高危敏感凭证命中项，按高确定性类别与出现位置排序。
+ * 保持剪贴板敏感凭证自动销毁的严格 6 类判定边界，不纳入普通手机号或邮箱。
  * @param text 待扫描的纯文本。
  * @returns 去重且无区间重叠的敏感凭证命中切片。
  */
 func DetectAllSecrets(text string) []SecretMatch {
+	return detectSensitiveMatches(text, RedactionOptions{})
+}
+
+/**
+ * DetectRedactionTargets 面向截图画布本地一键敏感打码，合并检测 6 类高危凭证以及按需启用的手机号与邮箱。
+ * 返回结果按字节偏移 Start 升序排列且严格无区间重叠，高危凭证优先于邮箱和手机号保留完整区间。
+ * @param text 待扫描的 OCR 文本或普通文本。
+ * @param opts 控制是否额外包含手机号与邮箱的打码选项。
+ * @returns 去重且无区间重叠的打码目标切片（携带精确字节偏移 Start 与 End）。
+ */
+func DetectRedactionTargets(text string, opts RedactionOptions) []SecretMatch {
+	return detectSensitiveMatches(text, opts)
+}
+
+/**
+ * detectSensitiveMatches 执行核心敏感模式扫描、合法性复核与基于优先级的区间去重归并。
+ * @param text 待扫描文本。
+ * @param opts 额外打码识别开关（均关闭时等价于原有 6 类高危凭证检测）。
+ * @returns 非重叠且按 Start 升序排列的命中列表。
+ */
+func detectSensitiveMatches(text string, opts RedactionOptions) []SecretMatch {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -160,7 +225,7 @@ func DetectAllSecrets(text string) []SecretMatch {
 		candidates = append(candidates, SecretMatch{
 			Kind:   kind,
 			Value:  val,
-			Masked: MaskSecret(val),
+			Masked: maskByKind(kind, val),
 			Start:  start,
 			End:    end,
 		})
@@ -237,11 +302,31 @@ func DetectAllSecrets(text string) []SecretMatch {
 		}
 	}
 
+	// 7. 可选：电子邮箱（仅画布一键敏感打码开启时纳入）
+	if opts.IncludeEmail {
+		for _, sub := range reEmailCandidate.FindAllStringSubmatchIndex(text, -1) {
+			rawEmail := text[sub[2]:sub[3]]
+			if isValidEmailAddress(rawEmail) {
+				addMatch(SecretKindEmail, sub[2], sub[3])
+			}
+		}
+	}
+
+	// 8. 可选：中国大陆 11 位手机号（仅画布一键敏感打码开启时纳入）
+	if opts.IncludePhone {
+		for _, sub := range reChinesePhoneCandidate.FindAllStringSubmatchIndex(text, -1) {
+			rawPhone := text[sub[2]:sub[3]]
+			if isValidChinesePhone(rawPhone) {
+				addMatch(SecretKindPhone, sub[2], sub[3])
+			}
+		}
+	}
+
 	if len(candidates) == 0 {
 		return nil
 	}
 
-	// 按优先级与区间长度消除重叠命中（例如避免 18 位身份证号被重复识别为银行卡号）。
+	// 按优先级与区间长度消除重叠命中（高危凭证优先于邮箱和手机号）。
 	sort.Slice(candidates, func(i, j int) bool {
 		pi := secretKindPriority(candidates[i].Kind)
 		pj := secretKindPriority(candidates[j].Kind)
@@ -275,6 +360,96 @@ func DetectAllSecrets(text string) []SecretMatch {
 		return secretKindPriority(selected[i].Kind) < secretKindPriority(selected[j].Kind)
 	})
 	return selected
+}
+
+/**
+ * maskByKind 结合命中类别生成更贴合展示语义的脱敏文本；常规高危凭证沿用 MaskSecret。
+ */
+func maskByKind(kind SecretKind, raw string) string {
+	switch kind {
+	case SecretKindEmail:
+		trimmed := strings.TrimSpace(raw)
+		atIdx := strings.IndexByte(trimmed, '@')
+		if atIdx > 0 && atIdx < len(trimmed)-1 {
+			local := []rune(trimmed[:atIdx])
+			domainPart := trimmed[atIdx:]
+			if len(local) <= 2 {
+				return string(local[:1]) + "••••" + domainPart
+			}
+			return string(local[:2]) + "••••" + domainPart
+		}
+	case SecretKindPhone:
+		digits := extractDigitsOnly(raw)
+		if strings.HasPrefix(digits, "86") && len(digits) == 13 {
+			digits = digits[2:]
+		}
+		if len(digits) == 11 {
+			return digits[:3] + "••••" + digits[7:]
+		}
+	}
+	return MaskSecret(raw)
+}
+
+/**
+ * isValidChinesePhone 复核候选中国大陆手机号（剔除国家码与分隔符后严格为 11 位且符合 1[3-9] 号段）。
+ */
+func isValidChinesePhone(raw string) bool {
+	digits := extractDigitsOnly(raw)
+	if strings.HasPrefix(digits, "86") && len(digits) == 13 {
+		digits = digits[2:]
+	}
+	if len(digits) != 11 {
+		return false
+	}
+	return digits[0] == '1' && digits[1] >= '3' && digits[1] <= '9'
+}
+
+/**
+ * isValidEmailAddress 复核候选邮箱的本地部分、域名段与顶级域名长度，排除连续点号或纯数字后缀误报。
+ */
+func isValidEmailAddress(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 6 || len(trimmed) > 254 {
+		return false
+	}
+	atIdx := strings.IndexByte(trimmed, '@')
+	if atIdx <= 0 || atIdx != strings.LastIndexByte(trimmed, '@') || atIdx >= len(trimmed)-3 {
+		return false
+	}
+	local := trimmed[:atIdx]
+	host := trimmed[atIdx+1:]
+	if strings.Contains(local, "..") || strings.HasPrefix(local, ".") || strings.HasSuffix(local, ".") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 || len(tld) > 24 {
+		return false
+	}
+	for i := 0; i < len(tld); i++ {
+		ch := tld[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+/**
+ * extractDigitsOnly 提取字符串中的全部 ASCII 数字字符。
+ */
+func extractDigitsOnly(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] >= '0' && raw[i] <= '9' {
+			b.WriteByte(raw[i])
+		}
+	}
+	return b.String()
 }
 
 /**
@@ -512,6 +687,10 @@ func secretKindPriority(kind SecretKind) int {
 		return 5
 	case SecretKindBankCard:
 		return 6
+	case SecretKindEmail:
+		return 7
+	case SecretKindPhone:
+		return 8
 	default:
 		return 99
 	}

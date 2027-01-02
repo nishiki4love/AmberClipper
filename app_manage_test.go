@@ -12,6 +12,7 @@ import (
 	mygoui "github.com/egoist/mygo/ui"
 
 	"github.com/nishiki4love/AmberClipper/internal/domain"
+	"github.com/nishiki4love/AmberClipper/internal/settings"
 	amberui "github.com/nishiki4love/AmberClipper/internal/ui"
 	"github.com/nishiki4love/AmberClipper/internal/window"
 	"github.com/nishiki4love/AmberClipper/modules/macbridge"
@@ -107,6 +108,83 @@ func (m *manageApp) lastWrite() string {
 	return out
 }
 
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("等待超时: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+/**
+ * TestPrivateItemsStayOutOfQuickEntrypoints 验证记录转为私密后，专属热键解除绑定，极速列表不再包含它，
+ * 绕过界面直接触发旧热键也不会粘贴密文或明文。
+ */
+func TestPrivateItemsStayOutOfQuickEntrypoints(t *testing.T) {
+	env := newBatch3Env(t, nil)
+	env.startWindows()
+	const secret = "私密正文不得外露"
+	env.copyText(secret, "com.apple.TextEdit", "文本编辑")
+	env.copyText("普通内容", "com.apple.TextEdit", "文本编辑")
+	item, a := env.rowByText(secret), env.app
+	if err := a.state.AssignItemShortcut(item, "⌘⇧1"); err != nil {
+		t.Fatal(err)
+	}
+	a.toggleCursorList()
+	env.uiq.Drain()
+	if len(a.cursorListState.Items.Peek()) != 2 {
+		t.Fatal("归入前极速列表应包含两条记录")
+	}
+
+	board, _ := env.createPrivate("保密", "correct horse battery")
+	a.state.AssignItemsToPinboard([]domain.ClipItem{item}, board.ID)
+	env.wait("条目转为密文", func() bool { return env.row(item.ID).IsEncrypted })
+	env.wait("解除专属热键", func() bool { return len(a.settingsSvc.Current().ItemShortcuts) == 0 })
+	if n := len(a.cursorListState.Items.Peek()); n != 0 || a.cursorList.IsVisible() {
+		t.Fatalf("转为私密后应清空极速列表，剩余 %d 条", n)
+	}
+	a.toggleCursorList()
+	env.uiq.Drain()
+	for _, it := range a.cursorListState.Items.Peek() {
+		if it.ID == item.ID {
+			t.Fatal("极速列表不应包含私密条目")
+		}
+	}
+	before := env.bridge.CallCount("WriteText")
+	a.pasteBoundItem(item.ID)
+	env.uiq.Drain()
+	a.pasteWithoutPanel(env.row(item.ID), false)
+	env.uiq.Drain()
+	if env.bridge.CallCount("WriteText") != before {
+		t.Fatal("私密条目不应从专属热键或极速列表写入剪贴板")
+	}
+	if err := a.state.AssignItemShortcut(env.row(item.ID), "⌘⇧1"); err == nil {
+		t.Fatal("私密条目不应允许绑定专属热键")
+	}
+
+	// 重命名私密条目须重新加密，标题不得以明文落盘。
+	const title = "只在密文里的标题"
+	a.state.SelectPinboard(board.ID)
+	env.uiq.Drain()
+	shown := itemByID(t, a.state.Items.Peek(), item.ID)
+	if err := a.renameItem(shown, title); err != nil {
+		t.Fatal(err)
+	}
+	env.wait("解锁状态下看到新标题", func() bool {
+		return itemByID(t, a.state.Items.Peek(), item.ID).Title == title
+	})
+	if files := env.filesContaining([]byte(title)); len(files) != 0 {
+		t.Fatalf("标题明文落盘: %v", files)
+	}
+	a.vaultSvc.Lock(board.ID)
+	if err := a.renameItem(shown, "锁定后"); err == nil {
+		t.Fatal("锁定后不应允许重命名")
+	}
+}
+
 /**
  * TestManagePinboardsPersisted 验证分组增删改排与归类真实落库，删除两种选项结果不同。
  */
@@ -115,10 +193,9 @@ func TestManagePinboardsPersisted(t *testing.T) {
 	a, b := m.addText(t, "第一条"), m.addText(t, "第二条")
 	st := m.state
 	create := func(name string) int64 {
-		st.OpenPinboardManager(0)
-		st.PinboardDraft.Set(name)
-		st.SubmitNewPinboard()
-		st.ClosePinboardManager()
+		m.handlePinboardSave(amberui.PinboardEditorDraft{Name: name, AccentKey: "amber", Mode: amberui.PinboardModeManual})
+		// 测试替身在后台协程内直接执行界面回调，先等归类写入结束再读信号。
+		m.bgWG.Wait()
 		boards := st.Pinboards.Peek()
 		if boards[len(boards)-1].Name != name {
 			t.Fatalf("新建分组应排在末尾: %+v", boards)
@@ -126,8 +203,31 @@ func TestManagePinboardsPersisted(t *testing.T) {
 		return boards[len(boards)-1].ID
 	}
 	keep, drop := create("保留"), create("清掉")
-	st.AssignItems([]int64{a.ID}, keep)
-	st.AssignItems([]int64{b.ID}, drop)
+	boardOf := func(id int64) int64 {
+		got, err := m.store.Clips().GetByID(m.ctx, id)
+		if err != nil || got.PinboardID == nil {
+			return 0
+		}
+		return *got.PinboardID
+	}
+	st.AssignItemsToPinboard([]domain.ClipItem{a}, keep)
+	m.bgWG.Wait()
+	if boardOf(a.ID) != keep {
+		t.Fatal("归入第一个分组失败")
+	}
+	st.AssignItemsToPinboard([]domain.ClipItem{b}, drop)
+	m.bgWG.Wait()
+	if boardOf(b.ID) != drop {
+		t.Fatal("归入第二个分组失败")
+	}
+	// 从菜单新建分组时，待归类记录应随分组建成一并移入。
+	c := m.addText(t, "第三条")
+	st.CreatePinboardForItems([]domain.ClipItem{c})
+	auto := create("自动归入")
+	m.bgWG.Wait()
+	if boardOf(c.ID) != auto {
+		t.Fatal("归入新建分组失败")
+	}
 	st.MovePinboard(drop, 0)
 	st.SetPinboardColor(drop, "clay")
 	boards, _ := m.store.Clips().ListPinboards(m.ctx)
@@ -135,12 +235,12 @@ func TestManagePinboardsPersisted(t *testing.T) {
 		t.Fatalf("排序或颜色未落库: %+v", boards)
 	}
 
-	if err := st.Actions.OnDeletePinboard(domain.Pinboard{ID: keep}, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Actions.OnDeletePinboard(domain.Pinboard{ID: drop}, true); err != nil {
-		t.Fatal(err)
-	}
+	m.deletePinboardKeepItems(keep)
+	m.bgWG.Wait()
+	m.deletePinboardWithItems(auto)
+	m.bgWG.Wait()
+	m.deletePinboardWithItems(drop)
+	m.bgWG.Wait()
 	items := st.Items.Peek()
 	if len(items) != 1 || items[0].ID != a.ID || items[0].PinboardID != nil {
 		t.Fatalf("应仅保留第一条且已移出分组: %+v", items)
@@ -159,7 +259,7 @@ func TestManageBatchRenameAndClear(t *testing.T) {
 	st := m.state
 
 	st.MultiSelected.Set([]int64{a.ID, c.ID})
-	st.PasteMerged()
+	st.MergePasteSelected()
 	if got := m.lastWrite(); got != "甲\n丙" || m.bridge.SimulatePasteCount() != 1 {
 		t.Fatalf("合并粘贴=%q 次数=%d", got, m.bridge.SimulatePasteCount())
 	}
@@ -174,8 +274,8 @@ func TestManageBatchRenameAndClear(t *testing.T) {
 		t.Fatalf("标题未落库: %q", got.Title)
 	}
 	st.Actions.OnTogglePin(b)
-	st.Actions.OnDeleteMany([]domain.ClipItem{a})
-	st.Actions.OnClearUnpinned()
+	st.Actions.OnBatchDelete([]domain.ClipItem{a})
+	st.Actions.OnClearUnpinnedHistory()
 	if items := st.Items.Peek(); len(items) != 1 || items[0].ID != b.ID {
 		t.Fatalf("清空后应只剩置顶记录: %+v", items)
 	}
@@ -183,17 +283,11 @@ func TestManageBatchRenameAndClear(t *testing.T) {
 		t.Fatalf("24 小时内应仍在回收站: %+v %v", got, err)
 	}
 	m.now = m.now.Add(25 * time.Hour)
-	m.startTrashSweeper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if _, err := m.store.Clips().GetByID(m.ctx, a.ID); errors.Is(err, domain.ErrNotFound) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("超过 24 小时后应彻底清除")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	m.trashSched.Start(m.ctx)
+	eventually(t, "超过 24 小时后彻底清除", func() bool {
+		_, err := m.store.Clips().GetByID(m.ctx, a.ID)
+		return errors.Is(err, domain.ErrNotFound)
+	})
 }
 
 /**
@@ -235,7 +329,7 @@ func TestRefreshKeepsLoadedPages(t *testing.T) {
 	if got, _ := m.state.SelectedItem(); got.ID != target.ID {
 		t.Fatalf("定位到 %d want=%d", got.ID, target.ID)
 	}
-	assertUnique("定位后", 60)
+	assertUnique("定位后", 300)
 	m.state.SelectPinboard(0)
 	assertUnique("回到首页", 120)
 }
@@ -327,7 +421,7 @@ func TestItemShortcutEndToEnd(t *testing.T) {
 		t.Fatal("录制期间保存不应提前恢复热键")
 	}
 	m.state.Actions.OnShortcutRecording(false)
-	if len(m.keys.fns) != len(domain.AllShortcutActions()) {
+	if len(m.keys.fns) != len(window.DefaultShortcutSpecs()) {
 		t.Fatalf("恢复后热键数=%d", len(m.keys.fns))
 	}
 	if msg := m.state.ShortcutIssues.Peek()["action:"+string(domain.ShortcutQuickList)]; !strings.Contains(msg, "占用") {
@@ -480,4 +574,53 @@ func TestOverlayOpensBeforeFrameArrives(t *testing.T) {
 			t.Fatal("取消后不应保留画面、重开遮罩或弹出提示")
 		}
 	})
+}
+
+/**
+ * TestFixedHotkeysCannotBeRebound 验证窗口层每个不可改绑的固定热键都会在录制时被拒绝，防止新增热键后漏登记。
+ */
+func TestFixedHotkeysCannotBeRebound(t *testing.T) {
+	cfg := domain.DefaultAppSettings()
+	fixed := 0
+	for _, spec := range window.DefaultShortcutSpecs() {
+		if domainActionFor(spec.Action) != "" {
+			continue
+		}
+		fixed++
+		for _, owner := range []settings.ShortcutOwner{{Action: domain.ShortcutCaptureRepeat}, {ClipID: 7}} {
+			if err := settings.ValidateShortcutCandidate(cfg, owner, spec.Display); !errors.Is(err, domain.ErrDuplicateShortcut) {
+				t.Errorf("%s 应拒绝改绑，实际=%v", spec.Display, err)
+			}
+		}
+	}
+	if fixed == 0 {
+		t.Fatal("未找到固定热键，检查 domainActionFor")
+	}
+	// 旧配置里已有的绑定不应让其他设置都无法保存。
+	svc := settings.NewService(settings.NewMemoryRepository(nil))
+	if _, err := svc.Update(t.Context(), func(c *domain.AppSettings) {
+		c.ItemShortcuts = []domain.ItemShortcut{{ClipID: 7, Shortcut: "⌘⌥⇧P"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+/**
+ * TestCancelledPrivateBoardDropsPendingItems 验证取消口令后，待归入的记录不会在下次建组时被误移入。
+ */
+func TestCancelledPrivateBoardDropsPendingItems(t *testing.T) {
+	env := newBatch3Env(t, nil)
+	env.startWindows()
+	env.copyText("不应被加密的旧记录", "com.apple.TextEdit", "文本编辑")
+	item, st := env.rowByText("不应被加密的旧记录"), env.app.state
+	st.CreatePinboardForItems([]domain.ClipItem{item})
+	st.PinboardEditor.OpenSpec(amberui.PinboardEditorSpec{Name: "放弃", Mode: amberui.PinboardModeEncrypted})
+	st.PinboardEditor.Save()
+	st.VaultModal.Dismiss()
+	env.createPrivate("保密", "correct horse battery")
+	env.app.bgWG.Wait()
+	env.uiq.Drain()
+	if row := env.row(item.ID); row.IsEncrypted || row.PinboardID != nil {
+		t.Fatalf("旧记录被误移入私密分组: %+v", row)
+	}
 }

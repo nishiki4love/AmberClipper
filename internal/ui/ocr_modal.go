@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -11,6 +11,7 @@ import (
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/ocr"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
 
 /**
@@ -44,6 +45,9 @@ type OCRWindowState struct {
 	Analysis *ui.Signal[ocr.AnalysisResult]
 	/** EditableText 绑定可编辑与可划选的多行识别文本输入框。 */
 	EditableText *ui.Signal[string]
+	/** FallbackNotice 保存从增强 ONNX 自动回退至 Apple Vision 时的可读提示文案。 */
+	FallbackNotice *ui.Signal[string]
+	fallback       liveText
 	/** ToastMessage 保存浮窗内轻量操作反馈文案。 */
 	ToastMessage *ui.Signal[string]
 }
@@ -59,14 +63,22 @@ func NewOCRWindowState(th *ui.Signal[theme.Theme], actions OCRWindowActions) *OC
 		th = ui.NewSignal(theme.WarmJadeAmber)
 	}
 	return &OCRWindowState{
-		Theme:        th,
-		Actions:      actions,
-		Loading:      ui.NewSignal(false),
-		ErrorMessage: ui.NewSignal(""),
-		Analysis:     ui.NewSignalFunc(ocr.AnalysisResult{}, nil),
-		EditableText: ui.NewSignal(""),
-		ToastMessage: ui.NewSignal(""),
+		Theme:          th,
+		Actions:        actions,
+		Loading:        ui.NewSignal(false),
+		ErrorMessage:   ui.NewSignal(""),
+		Analysis:       ui.NewSignalFunc(ocr.AnalysisResult{}, nil),
+		EditableText:   ui.NewSignal(""),
+		FallbackNotice: ui.NewSignal(""),
+		ToastMessage:   ui.NewSignal(""),
 	}
+}
+
+/**
+ * SetFallbackNotice 设置引擎回退提示文案（例如增强模型未安装或校验失败时已平滑回退至 Apple Vision）。
+ */
+func (st *OCRWindowState) SetFallbackNotice(msg string) {
+	st.FallbackNotice.Set(strings.TrimSpace(msg))
 }
 
 /**
@@ -94,6 +106,12 @@ func (st *OCRWindowState) SetAnalysis(res ocr.AnalysisResult) {
 	st.ErrorMessage.Set("")
 	st.Analysis.Set(copied)
 	st.EditableText.Set(copied.OCR.FullText)
+	// 若引擎字段内含自动回退后缀，同步提取为显式回退提示。
+	if strings.Contains(strings.ToLower(copied.OCR.Engine), "fallback") || strings.Contains(copied.OCR.Engine, "回退") {
+		st.fallback.set(st.FallbackNotice, func() string { return formatOCRFallbackHint(copied.OCR.Engine) })
+	} else {
+		st.FallbackNotice.Set("")
+	}
 	st.ToastMessage.Set("")
 }
 
@@ -135,6 +153,7 @@ func (st *OCRWindowState) Close() {
  */
 func OCRWindowView(st *OCRWindowState) func() {
 	return func() {
+		onLanguageSwitch(func() { st.ToastMessage.Set("") })
 		// 独立 OCR 浮窗保持顶层根画布透明，让原生 NSVisualEffectView 毛玻璃穿透。
 		c := ui.Current()
 		c.Root().Style(s.Background(s.Transparent))
@@ -157,7 +176,7 @@ func OCRWindowView(st *OCRWindowState) func() {
 
 				// 主无边框毛玻璃面板容器。
 				ui.Column().
-					Label("离线文字识别浮窗").
+					Label(locales.ToolsOCRLabel).
 					Style(
 						s.Dynamic(func() s.Attr {
 							t := st.Theme.Get()
@@ -176,6 +195,30 @@ func OCRWindowView(st *OCRWindowState) func() {
 					Children(func() {
 						// 顶部标题与元信息行（中点 · 连接引擎与耗时）。
 						ocrHeaderBar(st)
+
+						// 自动回退提示条（仅当从增强 ONNX 回退至 Apple Vision 时出现）。
+						ui.Show(func() bool {
+							return !st.Loading.Get() && strings.TrimSpace(st.FallbackNotice.Get()) != ""
+						}, func() {
+							ui.Row().
+								Style(
+									s.Width(s.Fill),
+									s.Padding(6, 12),
+									s.Radius(10),
+									s.Align(s.Center),
+									s.Gap(8),
+									s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
+								).
+								Children(func() {
+									renderSVGIcon(IconAlertTriangle, 14, bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.AccentText }))
+									ui.Text(func() string { return st.fallback.text(st.FallbackNotice) }).Style(
+										sansFontAttr(),
+										s.FontSize(11.5),
+										s.FontWeight(s.Medium),
+										s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+									)
+								})
+						})
 
 						// 轻量无边框反馈提示条。
 						ui.Show(func() bool {
@@ -237,7 +280,7 @@ func ocrHeaderBar(st *OCRWindowState) {
 					ui.Column().
 						Style(s.Grow(1), s.Gap(2)).
 						Children(func() {
-							ui.Text("离线文字识别").Style(
+							ui.Text(locales.ToolsOCRTitle).Style(
 								sansFontAttr(),
 								s.FontSize(16),
 								s.FontWeight(s.Semibold),
@@ -245,10 +288,10 @@ func ocrHeaderBar(st *OCRWindowState) {
 							)
 							ui.Text(func() string {
 								if st.Loading.Get() {
-									return "离线文字识别" + theme.MetaSeparator + "正在本地识别…"
+									return locales.ToolsOCRSubtitleLoading()
 								}
 								if errMsg := strings.TrimSpace(st.ErrorMessage.Get()); errMsg != "" {
-									return "离线文字识别" + theme.MetaSeparator + "识别异常"
+									return locales.ToolsOCRSubtitleError()
 								}
 								res := st.Analysis.Get()
 								engine := formatOCREngineName(res.OCR.Engine)
@@ -256,7 +299,7 @@ func ocrHeaderBar(st *OCRWindowState) {
 								if ms < 0 {
 									ms = 0
 								}
-								return fmt.Sprintf("离线文字识别%s%s%s%d ms", theme.MetaSeparator, engine, theme.MetaSeparator, ms)
+								return locales.ToolsOCRSubtitleDone(engine, strconv.FormatInt(ms, 10))
 							}).Style(
 								monoFontAttr(),
 								s.FontSize(11),
@@ -265,7 +308,7 @@ func ocrHeaderBar(st *OCRWindowState) {
 						})
 				})
 
-			ocrPillButtonWithIcon(st, IconClose, "关闭", false, func() {
+			ocrPillButtonWithIcon(st, IconClose, locales.CommonClose, false, func() {
 				st.Close()
 			})
 		})
@@ -288,7 +331,7 @@ func ocrLoadingBody(st *OCRWindowState) {
 		).
 		Children(func() {
 			ui.Spinner()
-			ui.Text("正在使用本地引擎识别文字与二维码…").Style(
+			ui.Text(locales.ToolsOCRRecognizing).Style(
 				sansFontAttr(),
 				s.FontSize(13),
 				s.FontWeight(s.Medium),
@@ -313,7 +356,7 @@ func ocrErrorBody(st *OCRWindowState) {
 			s.Background(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
-			ui.Text("离线识别未能完成").Style(
+			ui.Text(locales.ToolsOCRFailed).Style(
 				s.FontSize(14),
 				s.FontWeight(s.Semibold),
 				s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.StatusDanger })),
@@ -337,10 +380,10 @@ func ocrResultBody(st *OCRWindowState) {
 				Children(func() {
 					// 可编辑/可划选多行文本区域（彻底无边框微沉降平面）。
 					area := ui.TextAreaBase(st.EditableText).
-						Placeholder("未检测到可识别文字，可在此编辑或查看下方二维码结果…").
+						Placeholder(locales.ToolsOCRPlaceholder).
 						Lines(7, 14)
 					area.Element.
-						Label("OCR 识别文本").
+						Label(locales.ToolsOCRTextLabel).
 						Style(
 							s.Width(s.Fill),
 							s.MinHeight(156),
@@ -365,37 +408,37 @@ func ocrResultBody(st *OCRWindowState) {
 							ui.Row().
 								Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).
 								Children(func() {
-									ocrPillButtonWithIcon(st, IconCopy, "复制全文", true, func() {
+									ocrPillButtonWithIcon(st, IconCopy, locales.ToolsOCRCopyAll, true, func() {
 										txt := st.EditableText.Peek()
 										if st.Actions.OnCopyText != nil {
 											st.Actions.OnCopyText(txt)
 										}
 										if txt != st.Analysis.Peek().OCR.FullText {
-											st.ToastMessage.Set("已复制编辑后的文本")
+											st.ToastMessage.Set(locales.ToolsOCRCopiedEdited())
 										} else {
-											st.ToastMessage.Set("已复制识别全文")
+											st.ToastMessage.Set(locales.ToolsOCRCopiedAll())
 										}
 									})
 
-									ocrPillButton(st, "存为纯文本卡片", false, func() {
+									ocrPillButton(st, locales.ToolsOCRSaveCard, false, func() {
 										txt := st.EditableText.Peek()
 										if st.Actions.OnSaveAsTextCard != nil {
 											st.Actions.OnSaveAsTextCard(txt)
 										}
-										st.ToastMessage.Set("已存为剪贴板纯文本卡片")
+										st.ToastMessage.Set(locales.ToolsOCRSavedCard())
 									})
 
 									ui.Show(func() bool {
 										return st.EditableText.Get() != st.Analysis.Get().OCR.FullText
 									}, func() {
-										ocrPillButton(st, "恢复原文", false, func() {
+										ocrPillButton(st, locales.ToolsOCRRestore, false, func() {
 											st.EditableText.Set(st.Analysis.Peek().OCR.FullText)
-											st.ToastMessage.Set("已恢复原始识别文本")
+											st.ToastMessage.Set(locales.ToolsOCRRestored())
 										})
 									})
 								})
 
-							ui.Text("Esc 关闭浮窗").Style(
+							ui.Text(locales.ToolsOCREscHint).Style(
 								s.FontSize(11),
 								s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSubtle })),
 							)
@@ -416,7 +459,7 @@ func ocrResultBody(st *OCRWindowState) {
  */
 func ocrQRCodeSection(st *OCRWindowState) {
 	ui.Column().
-		Label("二维码识别结果").
+		Label(locales.ToolsOCRQRLabel).
 		Style(
 			s.Width(s.Fill),
 			s.Padding(14),
@@ -437,7 +480,7 @@ func ocrQRCodeSection(st *OCRWindowState) {
 						textCnt++
 					}
 				}
-				return fmt.Sprintf("二维码 %d%s链接 %d%s文本 %d", len(res.QRCodes), theme.MetaSeparator, urlCnt, theme.MetaSeparator, textCnt)
+				return locales.ToolsOCRQRSummary(len(res.QRCodes), urlCnt, textCnt)
 			}).Style(
 				s.FontSize(12),
 				s.FontWeight(s.Semibold),
@@ -469,9 +512,9 @@ func ocrQRCodeSection(st *OCRWindowState) {
 								ui.Column().
 									Style(s.Grow(1), s.Gap(2)).
 									Children(func() {
-										kindLabel := "纯文本"
+										kindLabel := locales.ToolsOCRPlainText
 										if safeURL {
-											kindLabel = "链接"
+											kindLabel = locales.ToolsOCRLink
 										}
 										ui.Text(kindLabel).Style(
 											s.FontSize(11),
@@ -493,12 +536,12 @@ func ocrQRCodeSection(st *OCRWindowState) {
 									Style(s.Align(s.Center), s.Gap(6)).
 									Children(func() {
 										ui.ButtonBase().
-											Label("复制二维码-"+qr.Payload).
+											Label(func() string { return locales.ToolsOCRCopyQRLabel(qr.Payload) }).
 											OnClick(func() {
 												if st.Actions.OnCopyText != nil {
 													st.Actions.OnCopyText(qr.Payload)
 												}
-												st.ToastMessage.Set("已复制二维码内容")
+												st.ToastMessage.Set(locales.ToolsOCRCopiedQR())
 											}).
 											Style(
 												s.Padding(5, 10),
@@ -508,7 +551,7 @@ func ocrQRCodeSection(st *OCRWindowState) {
 												s.Hover(s.Background(s.Palette.SurfaceHover)),
 											).
 											Children(func() {
-												ui.Text("复制").Style(
+												ui.Text(locales.CommonCopy).Style(
 													s.FontSize(11),
 													s.FontWeight(s.Medium),
 													s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextPrimary })),
@@ -517,7 +560,7 @@ func ocrQRCodeSection(st *OCRWindowState) {
 
 										if safeURL {
 											ui.ButtonBase().
-												Label("打开链接-"+qr.Payload).
+												Label(func() string { return locales.ToolsOCROpenLinkLabel(qr.Payload) }).
 												OnClick(func() {
 													if st.Actions.OnOpenURL != nil {
 														st.Actions.OnOpenURL(qr.Payload)
@@ -531,7 +574,7 @@ func ocrQRCodeSection(st *OCRWindowState) {
 													s.Hover(s.Background(s.Palette.SurfaceHover)),
 												).
 												Children(func() {
-													ui.Text("打开链接").Style(
+													ui.Text(locales.ToolsOCROpenLink).Style(
 														s.FontSize(11),
 														s.FontWeight(s.Semibold),
 														s.TextColor(bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.AccentText })),
@@ -548,14 +591,14 @@ func ocrQRCodeSection(st *OCRWindowState) {
 /**
  * ocrPillButton 渲染 OCR 浮窗内的无边框轻操作按钮。
  */
-func ocrPillButton(st *OCRWindowState, label string, primary bool, onClick func()) {
+func ocrPillButton[V ui.StringValue](st *OCRWindowState, label V, primary bool, onClick func()) {
 	ocrPillButtonWithIcon(st, nil, label, primary, onClick)
 }
 
 /**
  * ocrPillButtonWithIcon 渲染可选携带单色线性 SVG 图标的 OCR 浮窗无边框轻操作按钮。
  */
-func ocrPillButtonWithIcon(st *OCRWindowState, icon *ui.SVG, label string, primary bool, onClick func()) {
+func ocrPillButtonWithIcon[V ui.StringValue](st *OCRWindowState, icon *ui.SVG, label V, primary bool, onClick func()) {
 	colorFn := func() s.Color {
 		t := st.Theme.Get()
 		if primary {
@@ -601,13 +644,33 @@ func ocrPillButtonWithIcon(st *OCRWindowState, icon *ui.SVG, label string, prima
 }
 
 /**
- * formatOCREngineName 将引擎标识转换为界面展示名称。
+ * formatOCREngineName 将引擎标识转换为清晰的界面展示名称，支持 Apple Vision、本地增强 ONNX 与回退标记。
  */
 func formatOCREngineName(engine string) string {
-	switch strings.TrimSpace(strings.ToLower(engine)) {
-	case "", "apple_vision":
-		return "Apple Vision"
+	raw := strings.TrimSpace(engine)
+	low := strings.ToLower(raw)
+	switch {
+	case low == "", low == "apple_vision", low == "vision":
+		return locales.ToolsOCREngineVision()
+	case strings.Contains(low, "fallback") && strings.Contains(low, "vision"):
+		return locales.ToolsOCREngineFallback()
+	case strings.Contains(low, "local_onnx"), strings.Contains(low, "onnx"):
+		return locales.ToolsOCREngineONNX()
 	default:
-		return strings.TrimSpace(engine)
+		return raw
 	}
+}
+
+/**
+ * formatOCRFallbackHint 从含回退标记的引擎字符串生成面向用户的回退说明。
+ */
+func formatOCRFallbackHint(engine string) string {
+	raw := strings.TrimSpace(engine)
+	if idx := strings.Index(raw, ":"); idx >= 0 && idx+1 < len(raw) {
+		reason := strings.TrimSpace(raw[idx+1:])
+		if reason != "" {
+			return locales.ToolsOCRFallbackReason(reason)
+		}
+	}
+	return locales.ToolsOCRFallback()
 }

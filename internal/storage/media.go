@@ -13,7 +13,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"golang.org/x/image/draw"
 
@@ -39,14 +42,49 @@ type SavedMedia struct {
 }
 
 /**
+ * mediaDirs 为同一资料库根目录派生的一组目录，整体替换以保证读取方不会看到新旧混合的路径。
+ */
+type mediaDirs struct {
+	base       string
+	originals  string
+	thumbnails string
+	ocrModels  string
+}
+
+func newMediaDirs(absBase string) *mediaDirs {
+	return &mediaDirs{
+		base:       absBase,
+		originals:  filepath.Join(absBase, "media", "originals"),
+		thumbnails: filepath.Join(absBase, "media", "thumbnails"),
+		ocrModels:  filepath.Join(absBase, "models", "ocr"),
+	}
+}
+
+func (d *mediaDirs) ensure() error {
+	for _, dir := range []string{d.originals, d.thumbnails, d.ocrModels} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("storage: create directory %s: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+/**
  * MediaStore 管理本地媒体目录（原图、缩略图）与离线 OCR 模型目录，提供按 SHA-256 去重的图片落盘与安全清理能力。
+ * 目录可以在运行中整体切换，见 FrozenStore.SwitchTo。
  */
 type MediaStore struct {
-	baseDir       string
-	originalsDir  string
-	thumbnailsDir string
-	ocrModelsDir  string
-	thumbMaxEdge  int
+	dirs         atomic.Pointer[mediaDirs]
+	thumbMaxEdge int
+	gate         *storageGate
+
+	retiredMu sync.Mutex
+	/** retired 为本次运行中已经切走的根目录，见 adopt。 */
+	retired []string
+
+	/** lease 与 unlease 由 residueJanitor 提供，见 residueJanitor.lease；单独使用媒体目录时为空。 */
+	lease   func(paths ...string)
+	unlease func(paths ...string)
 }
 
 /**
@@ -63,12 +101,12 @@ func NewMediaStore(baseDir string) (*MediaStore, error) {
 	}
 
 	ms := &MediaStore{
-		baseDir:       absBase,
-		originalsDir:  filepath.Join(absBase, "media", "originals"),
-		thumbnailsDir: filepath.Join(absBase, "media", "thumbnails"),
-		ocrModelsDir:  filepath.Join(absBase, "models", "ocr"),
-		thumbMaxEdge:  DefaultThumbnailMaxEdge,
+		thumbMaxEdge: DefaultThumbnailMaxEdge,
+		gate:         &storageGate{},
+		lease:        func(...string) {},
+		unlease:      func(...string) {},
 	}
+	ms.dirs.Store(newMediaDirs(absBase))
 	if err := ms.EnsureDirs(); err != nil {
 		return nil, err
 	}
@@ -76,50 +114,99 @@ func NewMediaStore(baseDir string) (*MediaStore, error) {
 }
 
 /**
+ * switchDirs 切换到新的根目录。调用方必须持有冻结闸门。
+ */
+func (m *MediaStore) switchDirs(next *mediaDirs) {
+	m.retiredMu.Lock()
+	defer m.retiredMu.Unlock()
+	old := m.dirs.Swap(next)
+	m.retired = slices.DeleteFunc(append(m.retired, old.base), func(dir string) bool { return dir == next.base })
+}
+
+/**
+ * adopt 把指向已切走目录的媒体路径换成新目录中的对应路径，必要时把文件复制过去。
+ * 截图落盘之后、写入数据库之前可能恰好发生目录切换，界面上的条目快照也可能仍是旧路径，
+ * 不做转换就会让新库引用旧目录，用户清理旧目录后图片随之丢失。
+ * 复制失败时保留旧路径，此时旧文件仍然可读。
+ */
+func (m *MediaStore) adopt(paths ...*string) {
+	if m == nil {
+		return
+	}
+	m.retiredMu.Lock()
+	retired := slices.Clone(m.retired)
+	m.retiredMu.Unlock()
+	if len(retired) == 0 {
+		return
+	}
+	base := m.BaseDir()
+	for _, p := range paths {
+		if *p == "" || isPathInside(base, *p) {
+			continue
+		}
+		for _, dir := range retired {
+			if !isPathInside(dir, *p) {
+				continue
+			}
+			rel, err := filepath.Rel(dir, *p)
+			if err != nil {
+				continue
+			}
+			target := filepath.Join(base, rel)
+			if !fileExistsNonEmpty(target) {
+				data, err := os.ReadFile(*p)
+				if err != nil || writeFileDurably(target, data) != nil {
+					continue
+				}
+			}
+			*p = target
+			break
+		}
+	}
+}
+
+/**
  * EnsureDirs 幂等确保原图、缩略图与离线 OCR 模型目录均已存在。
  */
 func (m *MediaStore) EnsureDirs() error {
-	dirs := []string{m.originalsDir, m.thumbnailsDir, m.ocrModelsDir}
-	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("storage: create directory %s: %w", dir, err)
-		}
-	}
-	return nil
+	return m.dirs.Load().ensure()
 }
 
 /**
  * BaseDir 返回媒体存储所在的资料库根目录。
  */
 func (m *MediaStore) BaseDir() string {
-	return m.baseDir
+	return m.dirs.Load().base
 }
 
 /**
  * OriginalsDir 返回原图存放目录（media/originals）。
  */
 func (m *MediaStore) OriginalsDir() string {
-	return m.originalsDir
+	return m.dirs.Load().originals
 }
 
 /**
  * ThumbnailsDir 返回缩略图存放目录（media/thumbnails）。
  */
 func (m *MediaStore) ThumbnailsDir() string {
-	return m.thumbnailsDir
+	return m.dirs.Load().thumbnails
 }
 
 /**
  * OCRModelsDir 返回离线增强 OCR 模型存放目录（models/ocr）。
  */
 func (m *MediaStore) OCRModelsDir() string {
-	return m.ocrModelsDir
+	return m.dirs.Load().ocrModels
 }
 
 /**
  * SaveImage 将 PNG/JPEG 等图像字节按 SHA-256 哈希去重写入原图目录，并同步生成高质量等比 PNG 缩略图。
+ * 返回的文件在写入数据库之前处于占用状态：命中去重时它可能属于另一条即将被清理的历史，
+ * 没有占用的话，新条目写入时文件已经被删掉。占用随条目入库或 DiscardMedia 结束，遗漏时到期自动失效。
+ * 资料库冻结期间本方法会等待解冻。
  */
-func (m *MediaStore) SaveImage(data []byte) (SavedMedia, error) {
+func (m *MediaStore) SaveImage(data []byte) (_ SavedMedia, err error) {
 	if len(data) == 0 {
 		return SavedMedia{}, fmt.Errorf("%w: empty image data", domain.ErrInvalidArgument)
 	}
@@ -135,7 +222,14 @@ func (m *MediaStore) SaveImage(data []byte) (SavedMedia, error) {
 		return SavedMedia{}, fmt.Errorf("%w: invalid image dimensions %dx%d", domain.ErrInvalidArgument, width, height)
 	}
 
-	if err := m.EnsureDirs(); err != nil {
+	defer m.gate.enter()()
+	dirs := m.dirs.Load()
+	// 根目录只在打开资料库时创建。它中途消失说明磁盘断开或目录被移走，此时重建只会得到一个空壳，
+	// 图片也落在了资料库之外。
+	if _, err := os.Stat(dirs.base); err != nil {
+		return SavedMedia{}, fmt.Errorf("%w: %w", ErrDataDirUnavailable, err)
+	}
+	if err := dirs.ensure(); err != nil {
 		return SavedMedia{}, err
 	}
 
@@ -143,8 +237,16 @@ func (m *MediaStore) SaveImage(data []byte) (SavedMedia, error) {
 	hashHex := hex.EncodeToString(sum[:])
 
 	ext := extensionForImageFormat(format)
-	originalPath := filepath.Join(m.originalsDir, hashHex+ext)
-	thumbPath := filepath.Join(m.thumbnailsDir, hashHex+".png")
+	originalPath := filepath.Join(dirs.originals, hashHex+ext)
+	thumbPath := filepath.Join(dirs.thumbnails, hashHex+".png")
+
+	// 必须先占用再检查文件是否存在，否则检查之后文件仍可能被删除。
+	m.lease(originalPath, thumbPath)
+	defer func() {
+		if err != nil {
+			m.unlease(originalPath, thumbPath)
+		}
+	}()
 
 	if !fileExistsWithSize(originalPath, int64(len(data))) {
 		if err := writeFileAtomically(originalPath, data); err != nil {
@@ -193,6 +295,16 @@ func (m *MediaStore) SaveImageFromFile(srcPath string) (SavedMedia, error) {
  * 对非本资料库目录内的路径予以跳过，防止路径穿越误删外部用户文件。
  */
 func (m *MediaStore) DeleteFiles(paths []string) ([]string, error) {
+	if m != nil {
+		defer m.gate.enter()()
+	}
+	return m.deleteFiles(paths)
+}
+
+/**
+ * deleteFiles 为 DeleteFiles 的内部实现，调用方已经持有闸门。
+ */
+func (m *MediaStore) deleteFiles(paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return []string{}, nil
 	}
@@ -238,15 +350,8 @@ func (m *MediaStore) DeleteFiles(paths []string) ([]string, error) {
  * isManagedMediaPath 校验目标绝对路径是否位于当前资料库的 media 子目录范围内。
  */
 func (m *MediaStore) isManagedMediaPath(absPath string) bool {
-	mediaRoot := filepath.Join(m.baseDir, "media")
-	rel, err := filepath.Rel(mediaRoot, absPath)
-	if err != nil {
-		return false
-	}
-	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return false
-	}
-	return true
+	mediaRoot := filepath.Join(m.BaseDir(), "media")
+	return isPathInside(mediaRoot, absPath)
 }
 
 /**

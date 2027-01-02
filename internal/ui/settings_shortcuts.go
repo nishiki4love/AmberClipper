@@ -6,18 +6,19 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nishiki4love/AmberClipper/internal/appinfo"
 	"github.com/nishiki4love/AmberClipper/internal/domain"
 	"github.com/nishiki4love/AmberClipper/internal/settings"
 	"github.com/nishiki4love/AmberClipper/internal/theme"
+	"github.com/nishiki4love/AmberClipper/internal/usertext"
+	"github.com/nishiki4love/AmberClipper/locales"
 )
-
-/** AppVersion 为界面展示的应用版本，与 mygo.json 保持一致。 */
-const AppVersion = "0.1.0"
 
 func (st *PanelState) notifyRecording(on bool) {
 	if st.Actions.OnShortcutRecording != nil {
@@ -30,26 +31,26 @@ func (st *PanelState) notifyRecording(on bool) {
  */
 func settingsShortcutsTab(state *PanelState) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-		settingsSectionBlock(state, "全局快捷键", "点击键位后按下新组合，冲突会当场提示；按 Delete 恢复该项默认值", func() {
+		settingsSectionBlock(state, locales.SettingsShortcuts, locales.SettingsShortcutsRecordHint, func() {
 			settingsTwoColumns(func() {
 				for _, action := range domain.AllShortcutActions() {
 					globalShortcutRow(state, action)
 				}
 			})
 			ui.Row().Children(func() {
-				borderlessPillButton(state, "恢复默认快捷键", nil, func() {
+				borderlessPillButton(state, locales.SettingsShortcutsReset, nil, func() {
 					if err := state.TryUpdateSettings(settings.RestoreDefaultShortcuts); err != nil {
-						state.ShowToast("恢复默认失败：" + err.Error())
+						state.ShowToast(locales.SettingsShortcutsResetFailed(usertext.Reason(err)))
 						return
 					}
-					state.ShowToast("已恢复默认全局快捷键")
+					state.ShowToast(locales.SettingsShortcutsResetDone())
 				})
 			})
 		})
 
-		settingsSectionBlock(state, "单条内容专属快捷键", "在卡片右键菜单的“专属快捷键”中分配，此处可改绑或解除", func() {
+		settingsSectionBlock(state, locales.SettingsItemKeys, locales.SettingsItemKeysHint, func() {
 			ui.Show(func() bool { return len(state.BoundItems.Get()) == 0 }, func() {
-				settingsHint(state, func() string { return "尚未绑定任何记录" })
+				settingsHint(state, locales.SettingsItemKeysEmpty)
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					ui.For(state.BoundItems, func(b BoundItem) int64 { return b.ClipID }, func(b BoundItem) {
@@ -59,10 +60,10 @@ func settingsShortcutsTab(state *PanelState) {
 			})
 		})
 
-		settingsSectionBlock(state, "快速粘贴修饰键", "与数字 1 至 9 组合速贴对应卡片，同时按住 ⇧ 粘贴为纯文本", func() {
+		settingsSectionBlock(state, locales.SettingsQuickPaste, locales.SettingsQuickPasteHint, func() {
 			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 				for _, m := range domain.AllQuickPasteModifiers() {
-					borderlessPillButton(state, m.Symbol()+" + 数字", func() bool {
+					borderlessPillButton(state, func() string { return locales.SettingsQuickPasteOption(m.Symbol()) }, func() bool {
 						return state.Settings.Get().QuickPasteModifier == m
 					}, func() {
 						state.UpdateSettings(func(cfg *domain.AppSettings) { cfg.QuickPasteModifier = m })
@@ -71,33 +72,34 @@ func settingsShortcutsTab(state *PanelState) {
 			})
 		})
 
-		settingsSectionBlock(state, "截图画布单键", "点击键位后按一个字母或数字，下次截图生效；Esc 取消录入", func() {
+		settingsSectionBlock(state, locales.SettingsCanvasKeysTitle, locales.SettingsCanvasRecordHint, func() {
 			settingsTwoColumns(func() {
 				for _, action := range domain.AllCanvasActions() {
 					canvasShortcutRow(state, action)
 				}
 			})
-			settingsHint(state, func() string {
-				return "固定键位：↵ 或 ⌘C 复制 · ⌘Z 撤销 · ⌘⇧Z 重做 · ⇧ 切换色值格式 · Esc 取消"
-			})
+			settingsHint(state, locales.SettingsCanvasFixed)
 			ui.Row().Children(func() {
-				borderlessPillButton(state, "恢复默认画布单键", nil, func() {
-					state.UpdateSettings(func(cfg *domain.AppSettings) { cfg.CanvasShortcuts = domain.DefaultCanvasShortcuts() })
-					state.ShowToast("已恢复默认画布单键")
+				borderlessPillButton(state, locales.SettingsCanvasReset, nil, func() {
+					if err := state.TryUpdateSettings(func(cfg *domain.AppSettings) { cfg.CanvasShortcuts = domain.DefaultCanvasShortcuts() }); err != nil {
+						state.ShowToast(locales.SettingsShortcutsResetFailed(usertext.Reason(err)))
+						return
+					}
+					state.ShowToast(locales.SettingsCanvasResetDone())
 				})
 			})
 		})
 
-		settingsSectionBlock(state, "检查更新", "仅在你主动检查或开启自动检查后联网，安装前始终需要你确认", func() {
+		settingsSectionBlock(state, locales.SettingsUpdates, locales.SettingsUpdatesHint, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
-				borderlessPillButton(state, "立即检查更新", func() bool { return true }, func() {
+				borderlessPillButton(state, locales.SettingsUpdatesCheck, func() bool { return true }, func() {
 					if state.Actions.OnCheckUpdates != nil {
 						state.Actions.OnCheckUpdates()
 					} else {
-						state.ShowToast("当前环境未接入更新服务")
+						state.ShowToast(locales.SettingsUpdatesMissing())
 					}
 				})
-				borderlessPillButton(state, "每天自动检查", func() bool { return state.Settings.Get().AutoCheckUpdates }, func() {
+				borderlessPillButton(state, locales.SettingsUpdatesAuto, func() bool { return state.Settings.Get().AutoCheckUpdates }, func() {
 					state.UpdateSettings(func(cfg *domain.AppSettings) { cfg.AutoCheckUpdates = !cfg.AutoCheckUpdates })
 				}).Role(ui.RoleSwitch).Checked(func() bool { return state.Settings.Get().AutoCheckUpdates })
 			})
@@ -106,19 +108,19 @@ func settingsShortcutsTab(state *PanelState) {
 			})
 		})
 
-		settingsSectionBlock(state, "系统权限与关于", "AmberClipper v"+AppVersion, func() {
+		settingsSectionBlock(state, locales.SettingsAbout, func() string { return "AmberClipper v" + appinfo.Version() }, func() {
 			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-				borderlessPillButton(state, "打开本地数据目录", func() bool { return true }, func() {
+				borderlessPillButton(state, locales.SettingsOpenDataDir, func() bool { return true }, func() {
 					if state.Actions.OnOpenDataDir != nil {
 						state.Actions.OnOpenDataDir()
 					} else {
-						state.ShowToast("当前环境暂未绑定数据目录打开动作")
+						state.ShowToast(locales.SettingsNoOpenDataDir())
 					}
 				})
-				borderlessPillButton(state, "辅助功能权限引导", nil, func() {
+				borderlessPillButton(state, locales.SettingsAccessibilityGuide, nil, func() {
 					state.ShowPermissionGuide(PermissionGuideAccessibility)
 				})
-				borderlessPillButton(state, "屏幕录制权限引导", nil, func() {
+				borderlessPillButton(state, locales.SettingsScreenRecordingGuide, nil, func() {
 					state.ShowPermissionGuide(PermissionGuideScreenRecording)
 				})
 			})
@@ -181,7 +183,7 @@ func parseCombo(combo string) ui.KeyShortcut {
  */
 func comboRecorder(
 	state *PanelState,
-	label string,
+	label func() string,
 	current func() string,
 	owner settings.ShortcutOwner,
 	save func(combo string) error,
@@ -191,12 +193,20 @@ func comboRecorder(
 	ui.Watch(current, func(combo, _ string) { value.Set(parseCombo(combo)) })
 
 	rec := ui.ShortcutRecorder(value).
-		Label(label).
-		Placeholder("未设置").
 		Validate(func(k ui.KeyShortcut) error {
-			return settings.ValidateShortcutCandidate(state.Settings.Peek(), owner, k.String())
+			err := settings.ValidateShortcutCandidate(state.Settings.Peek(), owner, k.String())
+			if err == nil {
+				return nil
+			}
+			// 录制控件直接展示 Error()，这里换成当前语言的说明。
+			return errors.New(usertext.Reason(err))
 		}).
 		OnRecording(state.notifyRecording)
+	// 控件的名称与占位只接受字符串，切换语言或记录改名后须重新写入。
+	name := func() [2]string { return [2]string{label(), locales.SettingsKeyUnset()} }
+	rename := func(v [2]string) { rec.Label(v[0]).Placeholder(v[1]) }
+	rename(ui.Untrack(name))
+	ui.Watch(name, func(v, _ [2]string) { rename(v) })
 	rec.Element.Style(s.MinWidth(132), s.Width(132), s.Shrink(0), s.FontSize(12))
 	rec.OnChange(func() {
 		k := value.Peek()
@@ -206,7 +216,7 @@ func comboRecorder(
 			return
 		}
 		if err := save(k.String()); err != nil {
-			state.ShowToast(err.Error())
+			state.ShowToast(usertext.Reason(err))
 			value.Set(parseCombo(ui.Untrack(current)))
 		}
 	})
@@ -221,25 +231,26 @@ func globalShortcutRow(state *PanelState, action domain.ShortcutAction) {
 	shortcutRow(state, action.Label, func() string {
 		return state.ShortcutIssues.Get()["action:"+string(action)]
 	}, func() {
-		comboRecorder(state, action.Label(), func() string {
+		comboRecorder(state, action.Label, func() string {
 			return state.Settings.Get().GlobalShortcuts[action]
 		}, settings.ShortcutOwner{Action: action}, setCombo, func() {
 			def := domain.DefaultGlobalShortcuts()[action]
 			if err := settings.ValidateShortcutCandidate(state.Settings.Peek(), settings.ShortcutOwner{Action: action}, def); err != nil {
-				state.ShowToast("无法恢复默认：" + err.Error())
+				state.ShowToast(locales.SettingsShortcutsResetFailed(usertext.Reason(err)))
 				return
 			}
 			if err := setCombo(def); err != nil {
-				state.ShowToast("无法恢复默认：" + err.Error())
+				state.ShowToast(locales.SettingsShortcutsResetFailed(usertext.Reason(err)))
 			}
 		})
 	})
 }
 
 func boundItemRow(state *PanelState, b BoundItem) {
-	shortcutRow(state, func() string {
+	// 安全模糊开启时，行标题与辅助功能名称都不得带出记录内容。
+	title := func() string {
 		if state.SafeBlurEnabled.Get() {
-			return "内容已遮挡"
+			return locales.SettingsItemHidden()
 		}
 		for _, it := range state.BoundItems.Get() {
 			if it.ClipID == b.ClipID {
@@ -247,18 +258,19 @@ func boundItemRow(state *PanelState, b BoundItem) {
 			}
 		}
 		return b.Title
-	}, func() string {
+	}
+	shortcutRow(state, title, func() string {
 		return state.ShortcutIssues.Get()[fmt.Sprintf("item:%d", b.ClipID)]
 	}, func() {
 		unbind := func() { state.UnassignItemShortcut(b.ClipID) }
-		comboRecorder(state, "专属快捷键 "+b.Title, func() string {
+		comboRecorder(state, func() string { return locales.SettingsItemKeyOf(title()) }, func() string {
 			return state.Settings.Get().ItemShortcutFor(b.ClipID)
 		}, settings.ShortcutOwner{ClipID: b.ClipID}, func(combo string) error {
 			return state.TryUpdateSettings(func(cfg *domain.AppSettings) {
 				settings.AssignItemShortcut(cfg, b.ClipID, combo)
 			})
 		}, unbind)
-		borderlessActionButton(state, "解除", false, unbind).Label("解除绑定 " + b.Title)
+		borderlessActionButton(state, locales.SettingsItemKeyRemove, false, unbind).Label(func() string { return locales.SettingsItemKeyRemoveOf(title()) })
 	})
 }
 
@@ -284,7 +296,7 @@ func canvasShortcutRow(state *PanelState, action domain.CanvasAction) {
 
 	shortcutRow(state, action.Label, refused.Get, func() {
 		ui.ButtonBase().
-			Label("画布单键 "+action.Label()).
+			Label(func() string { return locales.SettingsCanvasKeyOf(action.Label()) }).
 			OnClick(func() {
 				if recording.Peek() {
 					finish()
@@ -311,11 +323,11 @@ func canvasShortcutRow(state *PanelState, action domain.CanvasAction) {
 				}
 				key := canvasKeyName(k)
 				if err := settings.ValidateCanvasKey(state.Settings.Peek().CanvasShortcuts, action, key); err != nil {
-					refused.Set(err.Error())
+					refused.Set(usertext.Reason(err))
 					return true
 				}
 				if err := state.TryUpdateSettings(func(cfg *domain.AppSettings) { cfg.CanvasShortcuts[action] = key }); err != nil {
-					refused.Set(err.Error())
+					refused.Set(usertext.Reason(err))
 					return true
 				}
 				finish()
@@ -336,7 +348,7 @@ func canvasShortcutRow(state *PanelState, action domain.CanvasAction) {
 			Children(func() {
 				ui.Text(func() string {
 					if recording.Get() {
-						return "按键…"
+						return locales.SettingsKeyPress()
 					}
 					return state.Settings.Get().CanvasShortcuts[action]
 				}).Style(
