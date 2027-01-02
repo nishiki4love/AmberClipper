@@ -639,7 +639,7 @@ func workshopHeaderBar(st *TextWorkshopState) {
 					)
 				})
 
-			workshopPillButton(st, IconClose, locales.ToolsWorkshopClose, false, nil, func() {
+			workshopGhostButton(st, IconClose, locales.ToolsWorkshopClose, func() {
 				st.Close()
 			})
 		})
@@ -671,7 +671,7 @@ func workshopLeftColumn(st *TextWorkshopState) {
 	ui.Column().
 		Label(locales.ToolsWorkshopTransformsLabel).
 		Style(
-			s.Width(264),
+			s.Width(284),
 			s.Height(s.Fill),
 			s.Padding(12),
 			s.Radius(14),
@@ -1081,27 +1081,10 @@ func workshopBottomBar(st *TextWorkshopState) {
 	ui.Row().
 		Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10), s.Wrap(true)).
 		Children(func() {
-			ui.Text(func() string {
-				if msg := strings.TrimSpace(st.ToastMessage.Get()); msg != "" {
-					return msg
-				}
-				return locales.ToolsWorkshopKeyHint()
-			}).Style(
-				sansFontAttr(),
-				s.FontSize(11.5),
-				s.TextColor(func() s.Color {
-					t := st.Theme.Get()
-					if strings.TrimSpace(st.ToastMessage.Get()) != "" {
-						return t.AccentText.ToStyleColor()
-					}
-					return t.TextSecondary.ToStyleColor()
-				}),
-			)
-
+			// 左区：低视觉权重的拆分入队工具组（分隔符切换 + 轻文字动作）。
 			ui.Row().
 				Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).
 				Children(func() {
-					// 拆分入队分隔符微切换（换行 / 逗号 / Tab）与触发按钮。
 					ui.Row().
 						Style(
 							s.Align(s.Center),
@@ -1167,14 +1150,37 @@ func workshopBottomBar(st *TextWorkshopState) {
 							}
 						})
 
-					workshopPillButton(st, IconSplit, locales.ToolsWorkshopSplit, false, nil, func() {
+					workshopGhostButton(st, IconSplit, locales.ToolsWorkshopSplit, func() {
 						st.SplitToQueue()
 					})
+				})
 
+			// 中区：反馈提示或安静的键盘快捷键说明。
+			ui.Text(func() string {
+				if msg := strings.TrimSpace(st.ToastMessage.Get()); msg != "" {
+					return msg
+				}
+				return locales.ToolsWorkshopKeyHint()
+			}).Style(
+				sansFontAttr(),
+				s.FontSize(11),
+				s.TextColor(func() s.Color {
+					t := st.Theme.Get()
+					if strings.TrimSpace(st.ToastMessage.Get()) != "" {
+						return t.AccentText.ToStyleColor()
+					}
+					return t.TextSecondary.ToStyleColor()
+				}),
+			)
+
+			// 右区：三级层次输出动作（轻文字写回 / 次级复制 / 主焦点粘贴）。
+			ui.Row().
+				Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).
+				Children(func() {
 					ui.Show(func() bool {
 						return st.SourceItemID.Get() > 0
 					}, func() {
-						workshopPillButton(st, nil, locales.ToolsWorkshopWriteBack, false, nil, func() {
+						workshopGhostButton(st, nil, locales.ToolsWorkshopWriteBack, func() {
 							st.WriteBack()
 						})
 					})
@@ -1187,6 +1193,35 @@ func workshopBottomBar(st *TextWorkshopState) {
 						st.PasteResult()
 					})
 				})
+		})
+}
+
+func workshopGhostButton[V ui.StringValue](st *TextWorkshopState, icon *ui.SVG, label V, onClick func()) {
+	colorFn := bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSecondary })
+	ui.ButtonBase().
+		Label(label).
+		FocusRing(false).
+		OnClick(onClick).
+		Style(
+			s.Padding(5, 10),
+			s.Radius(8),
+			s.Gap(4),
+			s.Align(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.Background(s.Transparent),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.FocusVisible(s.Background(s.Palette.SurfaceHover)),
+		).
+		Children(func() {
+			if icon != nil {
+				renderSVGIcon(icon, 13, colorFn)
+			}
+			ui.Text(label).Style(
+				sansFontAttr(),
+				s.FontSize(12),
+				s.FontWeight(s.Medium),
+				s.TextColor(colorFn),
+			)
 		})
 }
 

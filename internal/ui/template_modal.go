@@ -263,11 +263,7 @@ func TemplateModalOverlay(st *TemplateModalState) {
 					s.Justify(s.Center),
 					s.Padding(24),
 					s.Background(func() s.Color {
-						t := st.Theme.Get()
-						if t.Dark {
-							return t.Background.WithAlpha(0.58).ToStyleColor()
-						}
-						return t.ShadowColor.WithAlpha(0.24).ToStyleColor()
+						return backdropScrimColor(st.Theme.Get())
 					}),
 				).
 				Children(func() {

@@ -14518,13 +14518,13 @@ func (msgs Messages) SettingsLaunchAtLogin() string {
 	return Catalog.Format(msgs.locale, "settingsLaunchAtLogin", nil)
 }
 
-// SettingsLaunchAtLoginHint says "登录 macOS 后自动在后台静默启动（SMAppService）"
+// SettingsLaunchAtLoginHint says "登录 macOS 后自动在后台静默启动"
 // in the language the app shows.
 func SettingsLaunchAtLoginHint() string {
 	return Catalog.Say("settingsLaunchAtLoginHint", nil)
 }
 
-// SettingsLaunchAtLoginHint says "登录 macOS 后自动在后台静默启动（SMAppService）"
+// SettingsLaunchAtLoginHint says "登录 macOS 后自动在后台静默启动"
 // in the language of msgs.
 func (msgs Messages) SettingsLaunchAtLoginHint() string {
 	return Catalog.Format(msgs.locale, "settingsLaunchAtLoginHint", nil)
@@ -19114,13 +19114,13 @@ func (msgs Messages) TextlabNormalizePunctuation() string {
 	return Catalog.Format(msgs.locale, "textlabNormalizePunctuation", nil)
 }
 
-// TextlabNormalizePunctuationAbout says "按中英文上下文统一标点全半角并规范成对引号"
+// TextlabNormalizePunctuationAbout says "按中英文上下文统一全半角标点与成对引号"
 // in the language the app shows.
 func TextlabNormalizePunctuationAbout() string {
 	return Catalog.Say("textlabNormalizePunctuationAbout", nil)
 }
 
-// TextlabNormalizePunctuationAbout says "按中英文上下文统一标点全半角并规范成对引号"
+// TextlabNormalizePunctuationAbout says "按中英文上下文统一全半角标点与成对引号"
 // in the language of msgs.
 func (msgs Messages) TextlabNormalizePunctuationAbout() string {
 	return Catalog.Format(msgs.locale, "textlabNormalizePunctuationAbout", nil)
@@ -19242,13 +19242,13 @@ func (msgs Messages) TextlabStripAnsi() string {
 	return Catalog.Format(msgs.locale, "textlabStripAnsi", nil)
 }
 
-// TextlabStripAnsiAbout says "清除终端输出中的 ANSI 颜色与光标控制转义序列"
+// TextlabStripAnsiAbout says "清除终端输出中的 ANSI 颜色与光标控制序列"
 // in the language the app shows.
 func TextlabStripAnsiAbout() string {
 	return Catalog.Say("textlabStripAnsiAbout", nil)
 }
 
-// TextlabStripAnsiAbout says "清除终端输出中的 ANSI 颜色与光标控制转义序列"
+// TextlabStripAnsiAbout says "清除终端输出中的 ANSI 颜色与光标控制序列"
 // in the language of msgs.
 func (msgs Messages) TextlabStripAnsiAbout() string {
 	return Catalog.Format(msgs.locale, "textlabStripAnsiAbout", nil)

@@ -29,17 +29,33 @@ func bindThemeColor(state *PanelState, pick func(theme.Theme) theme.RGBA) func()
 }
 
 /**
+ * backdropScrimColor 返回统一的柔雾模态遮罩色，充分弱化底层卡片文字噪点以突出浮窗主体。
+ */
+func backdropScrimColor(t theme.Theme) s.Color {
+	if t.Dark {
+		return theme.NewRGBA(8, 10, 14, 0.78).ToStyleColor()
+	}
+	return t.TextSecondary.WithAlpha(0.12).Over(t.Background).WithAlpha(0.84).ToStyleColor()
+}
+
+/**
+ * modalSurfaceColor 返回模态浮窗本体的高不透明度主题底色，暗色模式下微抬升以无边框清晰分离遮罩。
+ */
+func modalSurfaceColor(t theme.Theme) s.Color {
+	if t.Dark {
+		return t.CardHover.Over(t.Background).WithAlpha(1).ToStyleColor()
+	}
+	return t.PanelGlass.Over(t.Background).WithAlpha(1).ToStyleColor()
+}
+
+/**
  * bindBackdropScrim 返回从当前语义主题派生的柔雾遮罩底色，杜绝硬编码颜色值。
  * @param state 主面板状态模型。
  * @returns 供浮层背景使用的动态颜色函数。
  */
 func bindBackdropScrim(state *PanelState) func() s.Color {
 	return func() s.Color {
-		t := state.Theme.Get()
-		if t.Dark {
-			return t.Background.WithAlpha(0.56).ToStyleColor()
-		}
-		return t.ShadowColor.WithAlpha(0.24).ToStyleColor()
+		return backdropScrimColor(state.Theme.Get())
 	}
 }
 

@@ -600,9 +600,8 @@ func (m *DockStateMachine) SizeLimits() (minW, minH, maxW, maxH int) {
 
 /**
  * 按当前屏幕可见工作区计算默认居中悬浮矩形（不采纳用户自定义浮动尺寸）。
- * 宽度取可见区比例与默认期望宽度（944px）之较大值并受 MinWidth/MaxWidth 约束，
- * 高度取可见区比例与默认期望高度（656px）之较大值并受 MinHeight/MaxHeight 约束；
- * 若屏幕可见区小于期望尺寸，则安全收缩至可见区以内。
+ * 默认尺寸对齐 DESIGN.md 第 4.2 节双件悬浮标准尺寸（944×656），避免大屏下被拉宽，
+ * 仅在屏幕可见区小于期望尺寸时安全收缩至可见区以内。手动缩放仍支持放宽至 MaxWidth/MaxHeight。
  * @param {ScreenInfo} screen 目标显示器信息。
  * @returns {Rect} 居中悬浮矩形。
  */
@@ -611,11 +610,8 @@ func (m *DockStateMachine) DefaultCenteredBounds(screen ScreenInfo) Rect {
 	if wa.Empty() {
 		return Rect{X: 0, Y: 0, Width: m.cfg.PreferredWidth, Height: m.cfg.PreferredHeight}
 	}
-	rawW := maxInt(int(math.Round(float64(wa.Width)*m.cfg.CenterWidthRatio)), m.cfg.PreferredWidth)
-	rawH := maxInt(int(math.Round(float64(wa.Height)*m.cfg.CenterHeightRatio)), m.cfg.PreferredHeight)
-
-	w := clampToWorkArea(rawW, m.cfg.MinWidth, m.cfg.MaxWidth, wa.Width)
-	h := clampToWorkArea(rawH, m.cfg.MinHeight, m.cfg.MaxHeight, wa.Height)
+	w := clampToWorkArea(m.cfg.PreferredWidth, m.cfg.MinWidth, m.cfg.MaxWidth, wa.Width)
+	h := clampToWorkArea(m.cfg.PreferredHeight, m.cfg.MinHeight, m.cfg.MaxHeight, wa.Height)
 
 	return Rect{
 		X:      wa.X + (wa.Width-w)/2,

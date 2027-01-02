@@ -1151,6 +1151,20 @@ func (a *amberApp) buildUIActions() amberui.Actions {
 		OnToggleQueueCapsule: func() {
 			a.toggleQueueCapsuleWindow()
 		},
+		OnFilterBarVisibilityChange: func(visible bool) {
+			a.mu.Lock()
+			ctrl := a.panelCtrl
+			a.mu.Unlock()
+			if ctrl == nil {
+				return
+			}
+			// 展开二次筛选条时临时补足 46px 高度，避免底部卡片被裁切。
+			if visible {
+				ctrl.SetExtraHeight(46)
+				return
+			}
+			ctrl.SetExtraHeight(0)
+		},
 		OnEnqueueItem: func(item domain.ClipItem) {
 			a.handleEnqueueItems([]domain.ClipItem{item})
 		},

@@ -152,6 +152,8 @@ type PanelController struct {
 	vibrancy           mygo.Vibrancy
 	followCursorScreen bool
 	hideOnBlur         bool
+	/** 居中态按需展开二次筛选条时的临时附加高度（不写入持久化的 floatingHeight）。 */
+	extraHeight int
 	/** 原子重入嵌套计数：在向原生窗口下发边界/尺寸时递增，避免同步 delegate 回调重入或死锁。 */
 	applyingBounds atomic.Int32
 	cleanups       []func()
@@ -251,7 +253,7 @@ func (c *PanelController) Show() DockSnapshot {
 	c.mu.Lock()
 	c.dock.ReconcileScreens(screens)
 	snap := c.dock.PrepareShowAtCursor(cursor, c.followCursorScreen)
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	wasVisible := c.visible
 	restorer := c.focusRestorer
 	onState := c.opts.OnStateChange
@@ -263,7 +265,7 @@ func (c *PanelController) Show() DockSnapshot {
 	}
 
 	win := c.ensureWindow()
-	c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+	c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 
 	c.mu.Lock()
 	c.visible = true
@@ -448,6 +450,62 @@ func (c *PanelController) SetAutoSnapEnabled(enabled bool) {
 }
 
 /**
+ * 临时调整居中态面板附加高度（例如按需展开二次筛选条时向下补足高度，避免裁切卡片）。
+ * 附加高度不会写入持久化的 FloatingHeight，仅作用于当前窗口边界并受所在屏幕工作区钳制。
+ */
+func (c *PanelController) SetExtraHeight(extra int) {
+	if extra < 0 {
+		extra = 0
+	}
+	c.mu.Lock()
+	if c.extraHeight == extra {
+		c.mu.Unlock()
+		return
+	}
+	c.extraHeight = extra
+	win := c.win
+	snap := c.dock.State()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
+	c.mu.Unlock()
+
+	if win != nil && snap.Edge == DockCenter {
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
+	}
+}
+
+/**
+ * effectiveBoundsLocked 返回叠加临时附加高度后的窗口约束与边界（调用方须持有 c.mu）。
+ * 仅在居中悬浮态生效，且确保底边不超出所在显示器可见工作区。
+ */
+func (c *PanelController) effectiveBoundsLocked(snap DockSnapshot) (minW, minH, maxW, maxH int, bounds Rect) {
+	minW, minH, maxW, maxH = c.dock.SizeLimits()
+	bounds = snap.Bounds
+	if snap.Edge != DockCenter || c.extraHeight <= 0 {
+		return minW, minH, maxW, maxH, bounds
+	}
+	if maxH > 0 {
+		maxH += c.extraHeight
+	}
+	targetH := bounds.Height + c.extraHeight
+	if screen, ok := c.dock.screenByID(snap.DisplayID); ok {
+		wa := screen.WorkArea()
+		if !wa.Empty() {
+			if targetH > wa.Height {
+				targetH = wa.Height
+			}
+			if maxH > wa.Height {
+				maxH = wa.Height
+			}
+			if bounds.Y+targetH > wa.Bottom() {
+				bounds.Y = maxInt(wa.Y, wa.Bottom()-targetH)
+			}
+		}
+	}
+	bounds.Height = targetH
+	return minW, minH, maxW, maxH, bounds
+}
+
+/**
  * 主动切换主面板停靠形态（居中悬浮 / 左 / 右 / 上 / 下吸附）并实时调整窗口边界与尺寸约束。
  * @param {DockEdge} edge 目标停靠边。
  * @returns {DockSnapshot} 切换后的状态快照。
@@ -458,13 +516,13 @@ func (c *PanelController) SnapToEdge(edge DockEdge) DockSnapshot {
 	c.mu.Lock()
 	c.dock.ReconcileScreens(screens)
 	snap := c.dock.SnapToEdge(edge, c.dock.DisplayID())
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	win := c.win
 	onState := c.opts.OnStateChange
 	c.mu.Unlock()
 
 	if win != nil {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if onState != nil {
 		onState(snap)
@@ -483,14 +541,14 @@ func (c *PanelController) ResetToCenter() DockSnapshot {
 	c.mu.Lock()
 	c.dock.ReconcileScreens(screens)
 	snap := c.dock.ResetToCenter(&cursor)
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	win := c.win
 	onState := c.opts.OnStateChange
 	onPreview := c.opts.OnSnapPreview
 	c.mu.Unlock()
 
 	if win != nil {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if onPreview != nil {
 		onPreview(SnapPreview{})
@@ -516,14 +574,14 @@ func (c *PanelController) HandleDragMove(bounds Rect, cursor *Point) SnapPreview
 	c.mu.Lock()
 	preview, detached := c.dock.OnDragMove(bounds, cursor)
 	snap := c.dock.State()
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	win := c.win
 	onPreview := c.opts.OnSnapPreview
 	onState := c.opts.OnStateChange
 	c.mu.Unlock()
 
 	if detached && win != nil {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if detached && onState != nil {
 		onState(snap)
@@ -548,14 +606,14 @@ func (c *PanelController) HandleDragEnd(bounds Rect, cursor *Point) DockSnapshot
 
 	c.mu.Lock()
 	snap := c.dock.OnDragEnd(bounds, cursor)
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	win := c.win
 	onPreview := c.opts.OnSnapPreview
 	onState := c.opts.OnStateChange
 	c.mu.Unlock()
 
 	if win != nil {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if onPreview != nil {
 		onPreview(SnapPreview{})
@@ -575,13 +633,13 @@ func (c *PanelController) ReconcileDisplays() (DockSnapshot, bool) {
 
 	c.mu.Lock()
 	snap, changed := c.dock.ReconcileScreens(screens)
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	win := c.win
 	onState := c.opts.OnStateChange
 	c.mu.Unlock()
 
 	if changed && win != nil {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if changed && onState != nil {
 		onState(snap)
@@ -795,13 +853,17 @@ func (c *PanelController) handleNativeResize() {
 	bounds := win.Bounds()
 
 	c.mu.Lock()
-	snap := c.dock.Resize(bounds)
-	minW, minH, maxW, maxH := c.dock.SizeLimits()
+	logicalBounds := bounds
+	if c.dock.Edge() == DockCenter && c.extraHeight > 0 {
+		logicalBounds.Height = maxInt(1, logicalBounds.Height-c.extraHeight)
+	}
+	snap := c.dock.Resize(logicalBounds)
+	minW, minH, maxW, maxH, effBounds := c.effectiveBoundsLocked(snap)
 	onState := c.opts.OnStateChange
 	c.mu.Unlock()
 
-	if snap.Bounds != bounds {
-		c.applyStateToWindow(win, minW, minH, maxW, maxH, snap.Bounds)
+	if effBounds != bounds {
+		c.applyStateToWindow(win, minW, minH, maxW, maxH, effBounds)
 	}
 	if onState != nil {
 		onState(snap)

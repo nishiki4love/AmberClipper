@@ -694,7 +694,7 @@ func renderPinboardEditorCard(st *PinboardEditorState) {
 					s.Gap(14),
 					s.Radius(t.Radius.XL),
 					s.Overflow(s.Clip),
-					s.Background(t.PanelGlass.Over(t.Background).WithAlpha(1).ToStyleColor()),
+					s.Background(modalSurfaceColor(t)),
 				)
 			}),
 			bindSignalShadow(st.Theme),
@@ -723,6 +723,7 @@ func renderPinboardEditorCard(st *PinboardEditorState) {
 
 					ui.ButtonBase().
 						Label(locales.PinboardCloseEditor).
+						FocusRing(false).
 						OnClick(func() { st.Cancel() }).
 						Style(
 							s.Width(28),
@@ -733,6 +734,7 @@ func renderPinboardEditorCard(st *PinboardEditorState) {
 							s.Cursor(s.CursorPointer),
 							s.Background(s.Transparent),
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
+							s.FocusVisible(s.Background(s.Palette.SurfaceHover)),
 						).
 						Children(func() {
 							renderSVGIcon(IconClose, 15, bindSignalThemeColor(st.Theme, func(t theme.Theme) theme.RGBA { return t.TextSecondary }))

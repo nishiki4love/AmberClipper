@@ -377,6 +377,28 @@ func (t Theme) ToUITheme() *ui.Theme {
 	copied.Success = t.StatusSuccess.ToStyleColor()
 	copied.Selection = t.FocusedCardBg.ToStyleColor()
 	copied.Focus = t.AccentSwatch.WithAlpha(0.35).ToStyleColor()
+	thumbAlpha := 0.16
+	hoverAlpha := 0.32
+	activeAlpha := 0.48
+	if t.Dark {
+		thumbAlpha = 0.20
+		hoverAlpha = 0.38
+		activeAlpha = 0.52
+	}
+	thumbColor := t.TextSecondary.WithAlpha(thumbAlpha).ToStyleColor()
+	hoverColor := t.TextSecondary.WithAlpha(hoverAlpha).ToStyleColor()
+	activeColor := t.TextSecondary.WithAlpha(activeAlpha).ToStyleColor()
+	copied.ScrollbarWidth = 4
+	copied.Scrollbar = thumbColor
+	copied.ScrollbarStyle = ui.ScrollbarStyle{
+		TrackWidth: 8,
+		ThumbWidth: 4,
+		Radius:     2,
+		MinLength:  28,
+		Thumb:      thumbColor,
+		Hover:      hoverColor,
+		Active:     activeColor,
+	}
 	copied.MenuHighlight = t.FocusedCardBg.ToStyleColor()
 	copied.MenuHighlightText = t.TextPrimary.ToStyleColor()
 	copied.Radius = t.Radius.Default

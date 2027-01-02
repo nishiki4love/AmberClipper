@@ -353,11 +353,11 @@ func pinboardSwitcher(state *PanelState) {
 				Style(s.Align(s.Center), s.Shrink(0)).
 				Children(func() {
 					ui.Show(func() bool { return state.ActivePinboardID.Get() > 0 }, func() {
-						borderlessIconButton(state, IconToolBrush, 14, locales.PanelEditCurrentGroup, nil, func() {
+						borderlessIconButton(state, IconToolBrush, 13, locales.PanelEditCurrentGroup, nil, func() {
 							state.RequestEditPinboard(state.ActivePinboardID.Peek())
-						}).Style(s.Width(24))
+						}).Style(s.Width(22), s.Height(22), s.Radius(11))
 					})
-					borderlessIconButton(state, IconPlus, 15, locales.PanelNewGroup, nil, state.RequestNewPinboard).Style(s.Width(24))
+					borderlessIconButton(state, IconPlus, 13, locales.PanelNewGroup, nil, state.RequestNewPinboard).Style(s.Width(22), s.Height(22), s.Radius(11))
 				})
 		})
 }
@@ -423,7 +423,7 @@ func pinboardTabButton(state *PanelState, boardID int64) {
 		).
 		Children(func() {
 			ui.Show(func() bool { return boardID > 0 && !info.Get().encrypted }, func() {
-				pinboardDot(state, 6, func() string { return info.Get().accent }).
+				pinboardDot(state, 4, func() string { return info.Get().accent }).
 					Label(func() string { return locales.PanelGroupColorLabel(info.Get().name) })
 			})
 			ui.Show(func() bool { return info.Get().encrypted }, func() {
@@ -485,47 +485,55 @@ func capsuleQuickActions(state *PanelState) {
 		Style(
 			s.Align(s.Center),
 			s.Shrink(0),
-			// 按钮自带 28px 点击区，图标之间已有足够留白，不再叠加间距。
-			s.Gap(0),
+			// 分为“捕获与隐私”和“面板控制”两组，组间留白区分功能层级。
+			s.Gap(8),
 		).
 		Children(func() {
-			borderlessIconButton(state, IconCropFree, 17, locales.PanelCaptureArea, nil, func() {
-				if state.Actions.OnTriggerScreenshot != nil {
-					state.Actions.OnTriggerScreenshot()
-					return
-				}
-				state.ShowToast(locales.PanelCaptureAreaHint())
-			})
+			ui.Row().
+				Style(s.Align(s.Center), s.Gap(1)).
+				Children(func() {
+					borderlessIconButton(state, IconCropFree, 15.5, locales.PanelCaptureArea, nil, func() {
+						if state.Actions.OnTriggerScreenshot != nil {
+							state.Actions.OnTriggerScreenshot()
+							return
+						}
+						state.ShowToast(locales.PanelCaptureAreaHint())
+					})
 
-			borderlessIconButton(state, IconUnfoldMore, 17, locales.PanelScrollingCapture, nil, func() {
-				if state.Actions.OnTriggerScrollCapture != nil {
-					state.Actions.OnTriggerScrollCapture()
-					return
-				}
-				state.ShowToast(locales.PanelScrollingCaptureHint())
-			})
+					borderlessIconButton(state, IconUnfoldMore, 15.5, locales.PanelScrollingCapture, nil, func() {
+						if state.Actions.OnTriggerScrollCapture != nil {
+							state.Actions.OnTriggerScrollCapture()
+							return
+						}
+						state.ShowToast(locales.PanelScrollingCaptureHint())
+					})
 
-			borderlessIconButton(state, IconBlurOn, 17, locales.PanelPrivacyBlur, func() bool {
-				return state.SafeBlurEnabled.Get()
-			}, func() {
-				state.ToggleSafeBlur()
-			})
+					borderlessIconButton(state, IconBlurOn, 15.5, locales.PanelPrivacyBlur, func() bool {
+						return state.SafeBlurEnabled.Get()
+					}, func() {
+						state.ToggleSafeBlur()
+					})
+				})
 
-			borderlessIconButton(state, IconFilter, 16, locales.PanelFilters, func() bool {
-				return state.IsFilterBarVisibleReactive()
-			}, func() {
-				state.ToggleFilterBar()
-			})
+			ui.Row().
+				Style(s.Align(s.Center), s.Gap(1)).
+				Children(func() {
+					borderlessIconButton(state, IconFilter, 15, locales.PanelFilters, func() bool {
+						return state.IsFilterBarVisibleReactive()
+					}, func() {
+						state.ToggleFilterBar()
+					})
 
-			borderlessIconButton(state, IconSettings, 16, locales.PanelPreferences, func() bool {
-				return state.SettingsOpen.Get()
-			}, func() {
-				if state.SettingsOpen.Peek() {
-					state.CloseSettings()
-				} else {
-					state.OpenSettings(SettingsTabGeneral)
-				}
-			})
+					borderlessIconButton(state, IconSettings, 15, locales.PanelPreferences, func() bool {
+						return state.SettingsOpen.Get()
+					}, func() {
+						if state.SettingsOpen.Peek() {
+							state.CloseSettings()
+						} else {
+							state.OpenSettings(SettingsTabGeneral)
+						}
+					})
+				})
 		})
 }
 

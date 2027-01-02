@@ -1045,7 +1045,7 @@
   "settingsLanguageHint": "Changes the interface only. Your history is never translated or modified",
   "settingsLanguageSystem": "Match system language",
   "settingsLaunchAtLogin": "Open at login",
-  "settingsLaunchAtLoginHint": "Start quietly in the background when you log in to macOS (SMAppService)",
+  "settingsLaunchAtLoginHint": "Start quietly in the background when you log in to macOS",
   "settingsLight": "Light",
   "settingsManualSave": "Manual save",
   "settingsManualSaveAsk": "Ask every time",

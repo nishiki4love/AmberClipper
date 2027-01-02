@@ -151,6 +151,9 @@ func TestThemeOpacityAndUIThemeConversion(t *testing.T) {
 	if uiTh.Border != style.Transparent || uiTh.BorderStrong != style.Transparent {
 		t.Error("映射后的 ui.Theme 必须遵守彻底无边框红线，将 Border 设为透明")
 	}
+	if uiTh.ScrollbarWidth != 4 || uiTh.ScrollbarStyle.ThumbWidth != 4 || uiTh.ScrollbarStyle.Radius != 2 {
+		t.Errorf("滚动条样式应为 4px 宽 2px 圆角细滑块，实际 width=%v style=%+v", uiTh.ScrollbarWidth, uiTh.ScrollbarStyle)
+	}
 	if WarmJadeAmber.VibrancyKind() == SmokedAmber.VibrancyKind() {
 		t.Error("浅色与深色主题应映射不同的原生毛玻璃材质枚举")
 	}

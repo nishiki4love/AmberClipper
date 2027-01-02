@@ -58,6 +58,13 @@ func RenderPanel(state *PanelState) {
 			// 注册全面板键盘流快捷键。
 			registerPanelShortcuts(state)
 
+			// 仅在筛选条显隐真正切换时通知宿主临时调整窗口高度，避免无谓重排抖动。
+			ui.Watch(state.IsFilterBarVisibleReactive, func(visible, prev bool) {
+				if state.Actions.OnFilterBarVisibilityChange != nil && (visible != prev || visible) {
+					state.Actions.OnFilterBarVisibilityChange(visible)
+				}
+			})
+
 			// 拖动靠近屏幕四边 24px 热区时的轻量吸附预览提示条。
 			ui.Show(func() bool {
 				return strings.TrimSpace(state.SnapPreviewText.Get()) != ""
@@ -307,33 +314,6 @@ func mainGlassPanel(state *PanelState) {
 				settingsErrorBar(state, func() string { return libraryOfflineText(state.LibraryOffline.Get()) })
 			})
 
-			// 轻量状态提示横幅（无边框微光底）。
-			ui.Show(func() bool {
-				// 设置浮层打开时提示改在设置标题下方显示，这里不再从浮层边缘露出半截。
-				return strings.TrimSpace(state.ToastMessage.Get()) != "" && !state.SettingsOpen.Get()
-			}, func() {
-				ui.Row().
-					Style(
-						s.Width(s.Fill),
-						s.Padding(6, 12),
-						s.Radius(10),
-						s.Align(s.Center),
-						s.Justify(s.SpaceBetween),
-						s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.FocusedCardBg })),
-					).
-					Children(func() {
-						ui.Text(state.ToastMessage).Style(
-							sansFontAttr(),
-							s.FontSize(12),
-							s.FontWeight(s.Medium),
-							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
-						)
-						borderlessActionButton(state, locales.PanelDismissNotice, false, func() {
-							state.ClearToast()
-						})
-					})
-			})
-
 			// 主体区域：按 ViewMode 在常规历史卡片流与 24 小时回收站视图之间切换。
 			ui.Show(func() bool {
 				return state.ViewMode.Get() == PanelViewTrash && state.TrashState != nil
@@ -388,6 +368,43 @@ func mainGlassPanel(state *PanelState) {
 
 			// 底部键盘流指令条。
 			FooterBar(state)
+
+			// 轻量状态提示悬浮条：脱离文档流叠放于底栏上方，防止弹出时向下挤压裁切卡片。
+			ui.Show(func() bool {
+				// 设置浮层打开时提示改在设置标题下方显示，这里不再从浮层边缘露出半截。
+				return strings.TrimSpace(state.ToastMessage.Get()) != "" && !state.SettingsOpen.Get()
+			}, func() {
+				ui.Row().
+					Style(
+						s.Position(s.Absolute),
+						s.Bottom(48),
+						s.Left(20),
+						s.Right(20),
+						s.Padding(7, 14),
+						s.Radius(12),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.Gap(10),
+						s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA {
+							return t.FocusedCardBg.Over(t.PanelGlass).Over(t.Background).WithAlpha(0.96)
+						})),
+						bindCapsuleShadow(state),
+					).
+					Children(func() {
+						ui.Text(state.ToastMessage).Style(
+							sansFontAttr(),
+							s.FontSize(12),
+							s.FontWeight(s.Medium),
+							s.Grow(1),
+							s.SingleLine(true),
+							s.Ellipsis("…"),
+							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+						)
+						borderlessActionButton(state, locales.PanelDismissNotice, false, func() {
+							state.ClearToast()
+						})
+					})
+			})
 		})
 }
 

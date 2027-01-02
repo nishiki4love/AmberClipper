@@ -112,9 +112,9 @@ func SettingsOverlay(state *PanelState) {
 								return s.Of(
 									s.Width(s.Fill),
 									s.MaxWidth(760),
-									s.Height(520),
+									s.Height(560),
 									s.MaxHeight(s.Fill),
-									s.Background(t.PanelGlass.Over(t.Background).WithAlpha(1).ToStyleColor()),
+									s.Background(modalSurfaceColor(t)),
 									s.Radius(t.Radius.XL),
 									s.Padding(pad(20, 14)()),
 									s.Gap(12),
@@ -162,25 +162,27 @@ func SettingsContentWithBatch3(state *PanelState, b3 *Batch3SettingsState, showC
 			if showClose {
 				ui.ButtonBase().
 					Label(locales.SettingsClose).
+					FocusRing(false).
 					OnClick(func() {
 						state.CloseSettings()
 					}).
 					Style(
-						s.Padding(4, 8),
+						s.Padding(5, 10),
 						s.Radius(8),
 						s.Gap(4),
 						s.Align(s.Center),
 						s.Cursor(s.CursorPointer),
 						s.Background(s.Transparent),
 						s.Hover(s.Background(s.Palette.SurfaceHover)),
+						s.FocusVisible(s.Background(s.Palette.SurfaceHover)),
 					).
 					Children(func() {
-						renderSVGIcon(IconClose, 13, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText }))
+						renderSVGIcon(IconClose, 13, bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary }))
 						ui.Text(locales.SettingsClose).Style(
 							sansFontAttr(),
 							s.FontSize(12),
 							s.FontWeight(s.Medium),
-							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.AccentText })),
+							s.TextColor(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.TextSecondary })),
 						)
 					})
 			}
@@ -337,7 +339,7 @@ func settingsSidebar(state *PanelState, compact *ui.Memo[bool]) {
  */
 func settingsGeneralTab(state *PanelState) {
 	ui.Column().
-		Style(s.Width(s.Fill), s.Gap(14)).
+		Style(s.Width(s.Fill), s.Gap(10)).
 		Children(func() {
 			// 开机自启动开关。
 			settingsToggleRow(
@@ -454,9 +456,9 @@ func themeSwatchCard(state *PanelState, preview theme.Theme) {
 			s.Direction(s.Vertical),
 			s.Align(s.Stretch),
 			s.Width(s.Fill),
-			s.Padding(10),
+			s.Padding(8, 10),
 			s.Radius(12),
-			s.Gap(8),
+			s.Gap(6),
 			s.Cursor(s.CursorPointer),
 			s.Background(func() s.Color {
 				if isCurrent.Get() {
@@ -467,21 +469,21 @@ func themeSwatchCard(state *PanelState, preview theme.Theme) {
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		).
 		Children(func() {
-			// 微缩色卡条：展示该主题底色与 5 级色阶（数据色块而非硬编码当前 UI 主题色）。
+			// 微缩色卡条：用无边框轻沉降底承托 5 级色阶，避免深色主题产生纯黑外框。
 			ui.Row().
 				Style(
 					s.Width(s.Fill),
-					s.Height(26),
-					s.Padding(4),
-					s.Radius(8),
-					s.Gap(4),
-					s.Background(preview.Background.ToStyleColor()),
+					s.Height(20),
+					s.Padding(2),
+					s.Radius(7),
+					s.Gap(3),
+					s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 				).
 				Children(func() {
 					for _, stop := range preview.Scale {
 						ui.Box().Style(
 							s.Grow(1),
-							s.Height(18),
+							s.Height(16),
 							s.Radius(4),
 							s.Background(stop.ToStyleColor()),
 						)
@@ -1142,9 +1144,9 @@ func settingsSectionBlock(state *PanelState, title, desc func() string, content 
 	ui.Column().
 		Style(
 			s.Width(s.Fill),
-			s.Padding(14),
+			s.Padding(11, 14),
 			s.Radius(14),
-			s.Gap(10),
+			s.Gap(8),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.InsetBg })),
 		).
 		Children(func() {
@@ -1174,7 +1176,7 @@ func settingsToggleRow(state *PanelState, title, desc func() string, checked fun
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
-			s.Padding(12, 14),
+			s.Padding(10, 14),
 			s.Radius(14),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),

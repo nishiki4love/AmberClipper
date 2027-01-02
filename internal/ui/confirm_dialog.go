@@ -190,11 +190,7 @@ func ConfirmDialogOverlay(st *ConfirmDialogState) {
 					s.Justify(s.Center),
 					s.Padding(24),
 					s.Background(func() s.Color {
-						t := st.Theme.Get()
-						if t.Dark {
-							return t.Background.WithAlpha(0.58).ToStyleColor()
-						}
-						return t.ShadowColor.WithAlpha(0.24).ToStyleColor()
+						return backdropScrimColor(st.Theme.Get())
 					}),
 				).
 				Children(func() {
@@ -207,7 +203,7 @@ func ConfirmDialogOverlay(st *ConfirmDialogState) {
 								return s.Of(
 									s.Width(s.Fill),
 									s.MaxWidth(420),
-									s.Background(t.PanelGlass.Over(t.Background).WithAlpha(1).ToStyleColor()),
+									s.Background(modalSurfaceColor(t)),
 									s.Radius(t.Radius.XL),
 									s.Padding(20),
 									s.Gap(14),

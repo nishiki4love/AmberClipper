@@ -1182,10 +1182,6 @@ func signalPillButton[V ui.StringValue](th *ui.Signal[theme.Theme], label V, pri
 
 func bindSignalBackdropScrim(th *ui.Signal[theme.Theme]) func() s.Color {
 	return func() s.Color {
-		t := th.Get()
-		if t.Dark {
-			return t.Background.WithAlpha(0.56).ToStyleColor()
-		}
-		return t.ShadowColor.WithAlpha(0.24).ToStyleColor()
+		return backdropScrimColor(th.Get())
 	}
 }

@@ -169,6 +169,8 @@ type Actions struct {
 	OnStripZeroWidth func(item domain.ClipItem, cleaned string)
 	/** OnToggleQueueCapsule 点击底栏「顺序队列 N」切换边缘悬浮队列胶囊显隐或展开态时触发。 */
 	OnToggleQueueCapsule func()
+	/** OnFilterBarVisibilityChange 在二次筛选条展开或收起时通知宿主临时增减窗口高度。 */
+	OnFilterBarVisibilityChange func(visible bool)
 	/** OnEnqueueItem 按 ⌘⇧C 或在速览点击「加入队列」将单条记录送入顺序粘贴队列时触发。 */
 	OnEnqueueItem func(item domain.ClipItem)
 	/** OnEnqueueSplitText 将文本按指定分隔符拆分入队时触发。 */

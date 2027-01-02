@@ -22,9 +22,10 @@ func FooterBar(state *PanelState) {
 	ui.Row().
 		Style(
 			s.Width(s.Fill),
+			s.MinHeight(24),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Padding(0, 4),
+			s.Padding(4, 4, 0, 4),
 			s.Gap(12),
 			s.Wrap(true),
 		).

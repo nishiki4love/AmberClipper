@@ -32,7 +32,7 @@ func (st *PanelState) notifyRecording(on bool) {
 func settingsShortcutsTab(state *PanelState) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		settingsSectionBlock(state, locales.SettingsShortcuts, locales.SettingsShortcutsRecordHint, func() {
-			settingsTwoColumns(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 				for _, action := range domain.AllShortcutActions() {
 					globalShortcutRow(state, action)
 				}
@@ -145,7 +145,7 @@ func settingsHint(state *PanelState, text func() string) {
 func shortcutRow(state *PanelState, label func() string, issue func() string, control func()) {
 	ui.Row().
 		Style(
-			s.Width(s.Fill), s.MinHeight(40), s.Padding(4, 6, 4, 10), s.Radius(8),
+			s.Width(s.Fill), s.MinHeight(38), s.Padding(4, 6, 4, 10), s.Radius(8),
 			s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8),
 			s.Background(bindThemeColor(state, func(t theme.Theme) theme.RGBA { return t.CardDefault })),
 		).
@@ -207,7 +207,7 @@ func comboRecorder(
 	rename := func(v [2]string) { rec.Label(v[0]).Placeholder(v[1]) }
 	rename(ui.Untrack(name))
 	ui.Watch(name, func(v, _ [2]string) { rename(v) })
-	rec.Element.Style(s.MinWidth(132), s.Width(132), s.Shrink(0), s.FontSize(12))
+	rec.Element.Style(s.MinWidth(140), s.Width(140), s.Shrink(0), s.FontSize(12))
 	rec.OnChange(func() {
 		k := value.Peek()
 		if k.IsZero() {

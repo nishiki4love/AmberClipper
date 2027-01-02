@@ -159,6 +159,8 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 				mode := state.LayoutMode.Get()
 				selected := isSelected.Get()
 				multi := isMultiSelected.Get()
+				winH := ui.Current().Size().Get().Height
+				filterCompact := mode == window.LayoutGrid3x2 && state.IsFilterBarVisibleReactive() && winH > 0 && winH < 698
 
 				bg := t.CardDefault.ToStyleColor()
 				hoverBg := t.CardHover.ToStyleColor()
@@ -195,9 +197,15 @@ func ClipCard(state *PanelState, item domain.ClipItem) {
 						s.MinHeight(148),
 					)
 				default:
+					cardH := t.Layout.CenterCardHeight
+					if filterCompact {
+						// 固定窗口高度无法扩展时按可用空间收缩双行高度，避免第 4–6 卡被底栏裁切。
+						cardH = min(t.Layout.CenterCardHeight, max(float32(196), (winH-224)/2))
+						attrs = append(attrs, s.Padding(11, 14), s.Gap(7))
+					}
 					attrs = append(attrs,
 						s.Width(s.Fill),
-						s.Height(t.Layout.CenterCardHeight),
+						s.Height(cardH),
 					)
 				}
 
@@ -479,8 +487,8 @@ func imageCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			s.Width(s.Fill),
 			s.Grow(1),
 			s.MinHeight(92),
-			s.Radius(12),
-			s.Padding(10),
+			s.Radius(10),
+			s.Padding(6),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			s.Overflow(s.Clip),
@@ -496,17 +504,32 @@ func imageCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 			ui.Show(func() bool {
 				return thumbBmp.Get() != nil
 			}, func() {
-				// 真实磁盘缩略图居中圆角铺展。
-				ui.Image(func() ui.ImageSource {
-					return thumbBmp.Get()
-				}).
-					Fit(ui.Cover).
+				// 真实磁盘缩略图居中圆角铺展，暗色主题叠加极淡遮罩柔化白底截图反差。
+				ui.Box().
 					Style(
+						s.Position(s.Relative),
 						s.Width(s.Fill),
 						s.Height(s.Fill),
 						s.Radius(8),
 						s.Overflow(s.Clip),
-					)
+					).
+					Children(func() {
+						ui.Image(func() ui.ImageSource {
+							return thumbBmp.Get()
+						}).
+							Fit(ui.Cover).
+							Style(
+								s.Width(s.Fill),
+								s.Height(s.Fill),
+							)
+						ui.Show(func() bool { return state.Theme.Get().Dark }, func() {
+							ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Insets(0),
+								s.Background(theme.NewRGBA(14, 17, 23, 0.14).ToStyleColor()),
+							)
+						})
+					})
 			}, func() {
 				// 无本地缩略图时的极简线框微缩 UI 预览（还原 Stitch 截图卡片构图气质）。
 				imageWireframePlaceholder(state, itemMemo)
@@ -696,10 +719,14 @@ func colorCardBody(state *PanelState, itemMemo *ui.Memo[domain.ClipItem]) {
 					Style(
 						s.Dynamic(func() s.Attr {
 							h := float32(80)
-							if state.LayoutMode.Get() == window.LayoutGallery5 {
+							mode := state.LayoutMode.Get()
+							winH := ui.Current().Size().Get().Height
+							if mode == window.LayoutGallery5 {
 								h = 96
-							} else if state.LayoutMode.Get() == window.LayoutDrawerList {
+							} else if mode == window.LayoutDrawerList {
 								h = 74
+							} else if state.IsFilterBarVisibleReactive() && winH > 0 && winH < 698 {
+								h = 68
 							}
 							return s.Of(
 								s.Width(s.Fill),

@@ -99,7 +99,7 @@ func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
 		}
 	})
 
-	t.Run("超宽4K屏受MaxWidth与MaxHeight限制", func(t *testing.T) {
+	t.Run("超宽4K屏与16寸屏默认居中保持944x656标准尺寸", func(t *testing.T) {
 		big := ScreenInfo{
 			DisplayID:     10,
 			Bounds:        Rect{X: 0, Y: 0, Width: 3840, Height: 2160},
@@ -109,11 +109,30 @@ func TestCenteredBoundsAndMinMaxClamping(t *testing.T) {
 		}
 		sm := NewDockStateMachine(DefaultDockConfig(), []ScreenInfo{big})
 		b := sm.Bounds()
-		if b.Width != DefaultCenterMaxWidth {
-			t.Fatalf("期望受限于 MaxWidth=%d，实际为 %d", DefaultCenterMaxWidth, b.Width)
+		if b.Width != DefaultCenterPreferredWidth {
+			t.Fatalf("期望默认居中保持标准宽 %d，实际为 %d", DefaultCenterPreferredWidth, b.Width)
 		}
-		if b.Height != DefaultCenterMaxHeight {
-			t.Fatalf("期望受限于 MaxHeight=%d，实际为 %d", DefaultCenterMaxHeight, b.Height)
+		if b.Height != DefaultCenterPreferredHeight {
+			t.Fatalf("期望默认居中保持标准高 %d，实际为 %d", DefaultCenterPreferredHeight, b.Height)
+		}
+
+		mbp16 := ScreenInfo{
+			DisplayID:     14,
+			Bounds:        Rect{X: 0, Y: 0, Width: 1728, Height: 1117},
+			VisibleBounds: Rect{X: 0, Y: 37, Width: 1728, Height: 1000},
+			ScaleFactor:   2.0,
+			IsPrimary:     true,
+		}
+		sm16 := NewDockStateMachine(DefaultDockConfig(), []ScreenInfo{mbp16})
+		b16 := sm16.Bounds()
+		if b16.Width != DefaultCenterPreferredWidth || b16.Height != DefaultCenterPreferredHeight {
+			t.Fatalf("16 寸屏默认居中期望 %dx%d，实际为 %dx%d", DefaultCenterPreferredWidth, DefaultCenterPreferredHeight, b16.Width, b16.Height)
+		}
+
+		// 手动缩放仍允许放大并受 MaxWidth / MaxHeight 限制。
+		resized := sm.Resize(Rect{X: 100, Y: 100, Width: 1600, Height: 1200})
+		if resized.Bounds.Width != DefaultCenterMaxWidth || resized.Bounds.Height != DefaultCenterMaxHeight {
+			t.Fatalf("手动放大期望受限于 %dx%d，实际为 %dx%d", DefaultCenterMaxWidth, DefaultCenterMaxHeight, resized.Bounds.Width, resized.Bounds.Height)
 		}
 	})
 
@@ -427,8 +446,8 @@ func TestDualScreenRetinaSwitchingAndResetToCenter(t *testing.T) {
 	if reset.Bounds.X >= 0 {
 		t.Fatalf("负坐标副屏居中 X 应当小于 0，实际 %d", reset.Bounds.X)
 	}
-	if reset.Bounds.Width != DefaultCenterMaxWidth {
-		t.Fatalf("2560 副屏居中宽度应受限于 MaxWidth=%d，实际 %d", DefaultCenterMaxWidth, reset.Bounds.Width)
+	if reset.Bounds.Width != DefaultCenterPreferredWidth {
+		t.Fatalf("2560 副屏复位居中宽度应保持标准宽 %d，实际 %d", DefaultCenterPreferredWidth, reset.Bounds.Width)
 	}
 }
 
@@ -1037,5 +1056,62 @@ func TestTrayManagerVisibilityChangeDedup(t *testing.T) {
 	origOnVis(true)
 	if tm.IsHidden() || len(events) != 2 || events[1] != true {
 		t.Fatalf("原生显隐变更未正确同步：%v hidden=%v", events, tm.IsHidden())
+	}
+}
+
+func TestPanelControllerSetExtraHeight(t *testing.T) {
+	primary := testNotchPrimaryScreen()
+	var mockWin *mockNativeWindow
+	ctrl := NewPanelController(PanelOptions{
+		WindowFactory: func(opts mygo.WindowOptions) NativeWindow {
+			mockWin = &mockNativeWindow{bounds: Rect{
+				X: opts.Position.X, Y: opts.Position.Y, Width: opts.Width, Height: opts.Height,
+			}}
+			return mockWin
+		},
+		ScreenProvider: &mockScreenProvider{
+			screens: []ScreenInfo{primary},
+			cursor:  Point{X: 400, Y: 400},
+		},
+	})
+	defer ctrl.Destroy()
+
+	initSnap := ctrl.Show()
+	baseH := initSnap.Bounds.Height
+	if mockWin.Bounds().Height != baseH {
+		t.Fatalf("初始窗口高度应为 %d，实际 %d", baseH, mockWin.Bounds().Height)
+	}
+
+	// 展开二次筛选条增加 46px 高度，不污染持久化的 FloatingHeight。
+	ctrl.SetExtraHeight(46)
+	if got := mockWin.Bounds().Height; got != baseH+46 {
+		t.Fatalf("居中态 SetExtraHeight(46) 后窗口高度应为 %d，实际 %d", baseH+46, got)
+	}
+	if ctrl.State().FloatingHeight != baseH {
+		t.Fatalf("SetExtraHeight 不应污染持久化的 FloatingHeight，期望 %d 实际 %d", baseH, ctrl.State().FloatingHeight)
+	}
+	if mockWin.Bounds().Bottom() > primary.VisibleBounds.Bottom() {
+		t.Fatalf("增高后窗口底边 %d 超出可见工作区底边 %d", mockWin.Bounds().Bottom(), primary.VisibleBounds.Bottom())
+	}
+
+	// 模拟用户手动缩放，回写状态机时应扣除临时 extraHeight。
+	mockWin.bounds.Height = baseH + 46 + 20
+	ctrl.handleNativeResize()
+	if ctrl.State().FloatingHeight != baseH+20 {
+		t.Fatalf("附加高度期间手动缩放后 FloatingHeight 期望 %d，实际 %d", baseH+20, ctrl.State().FloatingHeight)
+	}
+
+	// 收起二次筛选条精确还原。
+	ctrl.SetExtraHeight(0)
+	if got := mockWin.Bounds().Height; got != baseH+20 {
+		t.Fatalf("收起后窗口高度应还原为 %d，实际 %d", baseH+20, got)
+	}
+
+	// 贴边吸附态不应用 extraHeight。
+	docked := ctrl.SnapToEdge(DockRight)
+	dockH := mockWin.Bounds().Height
+	ctrl.SetExtraHeight(46)
+	if mockWin.Bounds().Height != dockH || docked.Edge != DockRight {
+		t.Fatalf("贴边吸附态不应受 SetExtraHeight 影响，期望 %d 实际 %d", dockH, mockWin.Bounds().Height)
 	}
 }
